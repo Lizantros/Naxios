@@ -1,0 +1,15 @@
+# Rust / Cargo
+/target
+Cargo.lock
+
+# SQLite local databases
+*.db
+*.db-shm
+*.db-wal
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
