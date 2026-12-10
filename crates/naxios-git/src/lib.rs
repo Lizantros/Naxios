@@ -1,0 +1,453 @@
+pub mod diff;
+pub mod watcher;
+
+pub use diff::*;
+pub use watcher::*;
+
+use std::path::Path;
+use std::process::Command;
+
+use naxios_core::{CoreError, CoreResult};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum FileChangeKind {
+    Modified,
+    Added,
+    Deleted,
+    Renamed,
+    Untracked,
+}
+
+impl FileChangeKind {
+    pub fn short_code(&self) -> &'static str {
+        match self {
+            FileChangeKind::Modified => "M",
+            FileChangeKind::Added => "A",
+            FileChangeKind::Deleted => "D",
+            FileChangeKind::Renamed => "R",
+            FileChangeKind::Untracked => "A",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChangedFile {
+    pub path: String,
+    pub file_name: String,
+    pub dir_name: String,
+    pub kind: FileChangeKind,
+    pub staged: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CommitSuggestion {
+    pub message: String,
+    pub file_count: usize,
+    pub linked_issue: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RepoStatus {
+    pub branch: String,
+    pub remote: String,
+    pub ahead: u32,
+    pub behind: u32,
+    pub files: Vec<ChangedFile>,
+    pub branches: Vec<String>,
+    pub suggestion: Option<CommitSuggestion>,
+}
+
+impl RepoStatus {
+    pub fn unstaged_files(&self) -> Vec<&ChangedFile> {
+        self.files.iter().filter(|f| !f.staged).collect()
+    }
+
+    pub fn staged_files(&self) -> Vec<&ChangedFile> {
+        self.files.iter().filter(|f| f.staged).collect()
+    }
+}
+
+pub struct GitService;
+
+impl GitService {
+    fn run_git(repo_path: &Path, args: &[&str]) -> CoreResult<String> {
+        let output = Command::new("git")
+            .current_dir(repo_path)
+            .args(args)
+            .output()
+            .map_err(|e| CoreError::Git(format!("Failed to run git: {e}")))?;
+
+        if output.status.success() {
+            Ok(String::from_utf8_lossy(&output.stdout).to_string())
+        } else {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            Err(CoreError::Git(if stderr.is_empty() {
+                format!("git {:?} exited with {}", args, output.status)
+            } else {
+                stderr
+            }))
+        }
+    }
+
+    pub fn is_git_repo(repo_path: &Path) -> bool {
+        Self::run_git(repo_path, &["rev-parse", "--is-inside-work-tree"])
+            .map(|s| s.trim() == "true")
+            .unwrap_or(false)
+    }
+
+    pub fn status(repo_path: &Path) -> CoreResult<RepoStatus> {
+        let branch = Self::run_git(repo_path, &["rev-parse", "--abbrev-ref", "HEAD"])
+            .map(|s| s.trim().to_string())
+            .unwrap_or_else(|_| "main".into());
+
+        let remote = Self::run_git(repo_path, &["remote"])
+            .ok()
+            .and_then(|s| s.lines().next().map(|l| l.trim().to_string()))
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "origin".into());
+
+        let branches = Self::list_branches(repo_path).unwrap_or_else(|_| vec![branch.clone()]);
+
+        let porcelain = Self::run_git(repo_path, &["status", "--porcelain=v1"])?;
+        let mut files = Vec::new();
+        for line in porcelain.lines() {
+            if line.len() < 4 {
+                continue;
+            }
+            let bytes = line.as_bytes();
+            let index_char = bytes[0] as char;
+            let worktree_char = bytes[1] as char;
+            let raw_path = line[3..].trim();
+            let path = raw_path
+                .split(" -> ")
+                .last()
+                .unwrap_or(raw_path)
+                .trim_matches('"')
+                .to_string();
+
+            let (dir_name, file_name) = split_path(&path);
+
+            if index_char != ' ' && index_char != '?' {
+                files.push(ChangedFile {
+                    path: path.clone(),
+                    file_name: file_name.clone(),
+                    dir_name: dir_name.clone(),
+                    kind: char_to_kind(index_char),
+                    staged: true,
+                });
+            }
+            if worktree_char != ' ' {
+                let kind = if index_char == '?' && worktree_char == '?' {
+                    FileChangeKind::Untracked
+                } else {
+                    char_to_kind(worktree_char)
+                };
+                files.push(ChangedFile {
+                    path,
+                    file_name,
+                    dir_name,
+                    kind,
+                    staged: false,
+                });
+            }
+        }
+
+        let suggestion = suggest_commit(&branch, &files);
+
+        Ok(RepoStatus {
+            branch,
+            remote,
+            ahead: 0,
+            behind: 0,
+            files,
+            branches,
+            suggestion,
+        })
+    }
+
+    pub fn diff_file(repo_path: &Path, file_path: &str, staged: bool) -> CoreResult<FileDiff> {
+        let raw = if staged {
+            Self::run_git(repo_path, &["diff", "--cached", "--", file_path])?
+        } else {
+            let d = Self::run_git(repo_path, &["diff", "--", file_path])?;
+            if d.trim().is_empty() {
+                // Untracked file fallback: show contents as additions
+                let full = repo_path.join(file_path);
+                if let Ok(content) = std::fs::read_to_string(&full) {
+                    let mut synth = format!("@@ -0,0 +1,{} @@\n", content.lines().count());
+                    for l in content.lines().take(200) {
+                        synth.push('+');
+                        synth.push_str(l);
+                        synth.push('\n');
+                    }
+                    synth
+                } else {
+                    d
+                }
+            } else {
+                d
+            }
+        };
+
+        Ok(parse_unified_diff(file_path, &raw))
+    }
+
+    pub fn stage_file(repo_path: &Path, file_path: &str) -> CoreResult<()> {
+        Self::run_git(repo_path, &["add", "--", file_path])?;
+        Ok(())
+    }
+
+    pub fn stage_all(repo_path: &Path) -> CoreResult<()> {
+        Self::run_git(repo_path, &["add", "-A"])?;
+        Ok(())
+    }
+
+    pub fn unstage_file(repo_path: &Path, file_path: &str) -> CoreResult<()> {
+        Self::run_git(repo_path, &["reset", "HEAD", "--", file_path])?;
+        Ok(())
+    }
+
+    pub fn commit(repo_path: &Path, message: &str) -> CoreResult<String> {
+        if message.trim().is_empty() {
+            return Err(CoreError::InvalidInput("Commit message cannot be empty".into()));
+        }
+        Self::run_git(repo_path, &["commit", "-m", message.trim()])
+    }
+
+    pub fn fetch(repo_path: &Path) -> CoreResult<String> {
+        Self::run_git(repo_path, &["fetch", "--all", "--prune"])
+    }
+
+    pub fn push(repo_path: &Path) -> CoreResult<String> {
+        Self::run_git(repo_path, &["push"])
+    }
+
+    pub fn list_branches(repo_path: &Path) -> CoreResult<Vec<String>> {
+        let out = Self::run_git(repo_path, &["branch", "--format=%(refname:short)"])?;
+        Ok(out
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect())
+    }
+
+    pub fn create_branch(repo_path: &Path, name: &str) -> CoreResult<String> {
+        Self::run_git(repo_path, &["checkout", "-b", name.trim()])
+    }
+
+    pub fn switch_branch(repo_path: &Path, name: &str) -> CoreResult<String> {
+        Self::run_git(repo_path, &["checkout", name.trim()])
+    }
+
+    /// Demo status matching Figma screens 01 & 03 when no dirty files exist in a demo project.
+    pub fn demo_status() -> (RepoStatus, FileDiff) {
+        let files = vec![
+            ChangedFile {
+                path: "src/components/PriceComparison.vue".into(),
+                file_name: "PriceComparison.vue".into(),
+                dir_name: "src/components".into(),
+                kind: FileChangeKind::Modified,
+                staged: false,
+            },
+            ChangedFile {
+                path: "src/services/prices.js".into(),
+                file_name: "prices.js".into(),
+                dir_name: "src/services".into(),
+                kind: FileChangeKind::Modified,
+                staged: false,
+            },
+            ChangedFile {
+                path: "tests/prices.test.js".into(),
+                file_name: "prices.test.js".into(),
+                dir_name: "tests".into(),
+                kind: FileChangeKind::Added,
+                staged: false,
+            },
+        ];
+
+        let status = RepoStatus {
+            branch: "feature/PF-024".into(),
+            remote: "origin".into(),
+            ahead: 0,
+            behind: 0,
+            files,
+            branches: vec![
+                "feature/PF-024".into(),
+                "feature/PF-023".into(),
+                "main".into(),
+            ],
+            suggestion: Some(CommitSuggestion {
+                message: "feat: implement price comparison".into(),
+                file_count: 3,
+                linked_issue: Some("PF-024".into()),
+            }),
+        };
+
+        let demo_diff = FileDiff {
+            path: "src/components/PriceComparison.vue".into(),
+            additions: 128,
+            deletions: 0,
+            lines: vec![
+                DiffLine {
+                    old_line: None,
+                    new_line: None,
+                    kind: DiffLineKind::HunkHeader,
+                    content: "@@ -24,3 +24,9 @@".into(),
+                },
+                DiffLine {
+                    old_line: Some(24),
+                    new_line: Some(24),
+                    kind: DiffLineKind::Context,
+                    content: "const prices = ref([]);".into(),
+                },
+                DiffLine {
+                    old_line: Some(25),
+                    new_line: Some(25),
+                    kind: DiffLineKind::Context,
+                    content: "const loading = ref(false);".into(),
+                },
+                DiffLine {
+                    old_line: None,
+                    new_line: Some(26),
+                    kind: DiffLineKind::Addition,
+                    content: "async function comparePrices(product) {".into(),
+                },
+                DiffLine {
+                    old_line: None,
+                    new_line: Some(27),
+                    kind: DiffLineKind::Addition,
+                    content: "  loading.value = true;".into(),
+                },
+                DiffLine {
+                    old_line: None,
+                    new_line: Some(28),
+                    kind: DiffLineKind::Addition,
+                    content: "  const results = await fetchPrices(product);".into(),
+                },
+                DiffLine {
+                    old_line: None,
+                    new_line: Some(29),
+                    kind: DiffLineKind::Addition,
+                    content: "  prices.value = results.sort(byPrice);".into(),
+                },
+                DiffLine {
+                    old_line: None,
+                    new_line: Some(30),
+                    kind: DiffLineKind::Addition,
+                    content: "  loading.value = false;".into(),
+                },
+                DiffLine {
+                    old_line: None,
+                    new_line: Some(31),
+                    kind: DiffLineKind::Addition,
+                    content: "}".into(),
+                },
+                DiffLine {
+                    old_line: Some(26),
+                    new_line: Some(32),
+                    kind: DiffLineKind::Context,
+                    content: "return { prices, loading };".into(),
+                },
+            ],
+        };
+
+        (status, demo_diff)
+    }
+}
+
+fn split_path(path: &str) -> (String, String) {
+    let normalized = path.replace('\\', "/");
+    match normalized.rsplit_once('/') {
+        Some((dir, file)) => (dir.to_string(), file.to_string()),
+        None => (String::new(), normalized),
+    }
+}
+
+fn char_to_kind(c: char) -> FileChangeKind {
+    match c {
+        'A' => FileChangeKind::Added,
+        'D' => FileChangeKind::Deleted,
+        'R' => FileChangeKind::Renamed,
+        '?' => FileChangeKind::Untracked,
+        _ => FileChangeKind::Modified,
+    }
+}
+
+pub fn suggest_commit(branch: &str, files: &[ChangedFile]) -> Option<CommitSuggestion> {
+    if files.is_empty() {
+        return None;
+    }
+    let linked_issue = extract_issue_key(branch);
+    let has_tests = files.iter().any(|f| f.path.contains("test"));
+    let all_docs = files.iter().all(|f| f.path.ends_with(".md"));
+
+    let prefix = if all_docs {
+        "docs"
+    } else if branch.starts_with("fix/") {
+        "fix"
+    } else {
+        "feat"
+    };
+
+    let subject = if let Some(first) = files.first() {
+        let stem = first
+            .file_name
+            .split('.')
+            .next()
+            .unwrap_or(&first.file_name)
+            .replace(['_', '-'], " ");
+        if has_tests && files.len() > 1 {
+            format!("{prefix}: update {stem} and add tests")
+        } else {
+            format!("{prefix}: update {stem}")
+        }
+    } else {
+        format!("{prefix}: update working tree")
+    };
+
+    Some(CommitSuggestion {
+        message: subject,
+        file_count: files.len(),
+        linked_issue,
+    })
+}
+
+fn extract_issue_key(branch: &str) -> Option<String> {
+    let last = branch.rsplit('/').next().unwrap_or(branch);
+    let parts: Vec<&str> = last.split('-').collect();
+    if parts.len() >= 2
+        && parts[0].chars().all(|c| c.is_ascii_alphabetic())
+        && parts[1].chars().all(|c| c.is_ascii_digit())
+    {
+        return Some(format!("{}-{}", parts[0].to_uppercase(), parts[1]));
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_issue_key_and_suggests_commit() {
+        let files = vec![ChangedFile {
+            path: "src/prices.rs".into(),
+            file_name: "prices.rs".into(),
+            dir_name: "src".into(),
+            kind: FileChangeKind::Modified,
+            staged: false,
+        }];
+        let s = suggest_commit("feature/PF-024", &files).unwrap();
+        assert_eq!(s.linked_issue.as_deref(), Some("PF-024"));
+        assert!(s.message.starts_with("feat:"));
+    }
+
+    #[test]
+    fn inspects_current_naxios_git_repo() {
+        let cwd = std::env::current_dir().unwrap();
+        assert!(GitService::is_git_repo(&cwd));
+        let st = GitService::status(&cwd).unwrap();
+        assert!(!st.branch.is_empty());
+    }
+}
