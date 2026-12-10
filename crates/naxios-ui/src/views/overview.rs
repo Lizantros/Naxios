@@ -346,22 +346,6 @@ pub fn view_tab_placeholder(tab: ProjectTab) -> Element<'static, Message> {
     .into()
 }
 
-pub fn view_issue_placeholder<'a>(_app: &'a NaxiosApp, issue_id: &'a str) -> Element<'a, Message> {
-    container(
-        column![
-            text(format!("Issue {issue_id}")).size(20).font(bold_font()),
-            button(text("← Back to Overview").size(13))
-                .padding([8, 14])
-                .style(ds::secondary_button)
-                .on_press(Message::CloseIssueDetail),
-        ]
-        .spacing(12),
-    )
-    .padding(24)
-    .style(ds::card_style)
-    .into()
-}
-
 pub fn view_route_placeholder(name: &'static str) -> Element<'static, Message> {
     container(
         column![

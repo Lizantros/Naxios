@@ -620,11 +620,17 @@ impl NaxiosApp {
         let main_body: Element<'_, Message> = match self.route {
             SidebarRoute::ProjectDetail => {
                 if let Some(issue_id) = &self.selected_issue_id {
-                    self.view_project_frame(views::overview::view_issue_placeholder(self, issue_id))
+                    self.view_project_frame(views::issue_detail::view_issue_detail(self, issue_id))
                 } else {
                     match self.project_tab {
                         ProjectTab::Overview => {
                             self.view_project_frame(views::overview::view_overview(self))
+                        }
+                        ProjectTab::Board => {
+                            self.view_project_frame(views::board::view_board(self))
+                        }
+                        ProjectTab::Issues => {
+                            self.view_project_frame(views::board::view_issues_list(self))
                         }
                         tab => self.view_project_frame(views::overview::view_tab_placeholder(tab)),
                     }
