@@ -4,6 +4,7 @@ members = [
     "crates/naxios-core",
     "crates/naxios-storage",
     "crates/naxios-git",
+    "crates/naxios-mcp",
 ]
 
 [workspace.package]
