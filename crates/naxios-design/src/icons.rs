@@ -19,11 +19,11 @@ pub fn brand_logo<'a>(size: f32) -> Svg<'a> {
 }
 
 pub const NAXIOS_LOGO_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
-  <rect x="1.5" y="1.5" width="29" height="29" rx="9" fill="#FFFFFF" fill-opacity="0.18" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="1.4"/>
+  <rect x="1.5" y="1.5" width="29" height="29" rx="9" fill="#1E2238" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="1.4"/>
   <path d="M10 22V10L22 22V10" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
   <circle cx="10" cy="10" r="2.1" fill="#FFFFFF"/>
   <circle cx="22" cy="22" r="2.1" fill="#FFFFFF"/>
-  <circle cx="22" cy="10" r="1.7" fill="#E8D7F7"/>
+  <circle cx="22" cy="10" r="1.8" fill="#C4B5FD"/>
 </svg>"##;
 
 pub const FOLDER: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>"#;

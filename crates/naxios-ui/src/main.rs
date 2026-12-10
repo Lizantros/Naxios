@@ -270,6 +270,19 @@ impl NaxiosApp {
             .and_then(|p| p.repo_path.clone())
             .unwrap_or_default();
 
+        // Auto-load real git history if repo_path_input is a valid git repo, else demo commits
+        let initial_commits = {
+            let p = PathBuf::from(repo_path_input.trim());
+            if !repo_path_input.trim().is_empty() && GitService::is_git_repo(&p) {
+                GitService::recent_commits(&p, 20)
+                    .ok()
+                    .filter(|v| !v.is_empty())
+                    .unwrap_or_else(GitService::demo_commits)
+            } else {
+                GitService::demo_commits()
+            }
+        };
+
         let default_prompt =
             "Add user authentication with secure sessions and login.".to_string();
         let proposed_plan = generate_feature_plan(&default_prompt);
@@ -299,7 +312,7 @@ impl NaxiosApp {
             repo_path_input,
             git_toast: None,
             git_sub_tab: GitSubTab::Changes,
-            recent_commits: vec![],
+            recent_commits: initial_commits,
             pull_requests: vec![],
             new_branch_input: String::new(),
             watcher: None,
@@ -336,6 +349,10 @@ impl NaxiosApp {
         };
 
         (app, Task::none())
+    }
+
+    pub fn colors(&self) -> ds::Colors {
+        ds::Colors::for_mode(self.dark_glass)
     }
 
     pub fn active_project(&self) -> Option<&Project> {
@@ -963,10 +980,18 @@ impl NaxiosApp {
 
         let right_pane = column![
             topbar,
-            container(scrollable(main_body).height(Length::Fill))
-                .width(Length::Fill)
+            container(
+                scrollable(
+                    container(main_body)
+                        .max_width(1160)
+                        .width(Length::Fill)
+                        .padding([16, 36])
+                )
                 .height(Length::Fill)
-                .padding([8, 40]),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::Center),
         ]
         .width(Length::Fill)
         .height(Length::Fill);
@@ -1064,10 +1089,11 @@ impl NaxiosApp {
         active: bool,
         msg: Message,
     ) -> Element<'_, Message> {
+        let c = self.colors();
         let icon_color = if active {
-            palette::LIME_TEXT
+            c.accent_text
         } else {
-            palette::TEXT_PRIMARY
+            c.text_primary
         };
         button(icons::icon(svg_src, 17.0, icon_color))
             .width(40)
@@ -1080,6 +1106,7 @@ impl NaxiosApp {
 
     /// Minimalist centered top navigation bar with zero hover boxes (matching reference image).
     fn view_topbar(&self, s: &Strings) -> Element<'_, Message> {
+        let c = self.colors();
         let project_name = self
             .active_project()
             .map(|p| p.name.as_str())
@@ -1089,9 +1116,9 @@ impl NaxiosApp {
             text("Naxios")
                 .size(15)
                 .font(bold_font())
-                .color(palette::TEXT_PRIMARY),
-            text("·").size(15).color(palette::TEXT_MUTED),
-            button(text(project_name).size(15).color(palette::TEXT_SECONDARY))
+                .color(c.text_primary),
+            text("·").size(15).color(c.text_muted),
+            button(text(project_name).size(15).color(c.text_secondary))
                 .padding([2, 0])
                 .style(ds::plain_button)
                 .on_press(Message::SelectRoute(SidebarRoute::Projects)),
@@ -1160,26 +1187,26 @@ impl NaxiosApp {
             row![
                 button(
                     row![
-                        icons::icon(icons::SEARCH, 14.0, palette::TEXT_PRIMARY),
-                        text("Ctrl K").size(11).color(palette::TEXT_SECONDARY),
+                        icons::icon(icons::SEARCH, 14.0, c.text_primary),
+                        text("Ctrl K").size(11).color(c.text_secondary),
                     ]
                     .spacing(6)
                     .align_y(Alignment::Center)
                 )
-                .padding([5, 10])
+                .padding([6, 10])
                 .style(ds::plain_button)
                 .on_press(Message::ToggleCommandPalette),
-                button(icons::icon(icons::HELP_CIRCLE, 15.0, palette::TEXT_PRIMARY))
-                    .padding([5, 8])
+                button(icons::icon(icons::HELP_CIRCLE, 15.0, c.text_primary))
+                    .padding([6, 8])
                     .style(ds::plain_button)
                     .on_press(Message::OpenTutorial),
                 button(
                     text(self.language.code())
                         .size(11)
                         .font(bold_font())
-                        .color(palette::TEXT_PRIMARY)
+                        .color(c.text_primary)
                 )
-                .padding([5, 10])
+                .padding([6, 10])
                 .style(ds::plain_button)
                 .on_press(Message::SetLanguage(next_lang)),
             ]
@@ -1208,6 +1235,7 @@ impl NaxiosApp {
     }
 
     fn view_tutorial_modal<'a>(&'a self, step: usize, s: &Strings) -> Element<'a, Message> {
+        let c = self.colors();
         let idx = step.min(4);
         let is_last = idx == 4;
 
@@ -1232,9 +1260,9 @@ impl NaxiosApp {
                     text(format!("{} / 5", idx + 1))
                         .size(12)
                         .font(Font::MONOSPACE)
-                        .color(palette::TEXT_MUTED),
+                        .color(c.text_muted),
                     horizontal_space(),
-                    button(text(s.tut_skip).size(12).color(palette::TEXT_MUTED))
+                    button(text(s.tut_skip).size(12).color(c.text_muted))
                         .padding([4, 8])
                         .style(ds::plain_button)
                         .on_press(Message::CloseTutorial),
@@ -1244,10 +1272,10 @@ impl NaxiosApp {
                 text(s.tut_step_titles[idx])
                     .size(22)
                     .font(bold_font())
-                    .color(palette::TEXT_PRIMARY),
+                    .color(c.text_primary),
                 text(s.tut_step_bodies[idx])
                     .size(14)
-                    .color(palette::TEXT_SECONDARY),
+                    .color(c.text_secondary),
                 row![
                     dots,
                     horizontal_space(),
@@ -1292,6 +1320,7 @@ impl NaxiosApp {
     }
 
     fn view_project_frame<'a>(&'a self, content: Element<'a, Message>) -> Element<'a, Message> {
+        let c = self.colors();
         let project_name = self
             .active_project()
             .map(|p| p.name.as_str())
@@ -1308,15 +1337,15 @@ impl NaxiosApp {
         let right_action: Element<'_, Message> = if self.project_tab == ProjectTab::Git {
             row![
                 button(text("Fetch").size(13).font(bold_font()))
-                    .padding([8, 16])
+                    .padding([9, 16])
                     .style(ds::secondary_button)
                     .on_press(Message::GitFetch),
                 button(text("Push").size(13).font(bold_font()))
-                    .padding([8, 16])
+                    .padding([9, 16])
                     .style(ds::secondary_button)
                     .on_press(Message::GitPush),
-                button(text("Commit changes").size(13).font(bold_font()))
-                    .padding([8, 16])
+                button(text("Commit").size(13).font(bold_font()))
+                    .padding([9, 18])
                     .style(ds::primary_button)
                     .on_press(Message::CommitChanges),
             ]
@@ -1326,17 +1355,17 @@ impl NaxiosApp {
             row![
                 button(
                     row![
-                        icons::icon(icons::TARGET, 14.0, palette::LIME),
+                        icons::icon(icons::TARGET, 14.0, c.text_primary),
                         text("Focus").size(13).font(bold_font()),
                     ]
                     .spacing(6)
                     .align_y(Alignment::Center)
                 )
-                .padding([8, 14])
+                .padding([9, 16])
                 .style(ds::secondary_button)
                 .on_press(Message::ToggleFocusMode),
                 button(text(if self.editing_issue { "Cancel" } else { "Edit issue" }).size(13).font(bold_font()))
-                    .padding([8, 16])
+                    .padding([9, 16])
                     .style(ds::secondary_button)
                     .on_press(if self.editing_issue {
                         Message::CancelEditIssue
@@ -1348,7 +1377,7 @@ impl NaxiosApp {
             .into()
         } else {
             button(text("+ New issue").size(13).font(bold_font()))
-                .padding([8, 16])
+                .padding([9, 18])
                 .style(ds::primary_button)
                 .on_press(Message::OpenNewIssue(IssueStatus::Backlog))
                 .into()
@@ -1357,17 +1386,17 @@ impl NaxiosApp {
         let header = row![
             column![
                 text(project_name)
-                    .size(30)
+                    .size(28)
                     .font(bold_font())
-                    .color(palette::TEXT_PRIMARY),
+                    .color(c.text_primary),
                 row![
-                    icons::icon(icons::GIT_BRANCH, 13.0, palette::TEXT_MUTED),
+                    icons::icon(icons::GIT_BRANCH, 13.0, c.text_muted),
                     text(project_slug)
                         .size(12)
                         .font(Font::MONOSPACE)
-                        .color(palette::TEXT_MUTED),
-                    text("·").size(12).color(palette::TEXT_MUTED),
-                    text(sprint_name).size(12).color(palette::TEXT_MUTED),
+                        .color(c.text_muted),
+                    text("·").size(12).color(c.text_muted),
+                    text(sprint_name).size(12).color(c.text_muted),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -1376,7 +1405,7 @@ impl NaxiosApp {
             horizontal_space(),
             right_action,
         ]
-        .padding([20, 0])
+        .padding([8, 0])
         .align_y(Alignment::Center);
 
         column![

@@ -14,49 +14,42 @@ pub fn view_board(app: &NaxiosApp) -> Element<'_, Message> {
 
     let filtered_count = filtered_issues(app).len();
 
+    let c = app.colors();
     let header = row![
         text(sprint_name)
-            .size(22)
+            .size(20)
             .font(bold_font())
-            .color(palette::TEXT_PRIMARY),
+            .color(c.text_primary),
         text(format!("{filtered_count} issues"))
             .size(13)
-            .color(palette::TEXT_MUTED),
+            .color(c.text_muted),
     ]
     .spacing(12)
     .align_y(Alignment::Center);
 
     let mut prio_filters = row![
-        button(text("All").size(12).color(if app.issue_priority_filter.is_none() {
-            palette::LIME_TEXT
-        } else {
-            palette::TEXT_SECONDARY
-        }))
-        .padding([6, 10])
-        .style(if app.issue_priority_filter.is_none() {
-            ds::primary_button
-        } else {
-            ds::secondary_button
-        })
-        .on_press(Message::SetPriorityFilter(None)),
-    ]
-    .spacing(4);
-
-    for p in Priority::ALL {
-        let active = app.issue_priority_filter == Some(p);
-        prio_filters = prio_filters.push(
-            button(text(p.label()).size(12).color(if active {
-                palette::LIME_TEXT
-            } else {
-                palette::TEXT_SECONDARY
-            }))
-            .padding([6, 10])
-            .style(if active {
+        button(text("All").size(12))
+            .padding([7, 14])
+            .style(if app.issue_priority_filter.is_none() {
                 ds::primary_button
             } else {
                 ds::secondary_button
             })
-            .on_press(Message::SetPriorityFilter(Some(p))),
+            .on_press(Message::SetPriorityFilter(None)),
+    ]
+    .spacing(6);
+
+    for p in Priority::ALL {
+        let active = app.issue_priority_filter == Some(p);
+        prio_filters = prio_filters.push(
+            button(text(p.label()).size(12))
+                .padding([7, 14])
+                .style(if active {
+                    ds::primary_button
+                } else {
+                    ds::secondary_button
+                })
+                .on_press(Message::SetPriorityFilter(Some(p))),
         );
     }
 
@@ -235,7 +228,7 @@ fn view_board_card(issue: &Issue) -> Element<'_, Message> {
     .spacing(8);
 
     button(card_body)
-        .padding(12)
+        .padding(14)
         .width(Length::Fill)
         .style(ds::card_button)
         .on_press(Message::OpenIssue(issue.id.clone()))

@@ -1,77 +1,118 @@
 pub mod icons;
 
 use iced::widget::{button, container, text_input};
-use iced::{Background, Border, Gradient, Shadow, Theme, Vector};
+use iced::{Background, Border, Color, Gradient, Shadow, Theme, Vector};
 
-/// Ethereal Spatial Liquid Glass design tokens (Aurora Lavender-Rose & Dark Obsidian Glass).
+pub const fn hex(v: u32) -> Color {
+    Color::from_rgb(
+        ((v >> 16) & 0xFF) as f32 / 255.0,
+        ((v >> 8) & 0xFF) as f32 / 255.0,
+        (v & 0xFF) as f32 / 255.0,
+    )
+}
+
+pub const fn rgba(v: u32, a: f32) -> Color {
+    Color::from_rgba(
+        ((v >> 16) & 0xFF) as f32 / 255.0,
+        ((v >> 8) & 0xFF) as f32 / 255.0,
+        (v & 0xFF) as f32 / 255.0,
+        a,
+    )
+}
+
+/// Theme-aware high-contrast color tokens (WCAG AA/AAA on both Aurora Light and Dark Glass).
+#[derive(Debug, Clone, Copy)]
+pub struct Colors {
+    pub dark: bool,
+    pub text_primary: Color,
+    pub text_secondary: Color,
+    pub text_muted: Color,
+    pub accent_bg: Color,
+    pub accent_text: Color,
+    pub success: Color,
+    pub warning: Color,
+    pub danger: Color,
+    pub info_purple: Color,
+    pub info_blue: Color,
+}
+
+impl Colors {
+    pub const fn for_mode(dark: bool) -> Self {
+        if dark {
+            Self::dark()
+        } else {
+            Self::aurora()
+        }
+    }
+
+    /// Light Aurora Liquid Glass: deep slate ink on milky frosted glass (contrast > 10:1).
+    pub const fn aurora() -> Self {
+        Self {
+            dark: false,
+            text_primary: hex(0x181B2C),
+            text_secondary: hex(0x3B405A),
+            text_muted: hex(0x5E6480),
+            accent_bg: hex(0x1E2238),
+            accent_text: hex(0xFFFFFF),
+            success: hex(0x0E6B47),
+            warning: hex(0x9A5810),
+            danger: hex(0xB52B3B),
+            info_purple: hex(0x4E3DA8),
+            info_blue: hex(0x1F5BA8),
+        }
+    }
+
+    /// Dark Obsidian Glass: crisp pearl white on deep twilight glass (contrast > 11:1).
+    pub const fn dark() -> Self {
+        Self {
+            dark: true,
+            text_primary: hex(0xF4F5FA),
+            text_secondary: hex(0xC0C5DA),
+            text_muted: hex(0x8D94B0),
+            accent_bg: hex(0xFFFFFF),
+            accent_text: hex(0x181B2C),
+            success: hex(0x7CE6B5),
+            warning: hex(0xF6C482),
+            danger: hex(0xF59393),
+            info_purple: hex(0xC1B5FF),
+            info_blue: hex(0x95C5FF),
+        }
+    }
+}
+
+/// Legacy palette module (maps to Aurora Light high-contrast defaults for any static lookups).
 pub mod palette {
+    use super::{hex, rgba};
     use iced::Color;
 
-    pub const fn hex(v: u32) -> Color {
-        Color::from_rgb(
-            ((v >> 16) & 0xFF) as f32 / 255.0,
-            ((v >> 8) & 0xFF) as f32 / 255.0,
-            (v & 0xFF) as f32 / 255.0,
-        )
-    }
+    pub const AURORA_START: Color = hex(0xC2C8E6);
+    pub const AURORA_MID: Color = hex(0xD8D1E6);
+    pub const AURORA_END: Color = hex(0xECD5DF);
 
-    pub const fn rgba(v: u32, a: f32) -> Color {
-        Color::from_rgba(
-            ((v >> 16) & 0xFF) as f32 / 255.0,
-            ((v >> 8) & 0xFF) as f32 / 255.0,
-            (v & 0xFF) as f32 / 255.0,
-            a,
-        )
-    }
+    pub const DARK_START: Color = hex(0x111322);
+    pub const DARK_MID: Color = hex(0x181A2E);
+    pub const DARK_END: Color = hex(0x241D38);
 
-    // Aurora Liquid Glass Canvas stops (matching reference lavender -> mist -> blush rose)
-    pub const AURORA_START: Color = hex(0x8D95C6);
-    pub const AURORA_MID: Color = hex(0xABA4CA);
-    pub const AURORA_END: Color = hex(0xD8B4C2);
+    pub const TEXT_PRIMARY: Color = hex(0x181B2C);
+    pub const TEXT_SECONDARY: Color = hex(0x3B405A);
+    pub const TEXT_MUTED: Color = hex(0x5E6480);
 
-    // Dark Obsidian Glass Canvas stops
-    pub const DARK_START: Color = hex(0x141625);
-    pub const DARK_MID: Color = hex(0x1E1D33);
-    pub const DARK_END: Color = hex(0x2B223C);
+    pub const LIME: Color = hex(0x1E2238);
+    pub const LIME_TEXT: Color = hex(0xFFFFFF);
 
-    // Frosted Glass Surfaces
-    pub const CANVAS: Color = hex(0x9A9EC9);
-    pub const SIDEBAR: Color = rgba(0xFFFFFF, 0.14);
-    pub const CARD: Color = rgba(0xFFFFFF, 0.16);
-    pub const CARD_HOVER: Color = rgba(0xFFFFFF, 0.24);
-    pub const SURFACE_ELEVATED: Color = rgba(0xFFFFFF, 0.22);
-    pub const SURFACE_HOVER: Color = rgba(0xFFFFFF, 0.30);
-    pub const ROW_HIGHLIGHT: Color = rgba(0xFFFFFF, 0.14);
+    pub const SUCCESS: Color = hex(0x0E6B47);
+    pub const SUCCESS_BG: Color = rgba(0x16A34A, 0.14);
+    pub const WARNING: Color = hex(0x9A5810);
+    pub const DANGER: Color = hex(0xB52B3B);
+    pub const DANGER_BG: Color = rgba(0xDC2626, 0.13);
+    pub const INFO_PURPLE: Color = hex(0x4E3DA8);
+    pub const INFO_BLUE: Color = hex(0x1F5BA8);
 
-    // Luminous Glass Borders
-    pub const BORDER: Color = rgba(0xFFFFFF, 0.26);
-    pub const BORDER_STRONG: Color = rgba(0xFFFFFF, 0.44);
-    pub const GLASS_BORDER: Color = rgba(0xFFFFFF, 0.42);
+    pub const MODAL_BACKDROP: Color = rgba(0x101222, 0.50);
+}
 
-    // Primary Luminous White Pill Accent (just like "Sleep Tips" CTA in reference)
-    pub const LIME: Color = hex(0xFFFFFF);
-    pub const LIME_HOVER: Color = rgba(0xFFFFFF, 0.90);
-    pub const LIME_TEXT: Color = hex(0x232538);
-    pub const LIME_BADGE_BG: Color = rgba(0xFFFFFF, 0.24);
-
-    // Crisp High-Contrast Typography on Glass
-    pub const TEXT_PRIMARY: Color = hex(0xFFFFFF);
-    pub const TEXT_SECONDARY: Color = rgba(0xFFFFFF, 0.84);
-    pub const TEXT_MUTED: Color = rgba(0xFFFFFF, 0.66);
-
-    // Semantic (high-contrast soft luminous tones)
-    pub const SUCCESS: Color = hex(0xB8F5D0);
-    pub const SUCCESS_BG: Color = rgba(0x34D399, 0.22);
-    pub const WARNING: Color = hex(0xFFE0B2);
-    pub const DANGER: Color = hex(0xFFB4B4);
-    pub const DANGER_BG: Color = rgba(0xF87171, 0.22);
-    pub const INFO_PURPLE: Color = hex(0xE2D9FF);
-    pub const INFO_BLUE: Color = hex(0xC7E2FF);
-
-    // Modal & Overlay
-    pub const MODAL_BACKDROP: Color = rgba(0x161828, 0.56);
-    pub const MODAL_GLASS_TOP: Color = rgba(0x2A2D46, 0.94);
-    pub const MODAL_GLASS_BOTTOM: Color = rgba(0x1E2036, 0.96);
+fn is_dark(theme: &Theme) -> bool {
+    theme.palette().background.r < 0.25
 }
 
 pub fn naxios_theme() -> Theme {
@@ -92,15 +133,15 @@ pub fn naxios_dark_theme() -> Theme {
         "Naxios Dark Glass".to_string(),
         iced::theme::Palette {
             background: palette::DARK_START,
-            text: palette::TEXT_PRIMARY,
-            primary: palette::LIME,
-            success: palette::SUCCESS,
-            danger: palette::DANGER,
+            text: hex(0xF4F5FA),
+            primary: hex(0xFFFFFF),
+            success: hex(0x7CE6B5),
+            danger: hex(0xF59393),
         },
     )
 }
 
-// ---- Spatial Atmospheric Canvas ----
+// ---- Theme-aware Spatial Atmospheric Canvas & Glass Surfaces ----
 
 pub fn aurora_canvas_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
     move |_theme| {
@@ -123,104 +164,159 @@ pub fn aurora_canvas_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
 }
 
 pub fn canvas_style(_theme: &Theme) -> container::Style {
-    container::Style {
-        background: None,
-        ..Default::default()
+    container::Style::default()
+}
+
+pub fn floating_rail_style(theme: &Theme) -> container::Style {
+    if is_dark(theme) {
+        container::Style {
+            background: Some(Background::Color(rgba(0xFFFFFF, 0.08))),
+            border: Border {
+                color: rgba(0xFFFFFF, 0.16),
+                width: 1.0,
+                radius: 28.0.into(),
+            },
+            shadow: Shadow {
+                color: rgba(0x000000, 0.30),
+                offset: Vector::new(0.0, 8.0),
+                blur_radius: 24.0,
+            },
+            ..Default::default()
+        }
+    } else {
+        container::Style {
+            background: Some(Background::Color(rgba(0xFFFFFF, 0.56))),
+            border: Border {
+                color: rgba(0xFFFFFF, 0.85),
+                width: 1.0,
+                radius: 28.0.into(),
+            },
+            shadow: Shadow {
+                color: rgba(0x232645, 0.10),
+                offset: Vector::new(0.0, 8.0),
+                blur_radius: 22.0,
+            },
+            ..Default::default()
+        }
     }
 }
 
-pub fn sidebar_style(_theme: &Theme) -> container::Style {
-    container::Style {
-        background: None,
-        ..Default::default()
+/// Frosted Liquid Glass Card — milky translucent white in Aurora Light, dark slate glass in Dark.
+pub fn card_style(theme: &Theme) -> container::Style {
+    if is_dark(theme) {
+        let grad = Gradient::Linear(
+            iced::gradient::Linear::new(std::f32::consts::PI)
+                .add_stop(0.0, rgba(0xFFFFFF, 0.09))
+                .add_stop(1.0, rgba(0xFFFFFF, 0.04)),
+        );
+        container::Style {
+            background: Some(Background::Gradient(grad)),
+            border: Border {
+                color: rgba(0xFFFFFF, 0.15),
+                width: 1.0,
+                radius: 20.0.into(),
+            },
+            shadow: Shadow {
+                color: rgba(0x000000, 0.28),
+                offset: Vector::new(0.0, 8.0),
+                blur_radius: 24.0,
+            },
+            ..Default::default()
+        }
+    } else {
+        let grad = Gradient::Linear(
+            iced::gradient::Linear::new(std::f32::consts::PI)
+                .add_stop(0.0, rgba(0xFFFFFF, 0.68))
+                .add_stop(1.0, rgba(0xFFFFFF, 0.50)),
+        );
+        container::Style {
+            background: Some(Background::Gradient(grad)),
+            border: Border {
+                color: rgba(0xFFFFFF, 0.88),
+                width: 1.0,
+                radius: 20.0.into(),
+            },
+            shadow: Shadow {
+                color: rgba(0x282B4D, 0.09),
+                offset: Vector::new(0.0, 8.0),
+                blur_radius: 22.0,
+            },
+            ..Default::default()
+        }
     }
 }
 
-/// Floating frosted vertical glass rail pill (matches the left floating pill in reference image).
-pub fn floating_rail_style(_theme: &Theme) -> container::Style {
+pub fn hero_medallion_outer_style(theme: &Theme) -> container::Style {
+    let (bg, border) = if is_dark(theme) {
+        (rgba(0xFFFFFF, 0.05), rgba(0xFFFFFF, 0.22))
+    } else {
+        (rgba(0xFFFFFF, 0.34), rgba(0xFFFFFF, 0.78))
+    };
     container::Style {
-        background: Some(Background::Color(palette::rgba(0xFFFFFF, 0.16))),
+        background: Some(Background::Color(bg)),
         border: Border {
-            color: palette::rgba(0xFFFFFF, 0.34),
-            width: 1.0,
-            radius: 28.0.into(),
-        },
-        shadow: Shadow {
-            color: palette::rgba(0x1E1F36, 0.16),
-            offset: Vector::new(0.0, 8.0),
-            blur_radius: 24.0,
-        },
-        ..Default::default()
-    }
-}
-
-/// Airy Frosted Liquid Glass Card (22px radius, luminous hairline border, soft depth).
-pub fn card_style(_theme: &Theme) -> container::Style {
-    let grad = Gradient::Linear(
-        iced::gradient::Linear::new(std::f32::consts::PI)
-            .add_stop(0.0, palette::rgba(0xFFFFFF, 0.20))
-            .add_stop(1.0, palette::rgba(0xFFFFFF, 0.11)),
-    );
-    container::Style {
-        background: Some(Background::Gradient(grad)),
-        border: Border {
-            color: palette::rgba(0xFFFFFF, 0.30),
-            width: 1.0,
-            radius: 22.0.into(),
-        },
-        shadow: Shadow {
-            color: palette::rgba(0x1E1F36, 0.12),
-            offset: Vector::new(0.0, 8.0),
-            blur_radius: 22.0,
-        },
-        ..Default::default()
-    }
-}
-
-/// Circular Frosted Glass Hero Medallion (matches the central 89% circle in reference image).
-pub fn hero_medallion_outer_style(_theme: &Theme) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(palette::rgba(0xFFFFFF, 0.08))),
-        border: Border {
-            color: palette::rgba(0xFFFFFF, 0.32),
-            width: 1.2,
+            color: border,
+            width: 1.5,
             radius: 999.0.into(),
         },
         ..Default::default()
     }
 }
 
-pub fn hero_medallion_inner_style(_theme: &Theme) -> container::Style {
-    let grad = Gradient::Linear(
-        iced::gradient::Linear::new(2.4)
-            .add_stop(0.0, palette::rgba(0xFFFFFF, 0.28))
-            .add_stop(1.0, palette::rgba(0xFFFFFF, 0.14)),
-    );
-    container::Style {
-        background: Some(Background::Gradient(grad)),
-        border: Border {
-            color: palette::rgba(0xFFFFFF, 0.48),
-            width: 1.4,
-            radius: 999.0.into(),
-        },
-        shadow: Shadow {
-            color: palette::rgba(0x1E1F36, 0.20),
-            offset: Vector::new(0.0, 12.0),
-            blur_radius: 30.0,
-        },
-        ..Default::default()
+pub fn hero_medallion_inner_style(theme: &Theme) -> container::Style {
+    if is_dark(theme) {
+        let grad = Gradient::Linear(
+            iced::gradient::Linear::new(2.4)
+                .add_stop(0.0, rgba(0xFFFFFF, 0.14))
+                .add_stop(1.0, rgba(0xFFFFFF, 0.06)),
+        );
+        container::Style {
+            background: Some(Background::Gradient(grad)),
+            border: Border {
+                color: rgba(0xFFFFFF, 0.28),
+                width: 1.4,
+                radius: 999.0.into(),
+            },
+            shadow: Shadow {
+                color: rgba(0x000000, 0.35),
+                offset: Vector::new(0.0, 12.0),
+                blur_radius: 30.0,
+            },
+            ..Default::default()
+        }
+    } else {
+        let grad = Gradient::Linear(
+            iced::gradient::Linear::new(2.4)
+                .add_stop(0.0, rgba(0xFFFFFF, 0.82))
+                .add_stop(1.0, rgba(0xFFFFFF, 0.62)),
+        );
+        container::Style {
+            background: Some(Background::Gradient(grad)),
+            border: Border {
+                color: rgba(0xFFFFFF, 0.96),
+                width: 1.5,
+                radius: 999.0.into(),
+            },
+            shadow: Shadow {
+                color: rgba(0x282B4D, 0.12),
+                offset: Vector::new(0.0, 12.0),
+                blur_radius: 28.0,
+            },
+            ..Default::default()
+        }
     }
 }
 
-pub fn board_card_style(_theme: &Theme) -> container::Style {
-    card_style(_theme)
-}
-
-pub fn elevated_box_style(_theme: &Theme) -> container::Style {
+pub fn elevated_box_style(theme: &Theme) -> container::Style {
+    let (bg, border) = if is_dark(theme) {
+        (rgba(0xFFFFFF, 0.09), rgba(0xFFFFFF, 0.16))
+    } else {
+        (rgba(0xFFFFFF, 0.62), rgba(0xFFFFFF, 0.86))
+    };
     container::Style {
-        background: Some(Background::Color(palette::rgba(0xFFFFFF, 0.16))),
+        background: Some(Background::Color(bg)),
         border: Border {
-            color: palette::rgba(0xFFFFFF, 0.28),
+            color: border,
             width: 1.0,
             radius: 14.0.into(),
         },
@@ -228,11 +324,16 @@ pub fn elevated_box_style(_theme: &Theme) -> container::Style {
     }
 }
 
-pub fn glass_pill_style(_theme: &Theme) -> container::Style {
+pub fn glass_pill_style(theme: &Theme) -> container::Style {
+    let (bg, border) = if is_dark(theme) {
+        (rgba(0xFFFFFF, 0.10), rgba(0xFFFFFF, 0.20))
+    } else {
+        (rgba(0xFFFFFF, 0.62), rgba(0xFFFFFF, 0.90))
+    };
     container::Style {
-        background: Some(Background::Color(palette::rgba(0xFFFFFF, 0.18))),
+        background: Some(Background::Color(bg)),
         border: Border {
-            color: palette::rgba(0xFFFFFF, 0.36),
+            color: border,
             width: 1.0,
             radius: 999.0.into(),
         },
@@ -240,21 +341,26 @@ pub fn glass_pill_style(_theme: &Theme) -> container::Style {
     }
 }
 
-pub fn glass_modal_style(_theme: &Theme) -> container::Style {
+pub fn glass_modal_style(theme: &Theme) -> container::Style {
+    let (top, bot, border) = if is_dark(theme) {
+        (rgba(0x22253C, 0.97), rgba(0x181A2E, 0.98), rgba(0xFFFFFF, 0.22))
+    } else {
+        (rgba(0xFFFFFF, 0.95), rgba(0xF4F3FA, 0.97), rgba(0xFFFFFF, 0.98))
+    };
     let grad = Gradient::Linear(
         iced::gradient::Linear::new(std::f32::consts::PI)
-            .add_stop(0.0, palette::MODAL_GLASS_TOP)
-            .add_stop(1.0, palette::MODAL_GLASS_BOTTOM),
+            .add_stop(0.0, top)
+            .add_stop(1.0, bot),
     );
     container::Style {
         background: Some(Background::Gradient(grad)),
         border: Border {
-            color: palette::rgba(0xFFFFFF, 0.36),
+            color: border,
             width: 1.2,
             radius: 24.0.into(),
         },
         shadow: Shadow {
-            color: palette::rgba(0x0B0C1A, 0.55),
+            color: rgba(0x101222, 0.35),
             offset: Vector::new(0.0, 16.0),
             blur_radius: 40.0,
         },
@@ -262,28 +368,26 @@ pub fn glass_modal_style(_theme: &Theme) -> container::Style {
     }
 }
 
-pub fn kbd_badge_style(_theme: &Theme) -> container::Style {
+pub fn divider_style(theme: &Theme) -> container::Style {
+    let c = if is_dark(theme) {
+        rgba(0xFFFFFF, 0.12)
+    } else {
+        rgba(0x181B2C, 0.10)
+    };
     container::Style {
-        background: Some(Background::Color(palette::rgba(0xFFFFFF, 0.16))),
-        border: Border {
-            color: palette::rgba(0xFFFFFF, 0.30),
-            width: 1.0,
-            radius: 999.0.into(),
-        },
+        background: Some(Background::Color(c)),
         ..Default::default()
     }
 }
 
-pub fn divider_style(_theme: &Theme) -> container::Style {
+pub fn lime_underline_style(theme: &Theme) -> container::Style {
+    let c = if is_dark(theme) {
+        hex(0xFFFFFF)
+    } else {
+        hex(0x1E2238)
+    };
     container::Style {
-        background: Some(Background::Color(palette::rgba(0xFFFFFF, 0.18))),
-        ..Default::default()
-    }
-}
-
-pub fn lime_underline_style(_theme: &Theme) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(palette::TEXT_PRIMARY)),
+        background: Some(Background::Color(c)),
         border: Border {
             radius: 999.0.into(),
             ..Default::default()
@@ -292,20 +396,18 @@ pub fn lime_underline_style(_theme: &Theme) -> container::Style {
     }
 }
 
-pub fn segment_done_style(_theme: &Theme) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(palette::TEXT_PRIMARY)),
-        border: Border {
-            radius: 999.0.into(),
-            ..Default::default()
-        },
-        ..Default::default()
-    }
+pub fn segment_done_style(theme: &Theme) -> container::Style {
+    lime_underline_style(theme)
 }
 
-pub fn segment_todo_style(_theme: &Theme) -> container::Style {
+pub fn segment_todo_style(theme: &Theme) -> container::Style {
+    let c = if is_dark(theme) {
+        rgba(0xFFFFFF, 0.18)
+    } else {
+        rgba(0x181B2C, 0.14)
+    };
     container::Style {
-        background: Some(Background::Color(palette::rgba(0xFFFFFF, 0.22))),
+        background: Some(Background::Color(c)),
         border: Border {
             radius: 999.0.into(),
             ..Default::default()
@@ -328,16 +430,26 @@ pub fn diff_del_row_style(_theme: &Theme) -> container::Style {
     }
 }
 
-pub fn diff_hunk_row_style(_theme: &Theme) -> container::Style {
+pub fn diff_hunk_row_style(theme: &Theme) -> container::Style {
+    let c = if is_dark(theme) {
+        rgba(0xFFFFFF, 0.08)
+    } else {
+        rgba(0x181B2C, 0.06)
+    };
     container::Style {
-        background: Some(Background::Color(palette::rgba(0xFFFFFF, 0.12))),
+        background: Some(Background::Color(c)),
         ..Default::default()
     }
 }
 
-pub fn pf_badge_style(_theme: &Theme) -> container::Style {
+pub fn pf_badge_style(theme: &Theme) -> container::Style {
+    let c = if is_dark(theme) {
+        rgba(0xFFFFFF, 0.16)
+    } else {
+        rgba(0x1E2238, 0.10)
+    };
     container::Style {
-        background: Some(Background::Color(palette::rgba(0xFFFFFF, 0.24))),
+        background: Some(Background::Color(c)),
         border: Border {
             radius: 999.0.into(),
             ..Default::default()
@@ -346,22 +458,20 @@ pub fn pf_badge_style(_theme: &Theme) -> container::Style {
     }
 }
 
-pub fn avatar_box_style(_theme: &Theme) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(palette::rgba(0xFFFFFF, 0.24))),
-        border: Border {
-            radius: 999.0.into(),
-            ..Default::default()
-        },
-        ..Default::default()
-    }
+pub fn avatar_box_style(theme: &Theme) -> container::Style {
+    pf_badge_style(theme)
 }
 
-pub fn pill_badge_style(_theme: &Theme) -> container::Style {
+pub fn pill_badge_style(theme: &Theme) -> container::Style {
+    let (bg, border) = if is_dark(theme) {
+        (rgba(0xFFFFFF, 0.10), rgba(0xFFFFFF, 0.18))
+    } else {
+        (rgba(0x1E2238, 0.07), rgba(0x1E2238, 0.14))
+    };
     container::Style {
-        background: Some(Background::Color(palette::rgba(0xFFFFFF, 0.16))),
+        background: Some(Background::Color(bg)),
         border: Border {
-            color: palette::rgba(0xFFFFFF, 0.28),
+            color: border,
             width: 1.0,
             radius: 999.0.into(),
         },
@@ -369,84 +479,121 @@ pub fn pill_badge_style(_theme: &Theme) -> container::Style {
     }
 }
 
-// ---- Zero-Box-Hover Button Styles ----
+// ---- Theme-Aware, Zero-Box-Hover Button Styles ----
 
-/// Luminous White Pill CTA (matches "Sleep Tips" pill in reference image).
-pub fn primary_button(_theme: &Theme, status: button::Status) -> button::Style {
-    let bg = match status {
-        button::Status::Hovered => palette::rgba(0xFFFFFF, 0.92),
-        button::Status::Pressed => palette::rgba(0xFFFFFF, 0.82),
-        _ => palette::LIME,
+pub fn primary_button(theme: &Theme, status: button::Status) -> button::Style {
+    let (bg, text_color) = if is_dark(theme) {
+        let b = match status {
+            button::Status::Hovered => rgba(0xFFFFFF, 0.90),
+            button::Status::Pressed => rgba(0xFFFFFF, 0.80),
+            _ => hex(0xFFFFFF),
+        };
+        (b, hex(0x181B2C))
+    } else {
+        let b = match status {
+            button::Status::Hovered => hex(0x2D3252),
+            button::Status::Pressed => hex(0x141728),
+            _ => hex(0x1E2238),
+        };
+        (b, hex(0xFFFFFF))
     };
     button::Style {
         background: Some(Background::Color(bg)),
-        text_color: palette::LIME_TEXT,
+        text_color,
         border: Border {
             radius: 999.0.into(),
             ..Default::default()
         },
         shadow: Shadow {
-            color: palette::rgba(0x1E1F36, 0.16),
+            color: rgba(0x181B2C, 0.14),
             offset: Vector::new(0.0, 4.0),
-            blur_radius: 12.0,
+            blur_radius: 10.0,
         },
         ..Default::default()
     }
 }
 
-/// Frosted Glass Pill Secondary Button — smooth translucency shift, NO outer box.
-pub fn secondary_button(_theme: &Theme, status: button::Status) -> button::Style {
-    let bg = match status {
-        button::Status::Hovered => palette::rgba(0xFFFFFF, 0.26),
-        button::Status::Pressed => palette::rgba(0xFFFFFF, 0.32),
-        _ => palette::rgba(0xFFFFFF, 0.15),
-    };
-    button::Style {
-        background: Some(Background::Color(bg)),
-        text_color: palette::TEXT_PRIMARY,
-        border: Border {
-            color: palette::rgba(0xFFFFFF, 0.32),
-            width: 1.0,
-            radius: 999.0.into(),
-        },
-        ..Default::default()
-    }
-}
-
-/// Circular floating rail icon button — active has a luminous pearl-white circle!
-pub fn rail_icon_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_theme, status| {
-        let bg = if active {
-            Some(Background::Color(palette::rgba(0xFFFFFF, 0.94)))
-        } else {
-            match status {
-                button::Status::Hovered | button::Status::Pressed => {
-                    Some(Background::Color(palette::rgba(0xFFFFFF, 0.20)))
-                }
-                _ => None,
-            }
+pub fn secondary_button(theme: &Theme, status: button::Status) -> button::Style {
+    if is_dark(theme) {
+        let bg = match status {
+            button::Status::Hovered => rgba(0xFFFFFF, 0.18),
+            button::Status::Pressed => rgba(0xFFFFFF, 0.24),
+            _ => rgba(0xFFFFFF, 0.10),
         };
         button::Style {
-            background: bg,
-            text_color: if active {
-                palette::LIME_TEXT
-            } else {
-                palette::TEXT_PRIMARY
-            },
+            background: Some(Background::Color(bg)),
+            text_color: hex(0xF4F5FA),
             border: Border {
+                color: rgba(0xFFFFFF, 0.20),
+                width: 1.0,
                 radius: 999.0.into(),
-                ..Default::default()
+            },
+            ..Default::default()
+        }
+    } else {
+        let bg = match status {
+            button::Status::Hovered => rgba(0xFFFFFF, 0.88),
+            button::Status::Pressed => rgba(0xFFFFFF, 0.96),
+            _ => rgba(0xFFFFFF, 0.66),
+        };
+        button::Style {
+            background: Some(Background::Color(bg)),
+            text_color: hex(0x181B2C),
+            border: Border {
+                color: rgba(0x181B2C, 0.14),
+                width: 1.0,
+                radius: 999.0.into(),
             },
             ..Default::default()
         }
     }
 }
 
-/// Background-free subtle hover button (no ugly rectangular box!).
-pub fn ghost_button(_theme: &Theme, status: button::Status) -> button::Style {
+pub fn rail_icon_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        if is_dark(theme) {
+            let bg = if active {
+                Some(Background::Color(hex(0xFFFFFF)))
+            } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                Some(Background::Color(rgba(0xFFFFFF, 0.14)))
+            } else {
+                None
+            };
+            button::Style {
+                background: bg,
+                text_color: if active { hex(0x181B2C) } else { hex(0xF4F5FA) },
+                border: Border {
+                    radius: 999.0.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+        } else {
+            let bg = if active {
+                Some(Background::Color(hex(0x1E2238)))
+            } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                Some(Background::Color(rgba(0x1E2238, 0.08)))
+            } else {
+                None
+            };
+            button::Style {
+                background: bg,
+                text_color: if active { hex(0xFFFFFF) } else { hex(0x181B2C) },
+                border: Border {
+                    radius: 999.0.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+        }
+    }
+}
+
+pub fn ghost_button(theme: &Theme, status: button::Status) -> button::Style {
+    let c = Colors::for_mode(is_dark(theme));
     let text_color = match status {
-        button::Status::Hovered | button::Status::Pressed => palette::TEXT_PRIMARY,
-        _ => palette::TEXT_SECONDARY,
+        button::Status::Hovered | button::Status::Pressed => c.text_primary,
+        _ => c.text_secondary,
     };
     button::Style {
         background: None,
@@ -456,16 +603,15 @@ pub fn ghost_button(_theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
-/// Clean top navigation link — ZERO box/background on hover, crisp opacity & weight transition only.
 pub fn tab_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_theme, status| {
+    move |theme, status| {
+        let c = Colors::for_mode(is_dark(theme));
         let text_color = if active {
-            palette::TEXT_PRIMARY
+            c.text_primary
+        } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+            c.text_primary
         } else {
-            match status {
-                button::Status::Hovered | button::Status::Pressed => palette::TEXT_PRIMARY,
-                _ => palette::TEXT_MUTED,
-            }
+            c.text_muted
         };
         button::Style {
             background: None,
@@ -476,55 +622,78 @@ pub fn tab_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::St
     }
 }
 
-/// Frosted Glass interactive card button (22px rounded, gentle glass brightening on hover).
-pub fn card_button(_theme: &Theme, status: button::Status) -> button::Style {
-    let (bg, border_color) = match status {
-        button::Status::Hovered | button::Status::Pressed => (
-            palette::CARD_HOVER,
-            palette::rgba(0xFFFFFF, 0.48),
-        ),
-        _ => (palette::CARD, palette::rgba(0xFFFFFF, 0.28)),
-    };
-    button::Style {
-        background: Some(Background::Color(bg)),
-        text_color: palette::TEXT_PRIMARY,
-        border: Border {
-            color: border_color,
-            width: 1.0,
-            radius: 20.0.into(),
-        },
-        ..Default::default()
+pub fn card_button(theme: &Theme, status: button::Status) -> button::Style {
+    if is_dark(theme) {
+        let (bg, border_color) = match status {
+            button::Status::Hovered | button::Status::Pressed => {
+                (rgba(0xFFFFFF, 0.14), rgba(0xFFFFFF, 0.28))
+            }
+            _ => (rgba(0xFFFFFF, 0.08), rgba(0xFFFFFF, 0.15)),
+        };
+        button::Style {
+            background: Some(Background::Color(bg)),
+            text_color: hex(0xF4F5FA),
+            border: Border {
+                color: border_color,
+                width: 1.0,
+                radius: 18.0.into(),
+            },
+            ..Default::default()
+        }
+    } else {
+        let (bg, border_color) = match status {
+            button::Status::Hovered | button::Status::Pressed => {
+                (rgba(0xFFFFFF, 0.86), rgba(0xFFFFFF, 0.98))
+            }
+            _ => (rgba(0xFFFFFF, 0.62), rgba(0xFFFFFF, 0.86)),
+        };
+        button::Style {
+            background: Some(Background::Color(bg)),
+            text_color: hex(0x181B2C),
+            border: Border {
+                color: border_color,
+                width: 1.0,
+                radius: 18.0.into(),
+            },
+            ..Default::default()
+        }
     }
 }
 
-/// Completely transparent wrapper button (never draws a box around its child).
-pub fn plain_button(_theme: &Theme, _status: button::Status) -> button::Style {
+pub fn plain_button(theme: &Theme, _status: button::Status) -> button::Style {
+    let c = Colors::for_mode(is_dark(theme));
     button::Style {
         background: None,
-        text_color: palette::TEXT_PRIMARY,
+        text_color: c.text_primary,
         border: Border::default(),
         ..Default::default()
     }
 }
 
-pub fn nav_item_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    rail_icon_button(active)
-}
-
 pub fn row_button(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_theme, status| {
+    move |theme, status| {
+        let dark = is_dark(theme);
+        let c = Colors::for_mode(dark);
         let bg = if selected {
-            Some(Background::Color(palette::rgba(0xFFFFFF, 0.20)))
+            Some(Background::Color(if dark {
+                rgba(0xFFFFFF, 0.14)
+            } else {
+                rgba(0x1E2238, 0.09)
+            }))
         } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
-            Some(Background::Color(palette::rgba(0xFFFFFF, 0.12)))
+            Some(Background::Color(if dark {
+                rgba(0xFFFFFF, 0.08)
+            } else {
+                rgba(0x1E2238, 0.05)
+            }))
         } else {
             None
         };
         button::Style {
             background: bg,
-            text_color: palette::TEXT_PRIMARY,
+            text_color: c.text_primary,
             border: Border {
-                radius: 14.0.into(),
+                radius: 12.0.into(),
                 ..Default::default()
             },
             ..Default::default()
@@ -532,34 +701,55 @@ pub fn row_button(selected: bool) -> impl Fn(&Theme, button::Status) -> button::
     }
 }
 
-pub fn link_lime_button(_theme: &Theme, status: button::Status) -> button::Style {
+pub fn link_lime_button(theme: &Theme, status: button::Status) -> button::Style {
+    let c = Colors::for_mode(is_dark(theme));
     button::Style {
         background: None,
         text_color: match status {
-            button::Status::Hovered => palette::TEXT_PRIMARY,
-            _ => palette::TEXT_SECONDARY,
+            button::Status::Hovered => c.text_primary,
+            _ => c.info_purple,
         },
         border: Border::default(),
         ..Default::default()
     }
 }
 
-pub fn input_style(_theme: &Theme, status: text_input::Status) -> text_input::Style {
-    let border_color = match status {
-        text_input::Status::Focused => palette::rgba(0xFFFFFF, 0.72),
-        text_input::Status::Hovered => palette::rgba(0xFFFFFF, 0.45),
-        _ => palette::rgba(0xFFFFFF, 0.28),
-    };
-    text_input::Style {
-        background: Background::Color(palette::rgba(0x181A2C, 0.34)),
-        border: Border {
-            color: border_color,
-            width: 1.0,
-            radius: 14.0.into(),
-        },
-        icon: palette::TEXT_MUTED,
-        placeholder: palette::TEXT_MUTED,
-        value: palette::TEXT_PRIMARY,
-        selection: palette::rgba(0xFFFFFF, 0.26),
+pub fn input_style(theme: &Theme, status: text_input::Status) -> text_input::Style {
+    if is_dark(theme) {
+        let border_color = match status {
+            text_input::Status::Focused => rgba(0xFFFFFF, 0.55),
+            text_input::Status::Hovered => rgba(0xFFFFFF, 0.30),
+            _ => rgba(0xFFFFFF, 0.16),
+        };
+        text_input::Style {
+            background: Background::Color(rgba(0x0D0F1C, 0.55)),
+            border: Border {
+                color: border_color,
+                width: 1.0,
+                radius: 12.0.into(),
+            },
+            icon: hex(0x8D94B0),
+            placeholder: hex(0x8D94B0),
+            value: hex(0xF4F5FA),
+            selection: rgba(0xFFFFFF, 0.22),
+        }
+    } else {
+        let border_color = match status {
+            text_input::Status::Focused => hex(0x1E2238),
+            text_input::Status::Hovered => rgba(0x181B2C, 0.30),
+            _ => rgba(0x181B2C, 0.16),
+        };
+        text_input::Style {
+            background: Background::Color(rgba(0xFFFFFF, 0.78)),
+            border: Border {
+                color: border_color,
+                width: 1.0,
+                radius: 12.0.into(),
+            },
+            icon: hex(0x5E6480),
+            placeholder: hex(0x5E6480),
+            value: hex(0x181B2C),
+            selection: rgba(0x1E2238, 0.16),
+        }
     }
 }

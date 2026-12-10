@@ -6,7 +6,8 @@ use naxios_git::{DiffLineKind, FileChangeKind};
 use crate::{bold_font, GitSubTab, Message, NaxiosApp};
 
 pub fn view_git_workspace(app: &NaxiosApp) -> Element<'_, Message> {
-    let mut sub_tabs = row![].spacing(18);
+    let c = app.colors();
+    let mut sub_tabs = row![].spacing(22);
     for st in GitSubTab::ALL {
         let active = app.git_sub_tab == st;
         sub_tabs = sub_tabs.push(
@@ -46,7 +47,7 @@ pub fn view_git_workspace(app: &NaxiosApp) -> Element<'_, Message> {
             text(&app.repo_status.remote)
                 .size(12)
                 .font(Font::MONOSPACE)
-                .color(palette::TEXT_MUTED),
+                .color(c.text_muted),
         ]
         .align_y(Alignment::Center),
         body,
@@ -483,59 +484,60 @@ fn view_changes_tab(app: &NaxiosApp) -> Element<'_, Message> {
 }
 
 fn view_history_tab(app: &NaxiosApp) -> Element<'_, Message> {
+    let c = app.colors();
     let mut list = column![
-        text("Recent commits")
-            .size(18)
-            .font(bold_font())
-            .color(palette::TEXT_PRIMARY),
+        row![
+            text("Recent commits")
+                .size(16)
+                .font(bold_font())
+                .color(c.text_primary),
+            horizontal_space(),
+            text(format!("{} commits", app.recent_commits.len()))
+                .size(12)
+                .font(Font::MONOSPACE)
+                .color(c.text_muted),
+        ]
+        .align_y(Alignment::Center),
         container(horizontal_space())
             .height(1)
             .width(Length::Fill)
             .style(ds::divider_style),
     ]
-    .spacing(4);
+    .spacing(6);
 
-    if app.recent_commits.is_empty() {
+    for commit in &app.recent_commits {
         list = list.push(
-            container(
-                text("Connect a local Git repository in the Changes tab to browse commit history.")
-                    .size(13)
-                    .color(palette::TEXT_MUTED),
-            )
-            .padding(20)
-            .style(ds::card_style),
+            row![
+                icons::icon(icons::GIT_COMMIT, 14.0, c.info_purple),
+                container(
+                    text(&commit.hash)
+                        .size(12)
+                        .font(Font::MONOSPACE)
+                        .color(c.info_purple)
+                )
+                .width(72),
+                text(&commit.subject).size(13).color(c.text_primary),
+                horizontal_space(),
+                text(&commit.author).size(12).color(c.text_secondary),
+                text(&commit.relative_time).size(12).color(c.text_muted),
+            ]
+            .spacing(12)
+            .padding([10, 4])
+            .align_y(Alignment::Center),
         );
-    } else {
-        for c in &app.recent_commits {
-            list = list.push(
-                row![
-                    icons::icon(icons::GIT_COMMIT, 14.0, palette::LIME),
-                    container(
-                        text(&c.hash)
-                            .size(12)
-                            .font(Font::MONOSPACE)
-                            .color(palette::LIME)
-                    )
-                    .width(72),
-                    text(&c.subject).size(13).color(palette::TEXT_PRIMARY),
-                    horizontal_space(),
-                    text(&c.author).size(12).color(palette::TEXT_SECONDARY),
-                    text(&c.relative_time).size(12).color(palette::TEXT_MUTED),
-                ]
-                .spacing(12)
-                .padding([10, 6])
-                .align_y(Alignment::Center),
-            );
-            list = list.push(
-                container(horizontal_space())
-                    .height(1)
-                    .width(Length::Fill)
-                    .style(ds::divider_style),
-            );
-        }
+        list = list.push(
+            container(horizontal_space())
+                .height(1)
+                .width(Length::Fill)
+                .style(ds::divider_style),
+        );
     }
 
-    list.into()
+    container(list)
+        .padding(22)
+        .width(Length::Fill)
+        .style(ds::card_style)
+        .into()
 }
 
 fn view_branches_tab(app: &NaxiosApp) -> Element<'_, Message> {

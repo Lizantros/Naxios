@@ -283,42 +283,43 @@ pub fn view_docs(app: &NaxiosApp) -> Element<'_, Message> {
     col.into()
 }
 
-pub fn view_guide<'a>(_app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message> {
+pub fn view_guide<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message> {
+    let c = app.colors();
     let mut cards = column![
         row![
             column![
                 text(s.guide_title)
-                    .size(30)
+                    .size(28)
                     .font(bold_font())
-                    .color(palette::TEXT_PRIMARY),
+                    .color(c.text_primary),
                 text(s.guide_subtitle)
                     .size(14)
-                    .color(palette::TEXT_SECONDARY),
+                    .color(c.text_secondary),
             ]
             .spacing(6),
             horizontal_space(),
             button(text(s.start_tutorial).size(13).font(bold_font()))
-                .padding([11, 22])
+                .padding([10, 22])
                 .style(ds::primary_button)
                 .on_press(Message::OpenTutorial),
         ]
         .align_y(Alignment::Center),
     ]
-    .spacing(18);
+    .spacing(16);
 
     for i in 0..5 {
         cards = cards.push(
             container(
                 column![
                     text(s.tut_step_titles[i])
-                        .size(16)
+                        .size(15)
                         .font(bold_font())
-                        .color(palette::TEXT_PRIMARY),
+                        .color(c.text_primary),
                     text(s.tut_step_bodies[i])
                         .size(13)
-                        .color(palette::TEXT_SECONDARY),
+                        .color(c.text_secondary),
                 ]
-                .spacing(8),
+                .spacing(6),
             )
             .padding(22)
             .width(Length::Fill)
@@ -326,10 +327,11 @@ pub fn view_guide<'a>(_app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message> 
         );
     }
 
-    container(cards).padding([22, 0]).into()
+    container(cards).padding([12, 0]).into()
 }
 
 pub fn view_settings<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message> {
+    let c = app.colors();
     let mut lang_row = row![].spacing(10);
     for lang in Language::ALL {
         let active = app.language == lang;
@@ -353,28 +355,28 @@ pub fn view_settings<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message
         column![
             column![
                 text(s.settings_title)
-                    .size(30)
+                    .size(28)
                     .font(bold_font())
-                    .color(palette::TEXT_PRIMARY),
+                    .color(c.text_primary),
                 text(s.settings_subtitle)
                     .size(13)
-                    .color(palette::TEXT_SECONDARY),
+                    .color(c.text_secondary),
             ]
             .spacing(6),
             container(
                 column![
                     row![
-                        icons::icon(icons::GLOBE, 16.0, palette::TEXT_PRIMARY),
+                        icons::icon(icons::GLOBE, 16.0, c.text_primary),
                         text(s.settings_language)
                             .size(15)
                             .font(bold_font())
-                            .color(palette::TEXT_PRIMARY),
+                            .color(c.text_primary),
                     ]
                     .spacing(10)
                     .align_y(Alignment::Center),
                     text(s.settings_language_desc)
                         .size(13)
-                        .color(palette::TEXT_SECONDARY),
+                        .color(c.text_secondary),
                     lang_row,
                 ]
                 .spacing(12),
@@ -388,10 +390,10 @@ pub fn view_settings<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message
                         text(s.settings_appearance)
                             .size(15)
                             .font(bold_font())
-                            .color(palette::TEXT_PRIMARY),
+                            .color(c.text_primary),
                         text(s.settings_appearance_desc)
                             .size(13)
-                            .color(palette::TEXT_SECONDARY),
+                            .color(c.text_secondary),
                     ]
                     .spacing(6),
                     horizontal_space(),
@@ -400,7 +402,7 @@ pub fn view_settings<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message
                             icons::icon(
                                 if app.dark_glass { icons::SUN } else { icons::MOON },
                                 14.0,
-                                palette::LIME_TEXT
+                                c.accent_text
                             ),
                             text(if app.dark_glass {
                                 s.settings_switch_light
@@ -427,14 +429,14 @@ pub fn view_settings<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message
                     text(s.settings_mcp_title)
                         .size(15)
                         .font(bold_font())
-                        .color(palette::TEXT_PRIMARY),
+                        .color(c.text_primary),
                     text("Transport: stdio (local-only, no public network exposure)")
                         .size(13)
-                        .color(palette::TEXT_SECONDARY),
+                        .color(c.text_secondary),
                     text("Command: cargo run -p naxios-mcp")
                         .size(12)
                         .font(Font::MONOSPACE)
-                        .color(palette::TEXT_PRIMARY),
+                        .color(c.text_primary),
                 ]
                 .spacing(8),
             )
@@ -444,6 +446,6 @@ pub fn view_settings<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message
         ]
         .spacing(20),
     )
-    .padding([22, 0])
+    .padding([12, 0])
     .into()
 }
