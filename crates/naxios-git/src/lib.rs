@@ -48,6 +48,23 @@ pub struct CommitSuggestion {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CommitEntry {
+    pub hash: String,
+    pub subject: String,
+    pub author: String,
+    pub relative_time: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PullRequestSummary {
+    pub number: u64,
+    pub title: String,
+    pub state: String,
+    pub branch: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RepoStatus {
     pub branch: String,
     pub remote: String,
@@ -238,6 +255,64 @@ impl GitService {
 
     pub fn switch_branch(repo_path: &Path, name: &str) -> CoreResult<String> {
         Self::run_git(repo_path, &["checkout", name.trim()])
+    }
+
+    pub fn recent_commits(repo_path: &Path, limit: usize) -> CoreResult<Vec<CommitEntry>> {
+        let fmt = "--pretty=format:%h%x1f%s%x1f%an%x1f%ar";
+        let n = format!("-n{limit}");
+        let out = Self::run_git(repo_path, &["log", &n, fmt])?;
+        let mut commits = Vec::new();
+        for line in out.lines() {
+            let parts: Vec<&str> = line.split('\x1f').collect();
+            if parts.len() >= 4 {
+                commits.push(CommitEntry {
+                    hash: parts[0].to_string(),
+                    subject: parts[1].to_string(),
+                    author: parts[2].to_string(),
+                    relative_time: parts[3].to_string(),
+                });
+            }
+        }
+        Ok(commits)
+    }
+
+    pub fn list_pull_requests(repo_path: &Path) -> Vec<PullRequestSummary> {
+        let Ok(output) = Command::new("gh")
+            .current_dir(repo_path)
+            .args([
+                "pr",
+                "list",
+                "--state",
+                "all",
+                "--limit",
+                "15",
+                "--json",
+                "number,title,state,headRefName,url",
+            ])
+            .output()
+        else {
+            return vec![];
+        };
+
+        if !output.status.success() {
+            return vec![];
+        }
+
+        let raw = String::from_utf8_lossy(&output.stdout);
+        let Ok(vals) = serde_json::from_str::<Vec<serde_json::Value>>(&raw) else {
+            return vec![];
+        };
+        vals.into_iter()
+            .filter_map(|v| {
+                Some(PullRequestSummary {
+                    number: v.get("number")?.as_u64()?,
+                    title: v.get("title")?.as_str()?.to_string(),
+                    state: v.get("state")?.as_str()?.to_string(),
+                    branch: v.get("headRefName")?.as_str()?.to_string(),
+                    url: v.get("url")?.as_str()?.to_string(),
+                })
+            })
+            .collect()
     }
 
     /// Demo status matching Figma screens 01 & 03 when no dirty files exist in a demo project.
