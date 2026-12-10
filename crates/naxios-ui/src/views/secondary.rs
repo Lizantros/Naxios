@@ -1,6 +1,6 @@
 use iced::widget::{button, column, container, horizontal_space, row, text};
 use iced::{Alignment, Element, Font, Length};
-use naxios_core::IssueStatus;
+use naxios_core::{IssueStatus, Language, Strings};
 use naxios_design::{self as ds, icons, palette};
 
 use crate::{bold_font, Message, NaxiosApp, ProjectTab};
@@ -283,16 +283,148 @@ pub fn view_docs(app: &NaxiosApp) -> Element<'_, Message> {
     col.into()
 }
 
-pub fn view_settings(app: &NaxiosApp) -> Element<'_, Message> {
-    container(
-        column![
-            text("Settings")
-                .size(32)
-                .font(bold_font())
-                .color(palette::TEXT_PRIMARY),
+pub fn view_guide<'a>(_app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message> {
+    let mut cards = column![
+        row![
+            column![
+                text(s.guide_title)
+                    .size(30)
+                    .font(bold_font())
+                    .color(palette::TEXT_PRIMARY),
+                text(s.guide_subtitle)
+                    .size(14)
+                    .color(palette::TEXT_SECONDARY),
+            ]
+            .spacing(6),
+            horizontal_space(),
+            button(text(s.start_tutorial).size(13).font(bold_font()))
+                .padding([11, 22])
+                .style(ds::primary_button)
+                .on_press(Message::OpenTutorial),
+        ]
+        .align_y(Alignment::Center),
+    ]
+    .spacing(18);
+
+    for i in 0..5 {
+        cards = cards.push(
             container(
                 column![
-                    text("Local MCP Server")
+                    text(s.tut_step_titles[i])
+                        .size(16)
+                        .font(bold_font())
+                        .color(palette::TEXT_PRIMARY),
+                    text(s.tut_step_bodies[i])
+                        .size(13)
+                        .color(palette::TEXT_SECONDARY),
+                ]
+                .spacing(8),
+            )
+            .padding(22)
+            .width(Length::Fill)
+            .style(ds::card_style),
+        );
+    }
+
+    container(cards).padding([22, 0]).into()
+}
+
+pub fn view_settings<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message> {
+    let mut lang_row = row![].spacing(10);
+    for lang in Language::ALL {
+        let active = app.language == lang;
+        lang_row = lang_row.push(
+            button(text(lang.label()).size(13).font(if active {
+                bold_font()
+            } else {
+                Font::DEFAULT
+            }))
+            .padding([9, 18])
+            .style(if active {
+                ds::primary_button
+            } else {
+                ds::secondary_button
+            })
+            .on_press(Message::SetLanguage(lang)),
+        );
+    }
+
+    container(
+        column![
+            column![
+                text(s.settings_title)
+                    .size(30)
+                    .font(bold_font())
+                    .color(palette::TEXT_PRIMARY),
+                text(s.settings_subtitle)
+                    .size(13)
+                    .color(palette::TEXT_SECONDARY),
+            ]
+            .spacing(6),
+            container(
+                column![
+                    row![
+                        icons::icon(icons::GLOBE, 16.0, palette::TEXT_PRIMARY),
+                        text(s.settings_language)
+                            .size(15)
+                            .font(bold_font())
+                            .color(palette::TEXT_PRIMARY),
+                    ]
+                    .spacing(10)
+                    .align_y(Alignment::Center),
+                    text(s.settings_language_desc)
+                        .size(13)
+                        .color(palette::TEXT_SECONDARY),
+                    lang_row,
+                ]
+                .spacing(12),
+            )
+            .padding(24)
+            .width(Length::Fill)
+            .style(ds::card_style),
+            container(
+                row![
+                    column![
+                        text(s.settings_appearance)
+                            .size(15)
+                            .font(bold_font())
+                            .color(palette::TEXT_PRIMARY),
+                        text(s.settings_appearance_desc)
+                            .size(13)
+                            .color(palette::TEXT_SECONDARY),
+                    ]
+                    .spacing(6),
+                    horizontal_space(),
+                    button(
+                        row![
+                            icons::icon(
+                                if app.dark_glass { icons::SUN } else { icons::MOON },
+                                14.0,
+                                palette::LIME_TEXT
+                            ),
+                            text(if app.dark_glass {
+                                s.settings_switch_light
+                            } else {
+                                s.settings_switch_dark
+                            })
+                            .size(12)
+                            .font(bold_font()),
+                        ]
+                        .spacing(8)
+                        .align_y(Alignment::Center)
+                    )
+                    .padding([10, 18])
+                    .style(ds::primary_button)
+                    .on_press(Message::ToggleTheme),
+                ]
+                .align_y(Alignment::Center),
+            )
+            .padding(24)
+            .width(Length::Fill)
+            .style(ds::card_style),
+            container(
+                column![
+                    text(s.settings_mcp_title)
                         .size(15)
                         .font(bold_font())
                         .color(palette::TEXT_PRIMARY),
@@ -302,65 +434,15 @@ pub fn view_settings(app: &NaxiosApp) -> Element<'_, Message> {
                     text("Command: cargo run -p naxios-mcp")
                         .size(12)
                         .font(Font::MONOSPACE)
-                        .color(palette::LIME),
+                        .color(palette::TEXT_PRIMARY),
                 ]
                 .spacing(8),
             )
-            .padding(18)
-            .width(Length::Fill)
-            .style(ds::card_style),
-            container(
-                column![
-                    row![
-                        column![
-                            text("Appearance & Renderer")
-                                .size(15)
-                                .font(bold_font())
-                                .color(palette::TEXT_PRIMARY),
-                            text(if app.light_theme {
-                                "Theme: Light (Porcelain & Moss)"
-                            } else {
-                                "Theme: Dark Graphite & Lime (Figma Nexus · Refonte)"
-                            })
-                            .size(13)
-                            .color(palette::TEXT_SECONDARY),
-                            text("GPU Backend: Iced 0.13 + wgpu native rendering")
-                                .size(12)
-                                .color(palette::TEXT_MUTED),
-                        ]
-                        .spacing(6),
-                        horizontal_space(),
-                        button(
-                            row![
-                                icons::icon(
-                                    if app.light_theme { icons::MOON } else { icons::SUN },
-                                    14.0,
-                                    palette::TEXT_PRIMARY
-                                ),
-                                text(if app.light_theme {
-                                    "Switch to Dark"
-                                } else {
-                                    "Switch to Light"
-                                })
-                                .size(12)
-                                .font(bold_font()),
-                            ]
-                            .spacing(8)
-                            .align_y(Alignment::Center)
-                        )
-                        .padding([8, 14])
-                        .style(ds::secondary_button)
-                        .on_press(Message::ToggleTheme),
-                    ]
-                    .align_y(Alignment::Center),
-                ]
-                .spacing(8),
-            )
-            .padding(18)
+            .padding(24)
             .width(Length::Fill)
             .style(ds::card_style),
         ]
-        .spacing(16),
+        .spacing(20),
     )
     .padding([22, 0])
     .into()

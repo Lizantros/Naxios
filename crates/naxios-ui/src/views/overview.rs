@@ -1,18 +1,19 @@
-use iced::widget::{button, column, container, horizontal_space, row, text};
+use iced::widget::{button, column, container, horizontal_space, row, text, vertical_space};
 use iced::{Alignment, Element, Font, Length};
-use naxios_core::{ActivityKind, IssueStatus};
+use naxios_core::{IssueStatus, Strings};
 use naxios_design::{self as ds, icons, palette};
 use naxios_git::FileChangeKind;
 
-use crate::{bold_font, Message, NaxiosApp, ProjectTab};
+use crate::{bold_font, Message, NaxiosApp, ProjectTab, SidebarRoute};
 
-pub fn view_overview(app: &NaxiosApp) -> Element<'_, Message> {
+/// Airy Spatial Liquid Glass Overview matching the reference aesthetic:
+/// - Left: Hero frosted circular Sprint Progress Medallion + calm editorial summary
+/// - Right: 2×2 Frosted Glass Bento Grid (Sprint Progress, Active Issues, Working Tree, Local MCP)
+/// - Bottom: Calm hint + Luminous white pill CTA
+pub fn view_overview<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message> {
     let sprint = app.active_sprint();
-    let sprint_name = sprint.map(|s| s.name.as_str()).unwrap_or("Sprint 03");
-    let sprint_dates = sprint.map(|s| s.date_range.as_str()).unwrap_or("7–18 Dec");
-    let sprint_goal = sprint
-        .map(|s| s.goal.as_str())
-        .unwrap_or("Compare prices across retailers");
+    let sprint_name = sprint.map(|sp| sp.name.as_str()).unwrap_or("Sprint 03");
+    let sprint_dates = sprint.map(|sp| sp.date_range.as_str()).unwrap_or("7–18 Dec");
 
     let total_issues = app.issues.len();
     let done_issues = app
@@ -20,23 +21,85 @@ pub fn view_overview(app: &NaxiosApp) -> Element<'_, Message> {
         .iter()
         .filter(|i| i.status == IssueStatus::Done)
         .count();
+    let pct = if total_issues == 0 {
+        0
+    } else {
+        (done_issues * 100) / total_issues
+    };
     let remaining_hours: u32 = app
         .issues
         .iter()
         .filter(|i| i.status != IssueStatus::Done)
         .map(|i| i.estimate_hours)
         .sum();
+    let in_progress: Vec<_> = app
+        .issues
+        .iter()
+        .filter(|i| i.status == IssueStatus::InProgress)
+        .collect();
 
-    // Segmented progress bar matching Figma 01 · Overview
+    // ---- Left Column: Hero Frosted Circular Medallion ----
+    let medallion_inner = container(
+        column![
+            text(format!("{pct}%"))
+                .size(56)
+                .color(palette::TEXT_PRIMARY),
+            text(s.sprint_health)
+                .size(13)
+                .color(palette::TEXT_SECONDARY),
+            text(format!("{done_issues} / {total_issues} {}", s.issues_done_suffix))
+                .size(11)
+                .color(palette::TEXT_MUTED),
+        ]
+        .spacing(4)
+        .align_x(Alignment::Center),
+    )
+    .width(214)
+    .height(214)
+    .align_x(Alignment::Center)
+    .align_y(Alignment::Center)
+    .style(ds::hero_medallion_inner_style);
+
+    let medallion_outer = container(medallion_inner)
+        .width(276)
+        .height(276)
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center)
+        .style(ds::hero_medallion_outer_style);
+
+    let left_hero = column![
+        vertical_space().height(16),
+        container(medallion_outer)
+            .width(Length::Fill)
+            .align_x(Alignment::Center),
+        vertical_space().height(28),
+        column![
+            text(format!("{sprint_name} · {sprint_dates}"))
+                .size(12)
+                .color(palette::TEXT_MUTED),
+            text(s.calm_summary_ok)
+                .size(22)
+                .color(palette::TEXT_PRIMARY),
+            text(s.calm_summary_hint)
+                .size(13)
+                .color(palette::TEXT_SECONDARY),
+        ]
+        .spacing(8)
+        .padding([0, 12]),
+    ]
+    .width(Length::FillPortion(5));
+
+    // ---- Right Column: 2×2 Airy Frosted Glass Bento Grid ----
+
+    // Card 1: Sprint Progress
     let segment_count = total_issues.max(1);
-    let mut progress_segments = row![].spacing(4).width(Length::Fill);
+    let mut progress_segments = row![].spacing(5).width(Length::Fill);
     for idx in 0..segment_count {
-        let is_done = idx < done_issues;
         progress_segments = progress_segments.push(
             container(horizontal_space())
-                .height(4)
+                .height(6)
                 .width(Length::FillPortion(1))
-                .style(if is_done {
+                .style(if idx < done_issues {
                     ds::segment_done_style
                 } else {
                     ds::segment_todo_style
@@ -44,286 +107,206 @@ pub fn view_overview(app: &NaxiosApp) -> Element<'_, Message> {
         );
     }
 
-    let sprint_header = column![
-        row![
-            column![
-                text(sprint_name)
-                    .size(22)
-                    .font(bold_font())
-                    .color(palette::TEXT_PRIMARY),
-                text(sprint_dates).size(12).color(palette::TEXT_MUTED),
-            ]
-            .spacing(2),
-            horizontal_space(),
-            button(
-                text("Open board  →")
-                    .size(13)
-                    .font(bold_font())
-                    .color(palette::LIME)
-            )
-            .padding([4, 0])
-            .style(ds::link_lime_button)
-            .on_press(Message::SelectProjectTab(ProjectTab::Board)),
-        ]
-        .align_y(Alignment::Center),
-        row![
-            text(format!("{done_issues} of {total_issues} issues done"))
-                .size(13)
-                .font(bold_font())
+    let card_sprint = container(
+        column![
+            row![
+                text(s.sprint_health).size(13).color(palette::TEXT_SECONDARY),
+                horizontal_space(),
+                text(sprint_dates).size(11).color(palette::TEXT_MUTED),
+            ],
+            text(format!("{remaining_hours} h"))
+                .size(34)
                 .color(palette::TEXT_PRIMARY),
-            horizontal_space(),
-            text(format!("{remaining_hours} h remaining"))
-                .size(12)
-                .color(palette::TEXT_MUTED),
-        ]
-        .align_y(Alignment::Center),
-        progress_segments,
-        text(sprint_goal).size(12).color(palette::TEXT_MUTED),
-    ]
-    .spacing(10);
-
-    // Sprint issues table
-    let mut issues_table = column![
-        text("Sprint issues")
-            .size(15)
-            .font(bold_font())
-            .color(palette::TEXT_PRIMARY),
-        row![
-            container(text("ID").size(12).color(palette::TEXT_MUTED)).width(80),
-            container(text("Issue").size(12).color(palette::TEXT_MUTED)).width(Length::Fill),
-            container(text("Status").size(12).color(palette::TEXT_MUTED)).width(160),
-            container(text("Estimate").size(12).color(palette::TEXT_MUTED)).width(64),
-        ]
-        .padding([8, 12]),
-        container(horizontal_space())
-            .height(1)
-            .width(Length::Fill)
-            .style(ds::divider_style),
-    ]
-    .spacing(2);
-
-    for (idx, issue) in app.issues.iter().take(5).enumerate() {
-        let (dot, dot_color) = status_indicator(issue.status);
-        let row_content = row![
-            container(
-                text(&issue.id)
-                    .size(12)
-                    .font(Font::MONOSPACE)
-                    .color(palette::TEXT_MUTED)
-            )
-            .width(80),
-            container(
-                text(&issue.title)
-                    .size(13)
-                    .font(if idx == 0 { bold_font() } else { Font::DEFAULT })
-                    .color(palette::TEXT_PRIMARY)
-            )
-            .width(Length::Fill),
-            container(
+            text(s.remaining).size(12).color(palette::TEXT_MUTED),
+            vertical_space().height(12),
+            progress_segments,
+            vertical_space().height(8),
+            button(
                 row![
-                    text(dot).size(12).color(dot_color),
-                    text(issue.status.label())
-                        .size(13)
-                        .color(if issue.status == IssueStatus::Done {
-                            palette::SUCCESS
-                        } else {
-                            palette::TEXT_SECONDARY
-                        }),
+                    text(s.open_board).size(12).color(palette::TEXT_PRIMARY),
+                    icons::icon(icons::ARROW_RIGHT, 13.0, palette::TEXT_PRIMARY),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center)
             )
-            .width(160),
-            container(
-                text(format!("{} h", issue.estimate_hours))
-                    .size(12)
-                    .font(Font::MONOSPACE)
-                    .color(palette::TEXT_SECONDARY)
-            )
-            .width(64),
+            .padding([4, 0])
+            .style(ds::plain_button)
+            .on_press(Message::SelectProjectTab(ProjectTab::Board)),
         ]
-        .align_y(Alignment::Center);
+        .spacing(6),
+    )
+    .padding(24)
+    .width(Length::FillPortion(1))
+    .height(210)
+    .style(ds::card_style);
 
-        issues_table = issues_table.push(
-            button(row_content)
-                .width(Length::Fill)
-                .padding([10, 12])
-                .style(ds::row_button(idx == 0))
-                .on_press(Message::OpenIssue(issue.id.clone())),
-        );
-        issues_table = issues_table.push(
-            container(horizontal_space())
-                .height(1)
-                .width(Length::Fill)
-                .style(ds::divider_style),
-        );
-    }
-
-    // Recent activity
-    let mut activity_col = column![
-        text("Recent activity")
-            .size(15)
-            .font(bold_font())
-            .color(palette::TEXT_PRIMARY),
-        container(horizontal_space())
-            .height(1)
-            .width(Length::Fill)
-            .style(ds::divider_style),
-    ]
-    .spacing(4);
-
-    for ev in app.activity.iter().take(4) {
-        let icon_el = match ev.kind {
-            ActivityKind::Git => icons::icon(icons::GIT_BRANCH, 13.0, palette::TEXT_SECONDARY),
-            ActivityKind::Done => icons::icon(icons::CHECK, 13.0, palette::SUCCESS),
-            ActivityKind::Planning => icons::icon(icons::CLOCK, 13.0, palette::TEXT_MUTED),
-            ActivityKind::Mcp => icons::icon(icons::PLUG, 13.0, palette::LIME),
-        };
-        activity_col = activity_col.push(
-            row![
-                container(
-                    text(&ev.time_label)
-                        .size(12)
+    // Card 2: Active Issues
+    let mut active_list = column![].spacing(6);
+    for issue in in_progress.iter().take(2) {
+        active_list = active_list.push(
+            button(
+                row![
+                    text(&issue.id)
+                        .size(11)
                         .font(Font::MONOSPACE)
-                        .color(palette::TEXT_MUTED)
-                )
-                .width(84),
-                icon_el,
-                text(&ev.summary).size(13).color(palette::TEXT_PRIMARY),
-                horizontal_space(),
-                text(&ev.source).size(12).color(palette::TEXT_MUTED),
-            ]
-            .spacing(10)
-            .padding([10, 4])
-            .align_y(Alignment::Center),
-        );
-        activity_col = activity_col.push(
-            container(horizontal_space())
-                .height(1)
-                .width(Length::Fill)
-                .style(ds::divider_style),
+                        .color(palette::TEXT_MUTED),
+                    text(&issue.title).size(13).color(palette::TEXT_PRIMARY),
+                    horizontal_space(),
+                    icons::icon(icons::CHEVRON_RIGHT, 13.0, palette::TEXT_MUTED),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            )
+            .width(Length::Fill)
+            .padding([6, 8])
+            .style(ds::row_button(false))
+            .on_press(Message::OpenIssue(issue.id.clone())),
         );
     }
 
-    let left_col = column![sprint_header, issues_table, activity_col]
-        .spacing(28)
-        .width(Length::FillPortion(7));
+    let card_issues = container(
+        column![
+            text(s.active_issues).size(13).color(palette::TEXT_SECONDARY),
+            text(format!("{}", in_progress.len()))
+                .size(34)
+                .color(palette::TEXT_PRIMARY),
+            vertical_space().height(6),
+            active_list,
+        ]
+        .spacing(6),
+    )
+    .padding(24)
+    .width(Length::FillPortion(1))
+    .height(210)
+    .style(ds::card_style);
 
-    // Right column: Repository + Working tree card + Suggested next step
-    let mut file_rows = column![].spacing(2);
-    for f in app.repo_status.files.iter().take(5) {
+    // Card 3: Working Tree (Git)
+    let mut git_preview = column![].spacing(4);
+    for f in app.repo_status.files.iter().take(2) {
         let code_color = match f.kind {
             FileChangeKind::Added | FileChangeKind::Untracked => palette::SUCCESS,
             FileChangeKind::Deleted => palette::DANGER,
             _ => palette::WARNING,
         };
-        file_rows = file_rows.push(
+        git_preview = git_preview.push(
             row![
-                container(
-                    text(f.kind.short_code())
-                        .size(12)
-                        .font(Font::MONOSPACE)
-                        .color(code_color)
-                )
-                .width(18),
-                icons::icon(icons::FILE, 13.0, palette::TEXT_MUTED),
-                text(&f.file_name)
-                    .size(13)
+                text(f.kind.short_code())
+                    .size(11)
                     .font(Font::MONOSPACE)
-                    .color(palette::TEXT_PRIMARY),
+                    .color(code_color),
+                text(&f.file_name)
+                    .size(12)
+                    .font(Font::MONOSPACE)
+                    .color(palette::TEXT_SECONDARY),
             ]
-            .spacing(8)
-            .padding([8, 2])
-            .align_y(Alignment::Center),
-        );
-        file_rows = file_rows.push(
-            container(horizontal_space())
-                .height(1)
-                .width(Length::Fill)
-                .style(ds::divider_style),
+            .spacing(8),
         );
     }
 
-    let working_tree_card = container(
+    let card_git = container(
         column![
             row![
-                text("Working tree")
-                    .size(14)
-                    .font(bold_font())
-                    .color(palette::TEXT_PRIMARY),
+                text(s.working_tree).size(13).color(palette::TEXT_SECONDARY),
                 horizontal_space(),
-                text(format!("{} changes", app.repo_status.files.len()))
-                    .size(12)
-                    .color(palette::TEXT_MUTED),
-            ]
-            .align_y(Alignment::Center),
-            file_rows,
-            button(text("Open Git workspace").size(13).font(bold_font()))
-                .padding([8, 16])
-                .style(ds::secondary_button)
-                .on_press(Message::SelectProjectTab(ProjectTab::Git)),
-        ]
-        .spacing(12),
-    )
-    .padding(16)
-    .width(Length::Fill)
-    .style(ds::card_style);
-
-    let suggested = column![
-        text("Suggested next step")
-            .size(15)
-            .font(bold_font())
-            .color(palette::TEXT_PRIMARY),
-        text("Review the price comparison changes")
-            .size(13)
-            .font(bold_font())
-            .color(palette::TEXT_PRIMARY),
-        text(format!(
-            "{} local changes are linked to PF-024.",
-            app.repo_status.files.len()
-        ))
-        .size(12)
-        .color(palette::TEXT_MUTED),
-        button(
-            text("Open PF-024  ↗")
-                .size(13)
-                .font(bold_font())
-                .color(palette::LIME)
-        )
-        .padding([4, 0])
-        .style(ds::link_lime_button)
-        .on_press(Message::OpenIssue("PF-024".into())),
-    ]
-    .spacing(8);
-
-    let right_col = column![
-        column![
-            text("Repository")
-                .size(18)
-                .font(bold_font())
-                .color(palette::TEXT_PRIMARY),
-            row![
                 icons::icon(icons::GIT_BRANCH, 13.0, palette::TEXT_MUTED),
                 text(&app.repo_status.branch)
-                    .size(12)
+                    .size(11)
                     .font(Font::MONOSPACE)
                     .color(palette::TEXT_MUTED),
             ]
+            .spacing(5)
+            .align_y(Alignment::Center),
+            text(format!("{}", app.repo_status.files.len()))
+                .size(34)
+                .color(palette::TEXT_PRIMARY),
+            git_preview,
+            vertical_space(),
+            button(
+                row![
+                    text(s.open_git).size(12).color(palette::TEXT_PRIMARY),
+                    icons::icon(icons::ARROW_RIGHT, 13.0, palette::TEXT_PRIMARY),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center)
+            )
+            .padding([4, 0])
+            .style(ds::plain_button)
+            .on_press(Message::SelectProjectTab(ProjectTab::Git)),
+        ]
+        .spacing(6),
+    )
+    .padding(24)
+    .width(Length::FillPortion(1))
+    .height(210)
+    .style(ds::card_style);
+
+    // Card 4: Local MCP Status
+    let pending_count = app
+        .approvals
+        .iter()
+        .filter(|a| a.status == naxios_core::ApprovalStatus::Pending)
+        .count();
+
+    let card_mcp = container(
+        column![
+            row![
+                text(s.local_mcp).size(13).color(palette::TEXT_SECONDARY),
+                horizontal_space(),
+                text("●").size(9).color(palette::SUCCESS),
+                text(s.server_online).size(12).color(palette::SUCCESS),
+            ]
             .spacing(6)
             .align_y(Alignment::Center),
+            text(format!("{} {}", app.mcp_clients.len(), s.connected_clients))
+                .size(18)
+                .color(palette::TEXT_PRIMARY),
+            text(format!("{pending_count} {}", s.approval_pending))
+                .size(12)
+                .color(if pending_count > 0 {
+                    palette::WARNING
+                } else {
+                    palette::TEXT_MUTED
+                }),
+            vertical_space(),
+            button(text(s.open_mcp).size(12).font(bold_font()))
+                .padding([9, 18])
+                .style(ds::primary_button)
+                .on_press(Message::SelectRoute(SidebarRoute::McpAgents)),
         ]
-        .spacing(4),
-        working_tree_card,
-        container(horizontal_space())
-            .height(1)
-            .width(Length::Fill)
-            .style(ds::divider_style),
-        suggested,
-    ]
-    .spacing(18)
-    .width(Length::FillPortion(4));
+        .spacing(8),
+    )
+    .padding(24)
+    .width(Length::FillPortion(1))
+    .height(210)
+    .style(ds::card_style);
 
-    row![left_col, right_col].spacing(36).into()
+    let bento_grid = column![
+        row![card_sprint, card_issues].spacing(20),
+        row![card_git, card_mcp].spacing(20),
+    ]
+    .spacing(20)
+    .width(Length::FillPortion(6));
+
+    // Bottom luminous CTA bar (matching the bottom bar in reference image)
+    let bottom_bar = row![
+        horizontal_space(),
+        button(text(s.new_issue).size(13).font(bold_font()))
+            .padding([11, 24])
+            .style(ds::primary_button)
+            .on_press(Message::OpenNewIssue(IssueStatus::Backlog)),
+    ]
+    .padding([8, 4])
+    .align_y(Alignment::Center);
+
+    column![
+        row![left_hero, bento_grid]
+            .spacing(36)
+            .align_y(Alignment::Center),
+        bottom_bar,
+    ]
+    .spacing(24)
+    .padding([12, 0])
+    .into()
 }
 
 pub fn status_indicator(status: IssueStatus) -> (&'static str, iced::Color) {

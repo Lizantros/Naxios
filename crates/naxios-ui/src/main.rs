@@ -30,6 +30,7 @@ pub enum SidebarRoute {
     Roadmap,
     McpAgents,
     ProjectDetail,
+    Guide,
     Settings,
 }
 
@@ -124,8 +125,10 @@ pub struct NaxiosApp {
     pub project_tab: ProjectTab,
     pub selected_issue_id: Option<String>,
     pub board_list_mode: bool,
-    pub light_theme: bool,
+    pub dark_glass: bool,
+    pub language: Language,
     pub focus_mode: bool,
+    pub tutorial_step: Option<usize>,
 
     // Filters & inline issue editing
     pub issue_search: String,
@@ -178,10 +181,15 @@ pub enum Message {
     NewIssueHoursChanged(String),
     SubmitNewIssue,
 
-    // Command palette & theme
+    // Command palette, theme, language & tutorial
     ToggleCommandPalette,
     CommandQueryChanged(String),
     ToggleTheme,
+    SetLanguage(Language),
+    OpenTutorial,
+    TutorialNext,
+    TutorialPrev,
+    CloseTutorial,
     ToggleFocusMode,
 
     // Filters & inline editing
@@ -299,8 +307,10 @@ impl NaxiosApp {
             project_tab: ProjectTab::Overview,
             selected_issue_id: None,
             board_list_mode: false,
-            light_theme: false,
+            dark_glass: false,
+            language: Language::Fr,
             focus_mode: false,
+            tutorial_step: None,
             issue_search: String::new(),
             issue_priority_filter: None,
             editing_issue: false,
@@ -397,8 +407,8 @@ impl NaxiosApp {
     }
 
     fn theme(&self) -> Theme {
-        if self.light_theme {
-            ds::naxios_light_theme()
+        if self.dark_glass {
+            ds::naxios_dark_theme()
         } else {
             ds::naxios_theme()
         }
@@ -487,6 +497,7 @@ impl NaxiosApp {
                 self.command_palette_open = false;
                 self.new_issue_open = false;
                 self.new_project_open = false;
+                self.tutorial_step = None;
             }
             Message::NewIssueTitleChanged(v) => self.new_issue_title = v,
             Message::NewIssueDescChanged(v) => self.new_issue_desc = v,
@@ -540,7 +551,31 @@ impl NaxiosApp {
             }
             Message::CommandQueryChanged(q) => self.command_query = q,
             Message::ToggleTheme => {
-                self.light_theme = !self.light_theme;
+                self.dark_glass = !self.dark_glass;
+            }
+            Message::SetLanguage(lang) => {
+                self.language = lang;
+            }
+            Message::OpenTutorial => {
+                self.tutorial_step = Some(0);
+                self.command_palette_open = false;
+            }
+            Message::TutorialNext => {
+                if let Some(step) = self.tutorial_step {
+                    if step + 1 >= 5 {
+                        self.tutorial_step = None;
+                    } else {
+                        self.tutorial_step = Some(step + 1);
+                    }
+                }
+            }
+            Message::TutorialPrev => {
+                if let Some(step) = self.tutorial_step {
+                    self.tutorial_step = Some(step.saturating_sub(1));
+                }
+            }
+            Message::CloseTutorial => {
+                self.tutorial_step = None;
             }
             Message::ToggleFocusMode => {
                 self.focus_mode = !self.focus_mode;
@@ -887,8 +922,9 @@ impl NaxiosApp {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        let sidebar = self.view_sidebar();
-        let topbar = self.view_topbar();
+        let s = strings(self.language);
+        let sidebar = self.view_floating_rail();
+        let topbar = self.view_topbar(&s);
 
         let main_body: Element<'_, Message> = match self.route {
             SidebarRoute::ProjectDetail => {
@@ -896,9 +932,7 @@ impl NaxiosApp {
                     self.view_project_frame(views::issue_detail::view_issue_detail(self, issue_id))
                 } else {
                     match self.project_tab {
-                        ProjectTab::Overview => {
-                            self.view_project_frame(views::overview::view_overview(self))
-                        }
+                        ProjectTab::Overview => views::overview::view_overview(self, &s),
                         ProjectTab::Board => {
                             self.view_project_frame(views::board::view_board(self))
                         }
@@ -923,7 +957,8 @@ impl NaxiosApp {
             SidebarRoute::Roadmap => container(views::secondary::view_roadmap(self))
                 .padding([22, 0])
                 .into(),
-            SidebarRoute::Settings => views::secondary::view_settings(self),
+            SidebarRoute::Guide => views::secondary::view_guide(self, &s),
+            SidebarRoute::Settings => views::secondary::view_settings(self, &s),
         };
 
         let right_pane = column![
@@ -931,7 +966,7 @@ impl NaxiosApp {
             container(scrollable(main_body).height(Length::Fill))
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .padding([0, 32]),
+                .padding([8, 40]),
         ]
         .width(Length::Fill)
         .height(Length::Fill);
@@ -944,25 +979,20 @@ impl NaxiosApp {
                 )
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .padding([32, 80])
-                .style(ds::canvas_style)
+                .padding([36, 80])
+                .style(ds::aurora_canvas_style(self.dark_glass))
                 .into();
             }
         }
 
-        let base = container(row![
-            sidebar,
-            container(vertical_space())
-                .width(1)
-                .height(Length::Fill)
-                .style(ds::divider_style),
-            right_pane,
-        ])
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .style(ds::canvas_style);
+        let base = container(row![sidebar, right_pane])
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(ds::aurora_canvas_style(self.dark_glass));
 
-        if self.command_palette_open {
+        if let Some(step) = self.tutorial_step {
+            stack![base, self.view_tutorial_modal(step, &s)].into()
+        } else if self.command_palette_open {
             stack![base, self.view_command_palette()].into()
         } else if self.new_issue_open {
             stack![base, self.view_new_issue_modal()].into()
@@ -973,269 +1003,292 @@ impl NaxiosApp {
         }
     }
 
-    fn view_sidebar(&self) -> Element<'_, Message> {
-        let brand = row![
-            icons::brand_logo(26.0),
-            text("Naxios")
-                .size(19)
-                .font(Font {
-                    weight: iced::font::Weight::Bold,
-                    ..Font::DEFAULT
-                })
-                .color(palette::TEXT_PRIMARY),
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center);
+    /// Ultra-slim floating glass icon rail (matching the left floating pill in the reference image).
+    fn view_floating_rail(&self) -> Element<'_, Message> {
+        let is_overview = self.route == SidebarRoute::ProjectDetail
+            && self.project_tab == ProjectTab::Overview
+            && self.selected_issue_id.is_none();
+        let is_board = self.route == SidebarRoute::ProjectDetail
+            && (self.project_tab == ProjectTab::Board || self.project_tab == ProjectTab::Issues);
+        let is_git = self.route == SidebarRoute::ProjectDetail
+            && self.project_tab == ProjectTab::Git;
+        let is_mcp = self.route == SidebarRoute::McpAgents;
+        let is_guide = self.route == SidebarRoute::Guide;
+        let is_settings = self.route == SidebarRoute::Settings;
 
-        let ws_name = self
-            .workspaces
-            .first()
-            .map(|w| w.name.as_str())
-            .unwrap_or("Personal");
-        let ws_letter = self
-            .workspaces
-            .first()
-            .map(|w| w.avatar_letter.as_str())
-            .unwrap_or("L");
-
-        let switcher = container(
-            row![
-                container(
-                    text(ws_letter)
-                        .size(12)
-                        .font(Font {
-                            weight: iced::font::Weight::Bold,
-                            ..Font::DEFAULT
-                        })
-                        .color(palette::TEXT_PRIMARY)
-                )
-                .width(22)
-                .height(22)
-                .align_x(Alignment::Center)
-                .align_y(Alignment::Center)
-                .style(ds::avatar_box_style),
-                text(ws_name)
-                    .size(13)
-                    .font(Font {
-                        weight: iced::font::Weight::Bold,
-                        ..Font::DEFAULT
-                    })
-                    .color(palette::TEXT_PRIMARY),
-                horizontal_space(),
-                icons::icon(icons::CHEVRON_DOWN, 14.0, palette::TEXT_MUTED),
+        let rail_pill = container(
+            column![
+                self.rail_btn(icons::HOME, is_overview, Message::SelectProjectTab(ProjectTab::Overview)),
+                self.rail_btn(icons::KANBAN, is_board, Message::SelectProjectTab(ProjectTab::Board)),
+                self.rail_btn(icons::GIT_BRANCH, is_git, Message::SelectProjectTab(ProjectTab::Git)),
+                self.rail_btn(icons::PLUG, is_mcp, Message::SelectRoute(SidebarRoute::McpAgents)),
+                self.rail_btn(icons::BOOK_OPEN, is_guide, Message::SelectRoute(SidebarRoute::Guide)),
             ]
-            .spacing(9)
-            .align_y(Alignment::Center),
+            .spacing(10)
+            .align_x(Alignment::Center),
         )
-        .padding([7, 9])
-        .width(Length::Fill)
-        .style(ds::elevated_box_style);
+        .padding([10, 8])
+        .style(ds::floating_rail_style);
 
-        let ws_nav = column![
-            self.nav_btn(icons::FOLDER, "Projects", SidebarRoute::Projects),
-            self.nav_btn(icons::INBOX, "Inbox", SidebarRoute::Inbox),
-            self.nav_btn(icons::ROUTE, "Roadmap", SidebarRoute::Roadmap),
-            self.nav_btn(icons::PLUG, "MCP & Agents", SidebarRoute::McpAgents),
-        ]
-        .spacing(2);
-
-        let mut proj_list = column![].spacing(4);
-        for proj in &self.projects {
-            let is_active = self.route == SidebarRoute::ProjectDetail
-                && self.active_project_id == proj.id;
-            let badge = container(
-                text(&proj.key)
-                    .size(10)
-                    .font(Font {
-                        weight: iced::font::Weight::Bold,
-                        ..Font::DEFAULT
-                    })
-                    .color(palette::LIME),
-            )
-            .width(22)
-            .height(22)
-            .align_x(Alignment::Center)
-            .align_y(Alignment::Center)
-            .style(ds::pf_badge_style);
-
-            let btn = button(
-                row![
-                    badge,
-                    text(&proj.name)
-                        .size(13)
-                        .font(Font {
-                            weight: if is_active {
-                                iced::font::Weight::Bold
-                            } else {
-                                iced::font::Weight::Normal
-                            },
-                            ..Font::DEFAULT
-                        })
-                        .color(if is_active {
-                            palette::TEXT_PRIMARY
-                        } else {
-                            palette::TEXT_SECONDARY
-                        }),
-                ]
-                .spacing(9)
-                .align_y(Alignment::Center),
-            )
-            .width(Length::Fill)
-            .padding([7, 9])
-            .style(ds::nav_item_button(is_active))
-            .on_press(Message::SelectProject(proj.id.clone()));
-
-            proj_list = proj_list.push(btn);
-        }
-
-        let bottom = column![
-            self.nav_btn(icons::SETTINGS, "Settings", SidebarRoute::Settings),
-            container(horizontal_space())
-                .height(1)
-                .width(Length::Fill)
-                .style(ds::divider_style),
-            row![
-                text("●").size(8).color(palette::SUCCESS),
-                text("Local MCP online").size(12).color(palette::TEXT_MUTED),
-            ]
-            .spacing(8)
-            .padding([8, 10])
-            .align_y(Alignment::Center),
-        ]
-        .spacing(6);
+        let bottom_settings = container(self.rail_btn(
+            icons::SETTINGS,
+            is_settings,
+            Message::SelectRoute(SidebarRoute::Settings),
+        ))
+        .padding(6)
+        .style(ds::floating_rail_style);
 
         container(
             column![
-                container(brand).padding([4, 6]),
-                switcher,
-                column![
-                    container(text("Workspace").size(12).color(palette::TEXT_MUTED))
-                        .padding([0, 8]),
-                    ws_nav,
-                ]
-                .spacing(6),
-                container(horizontal_space())
-                    .height(1)
-                    .width(Length::Fill)
-                    .style(ds::divider_style),
-                column![
-                    row![
-                        text("Projects").size(12).color(palette::TEXT_MUTED),
-                        horizontal_space(),
-                        button(icons::icon(icons::PLUS, 13.0, palette::TEXT_MUTED))
-                            .padding([2, 4])
-                            .style(ds::ghost_button)
-                            .on_press(Message::OpenNewProject),
-                    ]
-                    .padding([0, 8])
-                    .align_y(Alignment::Center),
-                    proj_list,
-                ]
-                .spacing(8),
+                button(icons::brand_logo(32.0))
+                    .padding(4)
+                    .style(ds::plain_button)
+                    .on_press(Message::SelectProjectTab(ProjectTab::Overview)),
                 vertical_space(),
-                bottom,
+                rail_pill,
+                vertical_space(),
+                bottom_settings,
             ]
-            .spacing(16),
+            .align_x(Alignment::Center),
         )
-        .width(208)
+        .width(86)
         .height(Length::Fill)
-        .padding([16, 12])
-        .style(ds::sidebar_style)
+        .padding([22, 12])
+        .align_x(Alignment::Center)
         .into()
     }
 
-    fn nav_btn<'a>(
+    fn rail_btn(
         &self,
         svg_src: &'static str,
-        label: &'a str,
-        route: SidebarRoute,
-    ) -> Element<'a, Message> {
-        let active = self.route == route;
-        button(
-            row![
-                icons::icon(
-                    svg_src,
-                    15.0,
-                    if active {
-                        palette::LIME
-                    } else {
-                        palette::TEXT_MUTED
-                    }
-                ),
-                text(label).size(13).color(if active {
-                    palette::TEXT_PRIMARY
-                } else {
-                    palette::TEXT_SECONDARY
-                }),
-            ]
-            .spacing(10)
-            .align_y(Alignment::Center),
-        )
-        .width(Length::Fill)
-        .padding([8, 10])
-        .style(ds::nav_item_button(active))
-        .on_press(Message::SelectRoute(route))
-        .into()
+        active: bool,
+        msg: Message,
+    ) -> Element<'_, Message> {
+        let icon_color = if active {
+            palette::LIME_TEXT
+        } else {
+            palette::TEXT_PRIMARY
+        };
+        button(icons::icon(svg_src, 17.0, icon_color))
+            .width(40)
+            .height(40)
+            .padding(11)
+            .style(ds::rail_icon_button(active))
+            .on_press(msg)
+            .into()
     }
 
-    fn view_topbar(&self) -> Element<'_, Message> {
-        let (crumb_root, crumb_leaf) = match self.route {
-            SidebarRoute::ProjectDetail => (
-                "Projects",
-                self.active_project()
-                    .map(|p| p.name.as_str())
-                    .unwrap_or("Panier Futé"),
-            ),
-            SidebarRoute::McpAgents => ("Workspace", "MCP & Agents"),
-            SidebarRoute::Projects => ("Workspace", "Projects"),
-            SidebarRoute::Inbox => ("Workspace", "Inbox"),
-            SidebarRoute::Roadmap => ("Workspace", "Roadmap"),
-            SidebarRoute::Settings => ("Workspace", "Settings"),
-        };
+    /// Minimalist centered top navigation bar with zero hover boxes (matching reference image).
+    fn view_topbar(&self, s: &Strings) -> Element<'_, Message> {
+        let project_name = self
+            .active_project()
+            .map(|p| p.name.as_str())
+            .unwrap_or("Panier Futé");
 
-        let breadcrumbs = row![
-            text(crumb_root).size(13).color(palette::TEXT_MUTED),
-            icons::icon(icons::CHEVRON_RIGHT, 13.0, palette::TEXT_MUTED),
-            text(crumb_leaf).size(13).color(palette::TEXT_SECONDARY),
+        let greeting = row![
+            text("Naxios")
+                .size(15)
+                .font(bold_font())
+                .color(palette::TEXT_PRIMARY),
+            text("·").size(15).color(palette::TEXT_MUTED),
+            button(text(project_name).size(15).color(palette::TEXT_SECONDARY))
+                .padding([2, 0])
+                .style(ds::plain_button)
+                .on_press(Message::SelectRoute(SidebarRoute::Projects)),
         ]
         .spacing(8)
         .align_y(Alignment::Center);
 
-        let search_pill = button(
-            container(
-                row![
-                    icons::icon(icons::SEARCH, 14.0, palette::TEXT_SECONDARY),
-                    text("Search or command")
-                        .size(13)
-                        .color(palette::TEXT_PRIMARY),
-                    horizontal_space(),
-                    container(text("Ctrl K").size(10).color(palette::TEXT_SECONDARY))
-                        .padding([2, 6])
-                        .style(ds::kbd_badge_style),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
-            )
-            .width(244)
-            .height(34)
-            .padding([0, 12])
-            .align_y(Alignment::Center)
-            .style(ds::glass_pill_style),
+        let nav_items: [(&str, bool, Message); 6] = [
+            (
+                s.nav_overview,
+                self.route == SidebarRoute::ProjectDetail
+                    && self.project_tab == ProjectTab::Overview
+                    && self.selected_issue_id.is_none(),
+                Message::SelectProjectTab(ProjectTab::Overview),
+            ),
+            (
+                s.nav_board,
+                self.route == SidebarRoute::ProjectDetail && self.project_tab == ProjectTab::Board,
+                Message::SelectProjectTab(ProjectTab::Board),
+            ),
+            (
+                s.nav_issues,
+                self.route == SidebarRoute::ProjectDetail
+                    && (self.project_tab == ProjectTab::Issues || self.selected_issue_id.is_some()),
+                Message::SelectProjectTab(ProjectTab::Issues),
+            ),
+            (
+                s.nav_git,
+                self.route == SidebarRoute::ProjectDetail && self.project_tab == ProjectTab::Git,
+                Message::SelectProjectTab(ProjectTab::Git),
+            ),
+            (
+                s.nav_mcp,
+                self.route == SidebarRoute::McpAgents,
+                Message::SelectRoute(SidebarRoute::McpAgents),
+            ),
+            (
+                s.nav_guide,
+                self.route == SidebarRoute::Guide,
+                Message::SelectRoute(SidebarRoute::Guide),
+            ),
+        ];
+
+        let mut center_nav = row![].spacing(28).align_y(Alignment::Center);
+        for (label, active, msg) in nav_items {
+            center_nav = center_nav.push(
+                button(
+                    text(label)
+                        .size(14)
+                        .font(if active { bold_font() } else { Font::DEFAULT }),
+                )
+                .padding([4, 2])
+                .style(ds::tab_button(active))
+                .on_press(msg),
+            );
+        }
+
+        // Right floating glass pill: Search + Tutorial (?) + Language cycle
+        let next_lang = match self.language {
+            Language::Fr => Language::De,
+            Language::De => Language::En,
+            Language::En => Language::Fr,
+        };
+
+        let right_pill = container(
+            row![
+                button(
+                    row![
+                        icons::icon(icons::SEARCH, 14.0, palette::TEXT_PRIMARY),
+                        text("Ctrl K").size(11).color(palette::TEXT_SECONDARY),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center)
+                )
+                .padding([5, 10])
+                .style(ds::plain_button)
+                .on_press(Message::ToggleCommandPalette),
+                button(icons::icon(icons::HELP_CIRCLE, 15.0, palette::TEXT_PRIMARY))
+                    .padding([5, 8])
+                    .style(ds::plain_button)
+                    .on_press(Message::OpenTutorial),
+                button(
+                    text(self.language.code())
+                        .size(11)
+                        .font(bold_font())
+                        .color(palette::TEXT_PRIMARY)
+                )
+                .padding([5, 10])
+                .style(ds::plain_button)
+                .on_press(Message::SetLanguage(next_lang)),
+            ]
+            .spacing(2)
+            .align_y(Alignment::Center),
         )
-        .padding(0)
-        .style(ds::plain_button)
-        .on_press(Message::ToggleCommandPalette);
+        .padding([3, 6])
+        .style(ds::glass_pill_style);
 
         column![
-            row![breadcrumbs, horizontal_space(), search_pill]
-                .padding([12, 32])
-                .align_y(Alignment::Center),
+            row![
+                greeting,
+                horizontal_space(),
+                center_nav,
+                horizontal_space(),
+                right_pill,
+            ]
+            .padding([20, 40])
+            .align_y(Alignment::Center),
             container(horizontal_space())
                 .height(1)
                 .width(Length::Fill)
                 .style(ds::divider_style),
         ]
         .into()
+    }
+
+    fn view_tutorial_modal<'a>(&'a self, step: usize, s: &Strings) -> Element<'a, Message> {
+        let idx = step.min(4);
+        let is_last = idx == 4;
+
+        let mut dots = row![].spacing(6).align_y(Alignment::Center);
+        for i in 0..5 {
+            dots = dots.push(
+                container(horizontal_space())
+                    .width(if i == idx { 22 } else { 7 })
+                    .height(7)
+                    .style(if i == idx {
+                        ds::segment_done_style
+                    } else {
+                        ds::segment_todo_style
+                    }),
+            );
+        }
+
+        let modal = container(
+            column![
+                row![
+                    icons::brand_logo(28.0),
+                    text(format!("{} / 5", idx + 1))
+                        .size(12)
+                        .font(Font::MONOSPACE)
+                        .color(palette::TEXT_MUTED),
+                    horizontal_space(),
+                    button(text(s.tut_skip).size(12).color(palette::TEXT_MUTED))
+                        .padding([4, 8])
+                        .style(ds::plain_button)
+                        .on_press(Message::CloseTutorial),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+                text(s.tut_step_titles[idx])
+                    .size(22)
+                    .font(bold_font())
+                    .color(palette::TEXT_PRIMARY),
+                text(s.tut_step_bodies[idx])
+                    .size(14)
+                    .color(palette::TEXT_SECONDARY),
+                row![
+                    dots,
+                    horizontal_space(),
+                    if idx > 0 {
+                        Element::from(
+                            button(text(s.tut_prev).size(13))
+                                .padding([9, 16])
+                                .style(ds::secondary_button)
+                                .on_press(Message::TutorialPrev),
+                        )
+                    } else {
+                        Element::from(horizontal_space().width(0))
+                    },
+                    button(
+                        text(if is_last { s.tut_finish } else { s.tut_next })
+                            .size(13)
+                            .font(bold_font())
+                    )
+                    .padding([9, 20])
+                    .style(ds::primary_button)
+                    .on_press(Message::TutorialNext),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            ]
+            .spacing(18),
+        )
+        .width(540)
+        .padding(28)
+        .style(ds::glass_modal_style);
+
+        container(modal)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center)
+            .style(|_| iced::widget::container::Style {
+                background: Some(iced::Background::Color(palette::MODAL_BACKDROP)),
+                ..Default::default()
+            })
+            .into()
     }
 
     fn view_project_frame<'a>(&'a self, content: Element<'a, Message>) -> Element<'a, Message> {
@@ -1326,41 +1379,11 @@ impl NaxiosApp {
         .padding([20, 0])
         .align_y(Alignment::Center);
 
-        let mut tabs_row = row![].spacing(24);
-        for tab in ProjectTab::ALL {
-            let active = self.project_tab == tab;
-            let tab_item = button(
-                column![
-                    text(tab.label())
-                        .size(13)
-                        .font(if active { bold_font() } else { Font::DEFAULT }),
-                    container(horizontal_space())
-                        .height(2)
-                        .width(Length::Fill)
-                        .style(if active {
-                            ds::lime_underline_style
-                        } else {
-                            ds::canvas_style
-                        }),
-                ]
-                .spacing(9),
-            )
-            .padding([2, 0])
-            .style(ds::tab_button(active))
-            .on_press(Message::SelectProjectTab(tab));
-
-            tabs_row = tabs_row.push(tab_item);
-        }
-
         column![
             header,
-            tabs_row,
-            container(horizontal_space())
-                .height(1)
-                .width(Length::Fill)
-                .style(ds::divider_style),
-            container(content).padding([24, 0]),
+            container(content).padding([8, 0]),
         ]
+        .spacing(8)
         .into()
     }
 
