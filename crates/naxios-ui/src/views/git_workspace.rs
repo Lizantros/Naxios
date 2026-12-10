@@ -1,6 +1,6 @@
 use iced::widget::{button, column, container, horizontal_space, row, scrollable, text, text_input};
 use iced::{Alignment, Element, Font, Length};
-use naxios_design::{self as ds, palette};
+use naxios_design::{self as ds, icons, palette};
 use naxios_git::{DiffLineKind, FileChangeKind};
 
 use crate::{bold_font, Message, NaxiosApp};
@@ -17,12 +17,12 @@ pub fn view_git_workspace(app: &NaxiosApp) -> Element<'_, Message> {
             .color(palette::TEXT_PRIMARY),
         container(
             row![
-                text("⎇").size(12).color(palette::TEXT_MUTED),
+                icons::icon(icons::GIT_BRANCH, 13.0, palette::TEXT_MUTED),
                 text(&app.repo_status.branch)
                     .size(12)
                     .font(Font::MONOSPACE)
                     .color(palette::TEXT_PRIMARY),
-                text("⌄").size(12).color(palette::TEXT_MUTED),
+                icons::icon(icons::CHEVRON_DOWN, 13.0, palette::TEXT_MUTED),
             ]
             .spacing(8)
             .align_y(Alignment::Center)
@@ -85,7 +85,7 @@ pub fn view_git_workspace(app: &NaxiosApp) -> Element<'_, Message> {
                 row![
                     button(
                         row![
-                            text("📄").size(12).color(palette::TEXT_MUTED),
+                            icons::icon(icons::FILE, 13.0, palette::TEXT_MUTED),
                             column![
                                 text(&f.file_name)
                                     .size(13)
@@ -143,7 +143,7 @@ pub fn view_git_workspace(app: &NaxiosApp) -> Element<'_, Message> {
             row![
                 button(
                     row![
-                        text("📄").size(12).color(palette::SUCCESS),
+                        icons::icon(icons::FILE, 13.0, palette::SUCCESS),
                         text(&f.file_name)
                             .size(12)
                             .font(Font::MONOSPACE)
@@ -337,7 +337,7 @@ pub fn view_git_workspace(app: &NaxiosApp) -> Element<'_, Message> {
             row![
                 column![
                     row![
-                        text("○—").size(12).color(palette::LIME),
+                        icons::icon(icons::GIT_COMMIT, 14.0, palette::LIME),
                         text("Suggested commit")
                             .size(13)
                             .font(bold_font())

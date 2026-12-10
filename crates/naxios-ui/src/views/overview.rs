@@ -1,7 +1,7 @@
 use iced::widget::{button, column, container, horizontal_space, row, text};
 use iced::{Alignment, Element, Font, Length};
 use naxios_core::{ActivityKind, IssueStatus};
-use naxios_design::{self as ds, palette};
+use naxios_design::{self as ds, icons, palette};
 use naxios_git::FileChangeKind;
 
 use crate::{bold_font, Message, NaxiosApp, ProjectTab};
@@ -173,11 +173,11 @@ pub fn view_overview(app: &NaxiosApp) -> Element<'_, Message> {
     .spacing(4);
 
     for ev in app.activity.iter().take(4) {
-        let (icon, icon_color) = match ev.kind {
-            ActivityKind::Git => ("⎇", palette::TEXT_SECONDARY),
-            ActivityKind::Done => ("✓", palette::SUCCESS),
-            ActivityKind::Planning => ("◷", palette::TEXT_MUTED),
-            ActivityKind::Mcp => ("⚡", palette::LIME),
+        let icon_el = match ev.kind {
+            ActivityKind::Git => icons::icon(icons::GIT_BRANCH, 13.0, palette::TEXT_SECONDARY),
+            ActivityKind::Done => icons::icon(icons::CHECK, 13.0, palette::SUCCESS),
+            ActivityKind::Planning => icons::icon(icons::CLOCK, 13.0, palette::TEXT_MUTED),
+            ActivityKind::Mcp => icons::icon(icons::PLUG, 13.0, palette::LIME),
         };
         activity_col = activity_col.push(
             row![
@@ -187,8 +187,8 @@ pub fn view_overview(app: &NaxiosApp) -> Element<'_, Message> {
                         .font(Font::MONOSPACE)
                         .color(palette::TEXT_MUTED)
                 )
-                .width(88),
-                text(icon).size(13).color(icon_color),
+                .width(84),
+                icon_el,
                 text(&ev.summary).size(13).color(palette::TEXT_PRIMARY),
                 horizontal_space(),
                 text(&ev.source).size(12).color(palette::TEXT_MUTED),
@@ -226,7 +226,7 @@ pub fn view_overview(app: &NaxiosApp) -> Element<'_, Message> {
                         .color(code_color)
                 )
                 .width(18),
-                text("📄").size(12).color(palette::TEXT_MUTED),
+                icons::icon(icons::FILE, 13.0, palette::TEXT_MUTED),
                 text(&f.file_name)
                     .size(13)
                     .font(Font::MONOSPACE)
@@ -303,13 +303,14 @@ pub fn view_overview(app: &NaxiosApp) -> Element<'_, Message> {
                 .font(bold_font())
                 .color(palette::TEXT_PRIMARY),
             row![
-                text("⎇").size(12).color(palette::TEXT_MUTED),
+                icons::icon(icons::GIT_BRANCH, 13.0, palette::TEXT_MUTED),
                 text(&app.repo_status.branch)
                     .size(12)
                     .font(Font::MONOSPACE)
                     .color(palette::TEXT_MUTED),
             ]
-            .spacing(6),
+            .spacing(6)
+            .align_y(Alignment::Center),
         ]
         .spacing(4),
         working_tree_card,

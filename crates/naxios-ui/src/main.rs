@@ -9,7 +9,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Font, Length, Subscription, Task, Theme};
 use naxios_core::*;
-use naxios_design::{self as ds, palette};
+use naxios_design::{self as ds, icons, palette};
 use naxios_git::{FileDiff, GitService, RepoStatus};
 use naxios_storage::Storage;
 
@@ -37,22 +37,18 @@ pub enum ProjectTab {
     Board,
     Issues,
     Git,
-    Roadmap,
     Sprints,
     Docs,
-    Intelligence,
 }
 
 impl ProjectTab {
-    pub const ALL: [ProjectTab; 8] = [
+    pub const ALL: [ProjectTab; 6] = [
         ProjectTab::Overview,
         ProjectTab::Board,
         ProjectTab::Issues,
         ProjectTab::Git,
-        ProjectTab::Roadmap,
         ProjectTab::Sprints,
         ProjectTab::Docs,
-        ProjectTab::Intelligence,
     ];
 
     pub fn label(&self) -> &'static str {
@@ -61,10 +57,8 @@ impl ProjectTab {
             ProjectTab::Board => "Board",
             ProjectTab::Issues => "Issues",
             ProjectTab::Git => "Git",
-            ProjectTab::Roadmap => "Roadmap",
             ProjectTab::Sprints => "Sprints",
             ProjectTab::Docs => "Docs",
-            ProjectTab::Intelligence => "Intelligence",
         }
     }
 }
@@ -97,6 +91,7 @@ pub struct NaxiosApp {
     pub project_tab: ProjectTab,
     pub selected_issue_id: Option<String>,
     pub board_list_mode: bool,
+    pub light_theme: bool,
 
     // Feature planning state
     pub plan_prompt: String,
@@ -134,9 +129,10 @@ pub enum Message {
     NewIssueHoursChanged(String),
     SubmitNewIssue,
 
-    // Command palette
+    // Command palette & theme
     ToggleCommandPalette,
     CommandQueryChanged(String),
+    ToggleTheme,
 
     // Git actions
     SelectDiffFile(String, bool),
@@ -224,6 +220,7 @@ impl NaxiosApp {
             project_tab: ProjectTab::Overview,
             selected_issue_id: None,
             board_list_mode: false,
+            light_theme: false,
             plan_prompt: default_prompt,
             proposed_plan,
             plan_toast: None,
@@ -304,7 +301,11 @@ impl NaxiosApp {
     }
 
     fn theme(&self) -> Theme {
-        ds::naxios_theme()
+        if self.light_theme {
+            ds::naxios_light_theme()
+        } else {
+            ds::naxios_theme()
+        }
     }
 
     fn subscription(&self) -> Subscription<Message> {
@@ -435,6 +436,9 @@ impl NaxiosApp {
                 self.command_query.clear();
             }
             Message::CommandQueryChanged(q) => self.command_query = q,
+            Message::ToggleTheme => {
+                self.light_theme = !self.light_theme;
+            }
             Message::SelectDiffFile(path, staged) => {
                 self.selected_diff_file = Some(path.clone());
                 if self.using_real_repo {
@@ -635,17 +639,11 @@ impl NaxiosApp {
                         ProjectTab::Git => {
                             self.view_project_frame(views::git_workspace::view_git_workspace(self))
                         }
-                        ProjectTab::Roadmap => {
-                            self.view_project_frame(views::secondary::view_roadmap(self))
-                        }
                         ProjectTab::Sprints => {
                             self.view_project_frame(views::secondary::view_sprints(self))
                         }
                         ProjectTab::Docs => {
                             self.view_project_frame(views::secondary::view_docs(self))
-                        }
-                        ProjectTab::Intelligence => {
-                            self.view_project_frame(views::planning::view_feature_planning(self))
                         }
                     }
                 }
@@ -692,16 +690,16 @@ impl NaxiosApp {
 
     fn view_sidebar(&self) -> Element<'_, Message> {
         let brand = row![
-            text("◉").size(19).color(palette::LIME),
-            text("nexus")
-                .size(21)
+            icons::brand_logo(26.0),
+            text("Naxios")
+                .size(19)
                 .font(Font {
                     weight: iced::font::Weight::Bold,
                     ..Font::DEFAULT
                 })
                 .color(palette::TEXT_PRIMARY),
         ]
-        .spacing(9)
+        .spacing(10)
         .align_y(Alignment::Center);
 
         let ws_name = self
@@ -739,7 +737,7 @@ impl NaxiosApp {
                     })
                     .color(palette::TEXT_PRIMARY),
                 horizontal_space(),
-                text("⌄").size(12).color(palette::TEXT_MUTED),
+                icons::icon(icons::CHEVRON_DOWN, 14.0, palette::TEXT_MUTED),
             ]
             .spacing(9)
             .align_y(Alignment::Center),
@@ -749,10 +747,10 @@ impl NaxiosApp {
         .style(ds::elevated_box_style);
 
         let ws_nav = column![
-            self.nav_btn("◫", "Projects", SidebarRoute::Projects),
-            self.nav_btn("⌸", "Inbox", SidebarRoute::Inbox),
-            self.nav_btn("⎇", "Roadmap", SidebarRoute::Roadmap),
-            self.nav_btn("⚡", "MCP & Agents", SidebarRoute::McpAgents),
+            self.nav_btn(icons::FOLDER, "Projects", SidebarRoute::Projects),
+            self.nav_btn(icons::INBOX, "Inbox", SidebarRoute::Inbox),
+            self.nav_btn(icons::ROUTE, "Roadmap", SidebarRoute::Roadmap),
+            self.nav_btn(icons::PLUG, "MCP & Agents", SidebarRoute::McpAgents),
         ]
         .spacing(2);
 
@@ -806,13 +804,13 @@ impl NaxiosApp {
         }
 
         let bottom = column![
-            self.nav_btn("⚙", "Settings", SidebarRoute::Settings),
+            self.nav_btn(icons::SETTINGS, "Settings", SidebarRoute::Settings),
             container(horizontal_space())
                 .height(1)
                 .width(Length::Fill)
                 .style(ds::divider_style),
             row![
-                text("●").size(9).color(palette::SUCCESS),
+                text("●").size(8).color(palette::SUCCESS),
                 text("Local MCP online").size(12).color(palette::TEXT_MUTED),
             ]
             .spacing(8)
@@ -860,20 +858,22 @@ impl NaxiosApp {
 
     fn nav_btn<'a>(
         &self,
-        icon: &'a str,
+        svg_src: &'static str,
         label: &'a str,
         route: SidebarRoute,
     ) -> Element<'a, Message> {
         let active = self.route == route;
         button(
             row![
-                text(icon)
-                    .size(13)
-                    .color(if active {
+                icons::icon(
+                    svg_src,
+                    15.0,
+                    if active {
                         palette::LIME
                     } else {
                         palette::TEXT_MUTED
-                    }),
+                    }
+                ),
                 text(label).size(13).color(if active {
                     palette::TEXT_PRIMARY
                 } else {
@@ -907,21 +907,21 @@ impl NaxiosApp {
 
         let breadcrumbs = row![
             text(crumb_root).size(13).color(palette::TEXT_MUTED),
-            text("›").size(14).color(palette::TEXT_MUTED),
+            icons::icon(icons::CHEVRON_RIGHT, 13.0, palette::TEXT_MUTED),
             text(crumb_leaf).size(13).color(palette::TEXT_SECONDARY),
         ]
-        .spacing(10)
+        .spacing(8)
         .align_y(Alignment::Center);
 
         let search_pill = button(
             container(
                 row![
-                    text("⌕").size(14).color(palette::TEXT_SECONDARY),
+                    icons::icon(icons::SEARCH, 14.0, palette::TEXT_SECONDARY),
                     text("Search or command")
                         .size(13)
                         .color(palette::TEXT_PRIMARY),
                     horizontal_space(),
-                    container(text("⌘ K").size(11).color(palette::TEXT_SECONDARY))
+                    container(text("Ctrl K").size(10).color(palette::TEXT_SECONDARY))
                         .padding([2, 6])
                         .style(ds::kbd_badge_style),
                 ]
@@ -929,13 +929,13 @@ impl NaxiosApp {
                 .align_y(Alignment::Center),
             )
             .width(244)
-            .height(36)
+            .height(34)
             .padding([0, 12])
             .align_y(Alignment::Center)
             .style(ds::glass_pill_style),
         )
         .padding(0)
-        .style(ds::ghost_button)
+        .style(ds::plain_button)
         .on_press(Message::ToggleCommandPalette);
 
         column![
@@ -998,17 +998,17 @@ impl NaxiosApp {
         let header = row![
             column![
                 text(project_name)
-                    .size(34)
+                    .size(30)
                     .font(bold_font())
                     .color(palette::TEXT_PRIMARY),
                 row![
-                    text("⎇").size(13).color(palette::TEXT_MUTED),
+                    icons::icon(icons::GIT_BRANCH, 13.0, palette::TEXT_MUTED),
                     text(project_slug)
-                        .size(13)
+                        .size(12)
                         .font(Font::MONOSPACE)
                         .color(palette::TEXT_MUTED),
-                    text("·").size(13).color(palette::TEXT_MUTED),
-                    text(sprint_name).size(13).color(palette::TEXT_MUTED),
+                    text("·").size(12).color(palette::TEXT_MUTED),
+                    text(sprint_name).size(12).color(palette::TEXT_MUTED),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -1017,7 +1017,7 @@ impl NaxiosApp {
             horizontal_space(),
             right_action,
         ]
-        .padding([22, 0])
+        .padding([20, 0])
         .align_y(Alignment::Center);
 
         let mut tabs_row = row![].spacing(24);
@@ -1027,12 +1027,7 @@ impl NaxiosApp {
                 column![
                     text(tab.label())
                         .size(13)
-                        .font(if active { bold_font() } else { Font::DEFAULT })
-                        .color(if active {
-                            palette::TEXT_PRIMARY
-                        } else {
-                            palette::TEXT_MUTED
-                        }),
+                        .font(if active { bold_font() } else { Font::DEFAULT }),
                     container(horizontal_space())
                         .height(2)
                         .width(Length::Fill)
@@ -1042,10 +1037,10 @@ impl NaxiosApp {
                             ds::canvas_style
                         }),
                 ]
-                .spacing(10),
+                .spacing(9),
             )
-            .padding([4, 2])
-            .style(ds::ghost_button)
+            .padding([2, 0])
+            .style(ds::tab_button(active))
             .on_press(Message::SelectProjectTab(tab));
 
             tabs_row = tabs_row.push(tab_item);
@@ -1070,10 +1065,11 @@ impl NaxiosApp {
         let commands: Vec<(&str, &str, Message)> = vec![
             ("Go to Overview", "Project", Message::SelectProjectTab(ProjectTab::Overview)),
             ("Go to Kanban Board", "Project", Message::SelectProjectTab(ProjectTab::Board)),
+            ("Go to Issues List", "Project", Message::SelectProjectTab(ProjectTab::Issues)),
             ("Go to Git Workspace", "Git", Message::SelectProjectTab(ProjectTab::Git)),
             ("Go to MCP & Agents", "Workspace", Message::SelectRoute(SidebarRoute::McpAgents)),
-            ("Go to Feature Planning (AI)", "Intelligence", Message::SelectProjectTab(ProjectTab::Intelligence)),
             ("Create new issue", "Action", Message::OpenNewIssue(IssueStatus::Backlog)),
+            ("Toggle Light / Dark theme", "Settings", Message::ToggleTheme),
         ];
 
         for (label, cat, msg) in commands {

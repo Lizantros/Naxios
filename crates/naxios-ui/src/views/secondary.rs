@@ -1,7 +1,7 @@
 use iced::widget::{button, column, container, horizontal_space, row, text};
 use iced::{Alignment, Element, Font, Length};
 use naxios_core::IssueStatus;
-use naxios_design::{self as ds, palette};
+use naxios_design::{self as ds, icons, palette};
 
 use crate::{bold_font, Message, NaxiosApp, ProjectTab};
 
@@ -283,7 +283,7 @@ pub fn view_docs(app: &NaxiosApp) -> Element<'_, Message> {
     col.into()
 }
 
-pub fn view_settings(_app: &NaxiosApp) -> Element<'_, Message> {
+pub fn view_settings(app: &NaxiosApp) -> Element<'_, Message> {
     container(
         column![
             text("Settings")
@@ -311,16 +311,48 @@ pub fn view_settings(_app: &NaxiosApp) -> Element<'_, Message> {
             .style(ds::card_style),
             container(
                 column![
-                    text("Appearance & Renderer")
-                        .size(15)
-                        .font(bold_font())
-                        .color(palette::TEXT_PRIMARY),
-                    text("Theme: Dark Graphite & Lime (Figma Nexus · Refonte)")
-                        .size(13)
-                        .color(palette::TEXT_SECONDARY),
-                    text("GPU Backend: Iced 0.13 + wgpu native rendering")
-                        .size(13)
-                        .color(palette::TEXT_MUTED),
+                    row![
+                        column![
+                            text("Appearance & Renderer")
+                                .size(15)
+                                .font(bold_font())
+                                .color(palette::TEXT_PRIMARY),
+                            text(if app.light_theme {
+                                "Theme: Light (Porcelain & Moss)"
+                            } else {
+                                "Theme: Dark Graphite & Lime (Figma Nexus · Refonte)"
+                            })
+                            .size(13)
+                            .color(palette::TEXT_SECONDARY),
+                            text("GPU Backend: Iced 0.13 + wgpu native rendering")
+                                .size(12)
+                                .color(palette::TEXT_MUTED),
+                        ]
+                        .spacing(6),
+                        horizontal_space(),
+                        button(
+                            row![
+                                icons::icon(
+                                    if app.light_theme { icons::MOON } else { icons::SUN },
+                                    14.0,
+                                    palette::TEXT_PRIMARY
+                                ),
+                                text(if app.light_theme {
+                                    "Switch to Dark"
+                                } else {
+                                    "Switch to Light"
+                                })
+                                .size(12)
+                                .font(bold_font()),
+                            ]
+                            .spacing(8)
+                            .align_y(Alignment::Center)
+                        )
+                        .padding([8, 14])
+                        .style(ds::secondary_button)
+                        .on_press(Message::ToggleTheme),
+                    ]
+                    .align_y(Alignment::Center),
                 ]
                 .spacing(8),
             )
