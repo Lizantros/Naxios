@@ -3,9 +3,59 @@ use iced::{Alignment, Element, Font, Length};
 use naxios_design::{self as ds, icons, palette};
 use naxios_git::{DiffLineKind, FileChangeKind};
 
-use crate::{bold_font, Message, NaxiosApp};
+use crate::{bold_font, GitSubTab, Message, NaxiosApp};
 
 pub fn view_git_workspace(app: &NaxiosApp) -> Element<'_, Message> {
+    let mut sub_tabs = row![].spacing(18);
+    for st in GitSubTab::ALL {
+        let active = app.git_sub_tab == st;
+        sub_tabs = sub_tabs.push(
+            button(
+                column![
+                    text(st.label())
+                        .size(13)
+                        .font(if active { bold_font() } else { Font::DEFAULT }),
+                    container(horizontal_space())
+                        .height(2)
+                        .width(Length::Fill)
+                        .style(if active {
+                            ds::lime_underline_style
+                        } else {
+                            ds::canvas_style
+                        }),
+                ]
+                .spacing(6),
+            )
+            .padding([2, 0])
+            .style(ds::tab_button(active))
+            .on_press(Message::SelectGitSubTab(st)),
+        );
+    }
+
+    let body: Element<'_, Message> = match app.git_sub_tab {
+        GitSubTab::Changes => view_changes_tab(app),
+        GitSubTab::History => view_history_tab(app),
+        GitSubTab::Branches => view_branches_tab(app),
+        GitSubTab::PullRequests => view_prs_tab(app),
+    };
+
+    column![
+        row![
+            sub_tabs,
+            horizontal_space(),
+            text(&app.repo_status.remote)
+                .size(12)
+                .font(Font::MONOSPACE)
+                .color(palette::TEXT_MUTED),
+        ]
+        .align_y(Alignment::Center),
+        body,
+    ]
+    .spacing(16)
+    .into()
+}
+
+fn view_changes_tab(app: &NaxiosApp) -> Element<'_, Message> {
     let unstaged = app.repo_status.unstaged_files();
     let staged = app.repo_status.staged_files();
 
@@ -430,4 +480,201 @@ pub fn view_git_workspace(app: &NaxiosApp) -> Element<'_, Message> {
     }
 
     content.into()
+}
+
+fn view_history_tab(app: &NaxiosApp) -> Element<'_, Message> {
+    let mut list = column![
+        text("Recent commits")
+            .size(18)
+            .font(bold_font())
+            .color(palette::TEXT_PRIMARY),
+        container(horizontal_space())
+            .height(1)
+            .width(Length::Fill)
+            .style(ds::divider_style),
+    ]
+    .spacing(4);
+
+    if app.recent_commits.is_empty() {
+        list = list.push(
+            container(
+                text("Connect a local Git repository in the Changes tab to browse commit history.")
+                    .size(13)
+                    .color(palette::TEXT_MUTED),
+            )
+            .padding(20)
+            .style(ds::card_style),
+        );
+    } else {
+        for c in &app.recent_commits {
+            list = list.push(
+                row![
+                    icons::icon(icons::GIT_COMMIT, 14.0, palette::LIME),
+                    container(
+                        text(&c.hash)
+                            .size(12)
+                            .font(Font::MONOSPACE)
+                            .color(palette::LIME)
+                    )
+                    .width(72),
+                    text(&c.subject).size(13).color(palette::TEXT_PRIMARY),
+                    horizontal_space(),
+                    text(&c.author).size(12).color(palette::TEXT_SECONDARY),
+                    text(&c.relative_time).size(12).color(palette::TEXT_MUTED),
+                ]
+                .spacing(12)
+                .padding([10, 6])
+                .align_y(Alignment::Center),
+            );
+            list = list.push(
+                container(horizontal_space())
+                    .height(1)
+                    .width(Length::Fill)
+                    .style(ds::divider_style),
+            );
+        }
+    }
+
+    list.into()
+}
+
+fn view_branches_tab(app: &NaxiosApp) -> Element<'_, Message> {
+    let create_row = container(
+        row![
+            text_input("New branch name (e.g. feat/dark-mode)", &app.new_branch_input)
+                .on_input(Message::NewBranchChanged)
+                .padding(9)
+                .size(13)
+                .style(ds::input_style),
+            button(text("Create branch").size(12).font(bold_font()))
+                .padding([9, 16])
+                .style(ds::primary_button)
+                .on_press(Message::CreateBranch),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+    )
+    .padding(14)
+    .width(Length::Fill)
+    .style(ds::card_style);
+
+    let mut list = column![create_row].spacing(10);
+    for branch in &app.repo_status.branches {
+        let is_current = branch == &app.repo_status.branch;
+        list = list.push(
+            container(
+                row![
+                    icons::icon(
+                        icons::GIT_BRANCH,
+                        14.0,
+                        if is_current { palette::LIME } else { palette::TEXT_MUTED }
+                    ),
+                    text(branch)
+                        .size(13)
+                        .font(Font::MONOSPACE)
+                        .color(palette::TEXT_PRIMARY),
+                    horizontal_space(),
+                    if is_current {
+                        container(text("Active").size(11).font(bold_font()).color(palette::LIME))
+                            .padding([3, 10])
+                            .style(ds::pf_badge_style)
+                            .into()
+                    } else {
+                        Element::from(
+                            button(text("Checkout").size(12))
+                                .padding([6, 12])
+                                .style(ds::secondary_button)
+                                .on_press(Message::SwitchBranch(branch.clone())),
+                        )
+                    },
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            )
+            .padding([12, 16])
+            .width(Length::Fill)
+            .style(ds::card_style),
+        );
+    }
+
+    list.into()
+}
+
+fn view_prs_tab(app: &NaxiosApp) -> Element<'_, Message> {
+    let mut list = column![
+        row![
+            text("Pull Requests")
+                .size(18)
+                .font(bold_font())
+                .color(palette::TEXT_PRIMARY),
+            horizontal_space(),
+            button(
+                row![
+                    icons::icon(icons::REFRESH, 13.0, palette::TEXT_PRIMARY),
+                    text("Refresh").size(12),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center)
+            )
+            .padding([6, 12])
+            .style(ds::secondary_button)
+            .on_press(Message::SelectGitSubTab(GitSubTab::PullRequests)),
+        ]
+        .align_y(Alignment::Center),
+    ]
+    .spacing(12);
+
+    if app.pull_requests.is_empty() {
+        list = list.push(
+            container(
+                text("Connect a local GitHub repository in Changes to inspect Pull Requests via gh CLI.")
+                    .size(13)
+                    .color(palette::TEXT_MUTED),
+            )
+            .padding(20)
+            .style(ds::card_style),
+        );
+    } else {
+        for pr in &app.pull_requests {
+            let state_color = match pr.state.as_str() {
+                "OPEN" => palette::SUCCESS,
+                "MERGED" => palette::INFO_PURPLE,
+                _ => palette::TEXT_MUTED,
+            };
+            list = list.push(
+                container(
+                    row![
+                        icons::icon(icons::GIT_PR, 15.0, state_color),
+                        text(format!("#{}", pr.number))
+                            .size(12)
+                            .font(Font::MONOSPACE)
+                            .color(palette::TEXT_MUTED),
+                        column![
+                            text(&pr.title)
+                                .size(13)
+                                .font(bold_font())
+                                .color(palette::TEXT_PRIMARY),
+                            text(&pr.branch)
+                                .size(11)
+                                .font(Font::MONOSPACE)
+                                .color(palette::TEXT_MUTED),
+                        ]
+                        .spacing(2),
+                        horizontal_space(),
+                        text(&pr.state)
+                            .size(11)
+                            .font(bold_font())
+                            .color(state_color),
+                    ]
+                    .spacing(12)
+                    .align_y(Alignment::Center),
+                )
+                .padding([12, 16])
+                .width(Length::Fill)
+                .style(ds::card_style),
+            );
+        }
+    }
+
+    list.into()
 }

@@ -1,8 +1,10 @@
 mod views;
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use iced::keyboard;
+use iced::time;
 use iced::widget::{
     button, column, container, horizontal_space, row, scrollable, stack, text, text_input,
     vertical_space,
@@ -10,7 +12,7 @@ use iced::widget::{
 use iced::{Alignment, Element, Font, Length, Subscription, Task, Theme};
 use naxios_core::*;
 use naxios_design::{self as ds, icons, palette};
-use naxios_git::{FileDiff, GitService, RepoStatus};
+use naxios_git::{CommitEntry, FileDiff, GitService, PullRequestSummary, RepoStatus, RepoWatcher};
 use naxios_storage::Storage;
 
 pub fn main() -> iced::Result {
@@ -63,6 +65,32 @@ impl ProjectTab {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitSubTab {
+    Changes,
+    History,
+    Branches,
+    PullRequests,
+}
+
+impl GitSubTab {
+    pub const ALL: [GitSubTab; 4] = [
+        GitSubTab::Changes,
+        GitSubTab::History,
+        GitSubTab::Branches,
+        GitSubTab::PullRequests,
+    ];
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            GitSubTab::Changes => "Changes",
+            GitSubTab::History => "History",
+            GitSubTab::Branches => "Branches",
+            GitSubTab::PullRequests => "Pull Requests",
+        }
+    }
+}
+
 pub struct NaxiosApp {
     pub storage: Storage,
     pub workspaces: Vec<Workspace>,
@@ -85,6 +113,11 @@ pub struct NaxiosApp {
     pub repo_path_input: String,
     pub commit_message_input: String,
     pub git_toast: Option<String>,
+    pub git_sub_tab: GitSubTab,
+    pub recent_commits: Vec<CommitEntry>,
+    pub pull_requests: Vec<PullRequestSummary>,
+    pub new_branch_input: String,
+    pub watcher: Option<RepoWatcher>,
 
     // Navigation & UI state
     pub route: SidebarRoute,
@@ -171,6 +204,7 @@ pub enum Message {
     SubmitNewProject,
 
     // Git actions
+    SelectGitSubTab(GitSubTab),
     SelectDiffFile(String, bool),
     StageFile(String),
     UnstageFile(String),
@@ -182,6 +216,10 @@ pub enum Message {
     RefreshGit,
     RepoPathChanged(String),
     AttachRepoPath,
+    SwitchBranch(String),
+    NewBranchChanged(String),
+    CreateBranch,
+    LiveTick,
 
     // MCP actions
     SelectMcpClient(String),
@@ -252,6 +290,11 @@ impl NaxiosApp {
             using_real_repo: false,
             repo_path_input,
             git_toast: None,
+            git_sub_tab: GitSubTab::Changes,
+            recent_commits: vec![],
+            pull_requests: vec![],
+            new_branch_input: String::new(),
+            watcher: None,
             route: SidebarRoute::ProjectDetail,
             project_tab: ProjectTab::Overview,
             selected_issue_id: None,
@@ -338,6 +381,11 @@ impl NaxiosApp {
                     self.commit_message_input = s.message.clone();
                 }
                 self.repo_status = st;
+                self.recent_commits = GitService::recent_commits(&path, 20).unwrap_or_default();
+                self.pull_requests = GitService::list_pull_requests(&path);
+                if self.watcher.is_none() {
+                    self.watcher = RepoWatcher::watch(&path).ok();
+                }
                 return;
             }
         }
@@ -357,7 +405,7 @@ impl NaxiosApp {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        keyboard::on_key_press(|key, modifiers| match key.as_ref() {
+        let keys = keyboard::on_key_press(|key, modifiers| match key.as_ref() {
             keyboard::Key::Character("k") | keyboard::Key::Character("K")
                 if modifiers.command() || modifiers.control() =>
             {
@@ -365,7 +413,9 @@ impl NaxiosApp {
             }
             keyboard::Key::Named(keyboard::key::Named::Escape) => Some(Message::CloseModals),
             _ => None,
-        })
+        });
+        let tick = time::every(Duration::from_secs(3)).map(|_| Message::LiveTick);
+        Subscription::batch([keys, tick])
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
@@ -603,6 +653,60 @@ impl NaxiosApp {
                         self.reload_project_data();
                     }
                 }
+            }
+            Message::SelectGitSubTab(t) => {
+                self.git_sub_tab = t;
+                if self.using_real_repo && t == GitSubTab::PullRequests {
+                    let path = PathBuf::from(self.repo_path_input.trim());
+                    self.pull_requests = GitService::list_pull_requests(&path);
+                }
+            }
+            Message::SwitchBranch(b) => {
+                if self.using_real_repo {
+                    let repo = PathBuf::from(self.repo_path_input.trim());
+                    match GitService::switch_branch(&repo, &b) {
+                        Ok(_) => {
+                            self.git_toast = Some(format!("Switched to branch {b}"));
+                            self.refresh_real_git();
+                        }
+                        Err(e) => self.git_toast = Some(e.to_string()),
+                    }
+                } else {
+                    self.repo_status.branch = b.clone();
+                    self.git_toast = Some(format!("Switched to {b} (demo mode)"));
+                }
+            }
+            Message::NewBranchChanged(v) => self.new_branch_input = v,
+            Message::CreateBranch => {
+                let name = self.new_branch_input.trim().to_string();
+                if !name.is_empty() {
+                    if self.using_real_repo {
+                        let repo = PathBuf::from(self.repo_path_input.trim());
+                        match GitService::create_branch(&repo, &name) {
+                            Ok(_) => {
+                                self.new_branch_input.clear();
+                                self.git_toast = Some(format!("Created & switched to {name}"));
+                                self.refresh_real_git();
+                            }
+                            Err(e) => self.git_toast = Some(e.to_string()),
+                        }
+                    } else {
+                        self.repo_status.branches.push(name.clone());
+                        self.repo_status.branch = name.clone();
+                        self.new_branch_input.clear();
+                        self.git_toast = Some(format!("Created branch {name} (demo mode)"));
+                    }
+                }
+            }
+            Message::LiveTick => {
+                if let Some(w) = &self.watcher {
+                    if w.poll_changed() {
+                        self.refresh_real_git();
+                    }
+                }
+                // Keep MCP audit log & approvals live-synced from SQLite
+                self.approvals = self.storage.list_approvals().unwrap_or_default();
+                self.audit_log = self.storage.list_audit_log(30).unwrap_or_default();
             }
             Message::SelectDiffFile(path, staged) => {
                 self.selected_diff_file = Some(path.clone());
