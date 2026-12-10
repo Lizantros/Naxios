@@ -174,7 +174,7 @@ pub fn floating_rail_style(theme: &Theme) -> container::Style {
             border: Border {
                 color: rgba(0xFFFFFF, 0.16),
                 width: 1.0,
-                radius: 28.0.into(),
+                radius: 12.0.into(),
             },
             shadow: Shadow {
                 color: rgba(0x000000, 0.30),
@@ -189,7 +189,7 @@ pub fn floating_rail_style(theme: &Theme) -> container::Style {
             border: Border {
                 color: rgba(0xFFFFFF, 0.85),
                 width: 1.0,
-                radius: 28.0.into(),
+                radius: 12.0.into(),
             },
             shadow: Shadow {
                 color: rgba(0x232645, 0.10),
@@ -209,22 +209,22 @@ pub fn card_style(theme: &Theme) -> container::Style {
             border: Border {
                 color: rgba(0xFFFFFF, 0.10),
                 width: 1.0,
-                radius: 12.0.into(),
+                radius: 10.0.into(),
             },
             ..Default::default()
         }
     } else {
         container::Style {
-            background: Some(Background::Color(rgba(0xFFFFFF, 0.76))),
+            background: Some(Background::Color(rgba(0xFFFFFF, 0.78))),
             border: Border {
-                color: rgba(0x181B2C, 0.09),
+                color: rgba(0x181B2C, 0.10),
                 width: 1.0,
-                radius: 12.0.into(),
+                radius: 10.0.into(),
             },
             shadow: Shadow {
-                color: rgba(0x181B2C, 0.05),
+                color: rgba(0x181B2C, 0.04),
                 offset: Vector::new(0.0, 2.0),
-                blur_radius: 10.0,
+                blur_radius: 8.0,
             },
             ..Default::default()
         }
@@ -294,16 +294,16 @@ pub fn hero_medallion_inner_style(theme: &Theme) -> container::Style {
 
 pub fn elevated_box_style(theme: &Theme) -> container::Style {
     let (bg, border) = if is_dark(theme) {
-        (rgba(0xFFFFFF, 0.09), rgba(0xFFFFFF, 0.16))
+        (rgba(0xFFFFFF, 0.08), rgba(0xFFFFFF, 0.15))
     } else {
-        (rgba(0xFFFFFF, 0.62), rgba(0xFFFFFF, 0.86))
+        (rgba(0xFFFFFF, 0.68), rgba(0x181B2C, 0.12))
     };
     container::Style {
         background: Some(Background::Color(bg)),
         border: Border {
             color: border,
             width: 1.0,
-            radius: 14.0.into(),
+            radius: 6.0.into(),
         },
         ..Default::default()
     }
@@ -311,16 +311,16 @@ pub fn elevated_box_style(theme: &Theme) -> container::Style {
 
 pub fn glass_pill_style(theme: &Theme) -> container::Style {
     let (bg, border) = if is_dark(theme) {
-        (rgba(0xFFFFFF, 0.10), rgba(0xFFFFFF, 0.20))
+        (rgba(0xFFFFFF, 0.09), rgba(0xFFFFFF, 0.18))
     } else {
-        (rgba(0xFFFFFF, 0.62), rgba(0xFFFFFF, 0.90))
+        (rgba(0xFFFFFF, 0.72), rgba(0x181B2C, 0.12))
     };
     container::Style {
         background: Some(Background::Color(bg)),
         border: Border {
             color: border,
             width: 1.0,
-            radius: 999.0.into(),
+            radius: 8.0.into(),
         },
         ..Default::default()
     }
@@ -429,14 +429,14 @@ pub fn diff_hunk_row_style(theme: &Theme) -> container::Style {
 
 pub fn pf_badge_style(theme: &Theme) -> container::Style {
     let c = if is_dark(theme) {
-        rgba(0xFFFFFF, 0.16)
+        rgba(0xFFFFFF, 0.15)
     } else {
         rgba(0x1E2238, 0.10)
     };
     container::Style {
         background: Some(Background::Color(c)),
         border: Border {
-            radius: 999.0.into(),
+            radius: 5.0.into(),
             ..Default::default()
         },
         ..Default::default()
@@ -458,7 +458,44 @@ pub fn pill_badge_style(theme: &Theme) -> container::Style {
         border: Border {
             color: border,
             width: 1.0,
-            radius: 999.0.into(),
+            radius: 6.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn checkbox_checked_style(theme: &Theme) -> container::Style {
+    let bg = if is_dark(theme) {
+        hex(0xFFFFFF)
+    } else {
+        hex(0x1E2238)
+    };
+    container::Style {
+        background: Some(Background::Color(bg)),
+        border: Border {
+            radius: 5.0.into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+pub fn checkbox_unchecked_style(theme: &Theme) -> container::Style {
+    let border = if is_dark(theme) {
+        rgba(0xFFFFFF, 0.32)
+    } else {
+        rgba(0x181B2C, 0.28)
+    };
+    container::Style {
+        background: Some(Background::Color(if is_dark(theme) {
+            rgba(0xFFFFFF, 0.04)
+        } else {
+            rgba(0xFFFFFF, 0.65)
+        })),
+        border: Border {
+            color: border,
+            width: 1.2,
+            radius: 5.0.into(),
         },
         ..Default::default()
     }
@@ -486,13 +523,13 @@ pub fn primary_button(theme: &Theme, status: button::Status) -> button::Style {
         background: Some(Background::Color(bg)),
         text_color,
         border: Border {
-            radius: 999.0.into(),
+            radius: 8.0.into(),
             ..Default::default()
         },
         shadow: Shadow {
-            color: rgba(0x181B2C, 0.14),
-            offset: Vector::new(0.0, 4.0),
-            blur_radius: 10.0,
+            color: rgba(0x181B2C, 0.10),
+            offset: Vector::new(0.0, 2.0),
+            blur_radius: 6.0,
         },
         ..Default::default()
     }
@@ -511,7 +548,7 @@ pub fn secondary_button(theme: &Theme, status: button::Status) -> button::Style 
             border: Border {
                 color: rgba(0xFFFFFF, 0.20),
                 width: 1.0,
-                radius: 999.0.into(),
+                radius: 8.0.into(),
             },
             ..Default::default()
         }
@@ -527,7 +564,7 @@ pub fn secondary_button(theme: &Theme, status: button::Status) -> button::Style 
             border: Border {
                 color: rgba(0x181B2C, 0.14),
                 width: 1.0,
-                radius: 999.0.into(),
+                radius: 8.0.into(),
             },
             ..Default::default()
         }
@@ -548,7 +585,7 @@ pub fn rail_icon_button(active: bool) -> impl Fn(&Theme, button::Status) -> butt
                 background: bg,
                 text_color: if active { hex(0x181B2C) } else { hex(0xF4F5FA) },
                 border: Border {
-                    radius: 999.0.into(),
+                    radius: 8.0.into(),
                     ..Default::default()
                 },
                 ..Default::default()
@@ -565,7 +602,7 @@ pub fn rail_icon_button(active: bool) -> impl Fn(&Theme, button::Status) -> butt
                 background: bg,
                 text_color: if active { hex(0xFFFFFF) } else { hex(0x181B2C) },
                 border: Border {
-                    radius: 999.0.into(),
+                    radius: 8.0.into(),
                     ..Default::default()
                 },
                 ..Default::default()
