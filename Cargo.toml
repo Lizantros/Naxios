@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/naxios-core",
+    "crates/naxios-storage",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["Lizantros"]
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1.10", features = ["v4", "serde"] }
+thiserror = "2.0"
+rusqlite = { version = "0.32", features = ["bundled"] }
+dirs = "5.0"
+notify = "6.1"
+iced = { version = "0.13", features = ["wgpu", "svg", "advanced", "tokio"] }
+tokio = { version = "1.40", features = ["full"] }

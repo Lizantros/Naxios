@@ -1,0 +1,782 @@
+mod seed;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use chrono::Local;
+use naxios_core::*;
+use rusqlite::{params, Connection};
+
+pub struct Storage {
+    conn: Connection,
+}
+
+impl Storage {
+    pub fn default_db_path() -> PathBuf {
+        let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
+        let dir = base.join("Naxios");
+        let _ = std::fs::create_dir_all(&dir);
+        dir.join("naxios.db")
+    }
+
+    pub fn open_default() -> CoreResult<Self> {
+        Self::open(Self::default_db_path())
+    }
+
+    pub fn open(path: impl AsRef<Path>) -> CoreResult<Self> {
+        let conn = Connection::open(path).map_err(|e| CoreError::Storage(e.to_string()))?;
+        let storage = Self { conn };
+        storage.migrate()?;
+        storage.seed_if_empty()?;
+        Ok(storage)
+    }
+
+    pub fn open_in_memory() -> CoreResult<Self> {
+        let conn = Connection::open_in_memory().map_err(|e| CoreError::Storage(e.to_string()))?;
+        let storage = Self { conn };
+        storage.migrate()?;
+        storage.seed_if_empty()?;
+        Ok(storage)
+    }
+
+    fn migrate(&self) -> CoreResult<()> {
+        self.conn
+            .execute_batch(
+                "
+                PRAGMA foreign_keys = ON;
+
+                CREATE TABLE IF NOT EXISTS workspaces (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    avatar_letter TEXT NOT NULL,
+                    kind TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS projects (
+                    id TEXT PRIMARY KEY,
+                    workspace_id TEXT NOT NULL,
+                    project_key TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    slug TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    repo_path TEXT,
+                    default_branch TEXT NOT NULL,
+                    active_sprint_id TEXT
+                );
+
+                CREATE TABLE IF NOT EXISTS sprints (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    date_range TEXT NOT NULL,
+                    goal TEXT NOT NULL,
+                    active INTEGER NOT NULL DEFAULT 0
+                );
+
+                CREATE TABLE IF NOT EXISTS issues (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL,
+                    sprint_id TEXT,
+                    title TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    priority TEXT NOT NULL,
+                    difficulty TEXT NOT NULL,
+                    estimate_hours INTEGER NOT NULL,
+                    assignee TEXT NOT NULL,
+                    epic TEXT,
+                    branch TEXT,
+                    agent TEXT,
+                    labels_json TEXT NOT NULL,
+                    criteria_json TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS activity_events (
+                    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                    id TEXT UNIQUE NOT NULL,
+                    project_id TEXT NOT NULL,
+                    time_label TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    source TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS documents (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS mcp_clients (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    initials TEXT NOT NULL,
+                    mode_label TEXT NOT NULL,
+                    connected INTEGER NOT NULL DEFAULT 1,
+                    permissions_json TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS approval_requests (
+                    id TEXT PRIMARY KEY,
+                    client_id TEXT NOT NULL,
+                    client_name TEXT NOT NULL,
+                    action TEXT NOT NULL,
+                    target TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    status TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS audit_log (
+                    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                    id TEXT UNIQUE NOT NULL,
+                    time_label TEXT NOT NULL,
+                    action TEXT NOT NULL,
+                    target TEXT NOT NULL,
+                    client_name TEXT NOT NULL,
+                    result TEXT NOT NULL
+                );
+                ",
+            )
+            .map_err(|e| CoreError::Storage(e.to_string()))
+    }
+
+    fn seed_if_empty(&self) -> CoreResult<()> {
+        let count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM workspaces", [], |row| row.get(0))
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+
+        if count == 0 {
+            seed::seed_initial_data(self)?;
+        }
+        Ok(())
+    }
+
+    // ---- Workspaces ----
+
+    pub fn list_workspaces(&self) -> CoreResult<Vec<Workspace>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, name, avatar_letter, kind FROM workspaces ORDER BY rowid ASC")
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| {
+                let kind_str: String = row.get(3)?;
+                Ok(Workspace {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    avatar_letter: row.get(2)?,
+                    kind: if kind_str == "professional" {
+                        WorkspaceKind::Professional
+                    } else {
+                        WorkspaceKind::Personal
+                    },
+                })
+            })
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| CoreError::Storage(e.to_string()))
+    }
+
+    pub fn upsert_workspace(&self, ws: &Workspace) -> CoreResult<()> {
+        let kind = match ws.kind {
+            WorkspaceKind::Personal => "personal",
+            WorkspaceKind::Professional => "professional",
+        };
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO workspaces (id, name, avatar_letter, kind) VALUES (?1, ?2, ?3, ?4)",
+                params![ws.id, ws.name, ws.avatar_letter, kind],
+            )
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    // ---- Projects ----
+
+    pub fn list_projects(&self, workspace_id: Option<&str>) -> CoreResult<Vec<Project>> {
+        let mut projects = Vec::new();
+        let sql = if workspace_id.is_some() {
+            "SELECT id, workspace_id, project_key, name, slug, description, repo_path, default_branch, active_sprint_id FROM projects WHERE workspace_id = ?1 ORDER BY rowid ASC"
+        } else {
+            "SELECT id, workspace_id, project_key, name, slug, description, repo_path, default_branch, active_sprint_id FROM projects ORDER BY rowid ASC"
+        };
+        let mut stmt = self
+            .conn
+            .prepare(sql)
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+
+        let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<Project> {
+            Ok(Project {
+                id: row.get(0)?,
+                workspace_id: row.get(1)?,
+                key: row.get(2)?,
+                name: row.get(3)?,
+                slug: row.get(4)?,
+                description: row.get(5)?,
+                repo_path: row.get(6)?,
+                default_branch: row.get(7)?,
+                active_sprint_id: row.get(8)?,
+            })
+        };
+
+        if let Some(ws_id) = workspace_id {
+            let rows = stmt
+                .query_map(params![ws_id], map_row)
+                .map_err(|e| CoreError::Storage(e.to_string()))?;
+            for r in rows {
+                projects.push(r.map_err(|e| CoreError::Storage(e.to_string()))?);
+            }
+        } else {
+            let rows = stmt
+                .query_map([], map_row)
+                .map_err(|e| CoreError::Storage(e.to_string()))?;
+            for r in rows {
+                projects.push(r.map_err(|e| CoreError::Storage(e.to_string()))?);
+            }
+        }
+        Ok(projects)
+    }
+
+    pub fn upsert_project(&self, p: &Project) -> CoreResult<()> {
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO projects (id, workspace_id, project_key, name, slug, description, repo_path, default_branch, active_sprint_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    p.id,
+                    p.workspace_id,
+                    p.key,
+                    p.name,
+                    p.slug,
+                    p.description,
+                    p.repo_path,
+                    p.default_branch,
+                    p.active_sprint_id
+                ],
+            )
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn attach_repository(&self, project_id: &str, repo_path: &str) -> CoreResult<()> {
+        self.conn
+            .execute(
+                "UPDATE projects SET repo_path = ?1 WHERE id = ?2",
+                params![repo_path, project_id],
+            )
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    // ---- Sprints ----
+
+    pub fn list_sprints(&self, project_id: &str) -> CoreResult<Vec<Sprint>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, project_id, name, date_range, goal, active FROM sprints WHERE project_id = ?1 ORDER BY rowid ASC")
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![project_id], |row| {
+                Ok(Sprint {
+                    id: row.get(0)?,
+                    project_id: row.get(1)?,
+                    name: row.get(2)?,
+                    date_range: row.get(3)?,
+                    goal: row.get(4)?,
+                    active: row.get::<_, i64>(5)? != 0,
+                })
+            })
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| CoreError::Storage(e.to_string()))
+    }
+
+    pub fn upsert_sprint(&self, s: &Sprint) -> CoreResult<()> {
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO sprints (id, project_id, name, date_range, goal, active) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![s.id, s.project_id, s.name, s.date_range, s.goal, if s.active { 1 } else { 0 }],
+            )
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    // ---- Issues ----
+
+    pub fn list_issues(&self, project_id: &str) -> CoreResult<Vec<Issue>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, project_id, sprint_id, title, description, status, priority, difficulty, estimate_hours, assignee, epic, branch, agent, labels_json, criteria_json
+                 FROM issues WHERE project_id = ?1 ORDER BY rowid ASC",
+            )
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+
+        let rows = stmt
+            .query_map(params![project_id], |row| {
+                let status_s: String = row.get(5)?;
+                let priority_s: String = row.get(6)?;
+                let diff_s: String = row.get(7)?;
+                let labels_json: String = row.get(13)?;
+                let criteria_json: String = row.get(14)?;
+                Ok(Issue {
+                    id: row.get(0)?,
+                    project_id: row.get(1)?,
+                    sprint_id: row.get(2)?,
+                    title: row.get(3)?,
+                    description: row.get(4)?,
+                    status: IssueStatus::from_str_loose(&status_s),
+                    priority: Priority::from_str_loose(&priority_s),
+                    difficulty: Difficulty::from_str_loose(&diff_s),
+                    estimate_hours: row.get::<_, i64>(8)? as u32,
+                    assignee: row.get(9)?,
+                    epic: row.get(10)?,
+                    branch: row.get(11)?,
+                    agent: row.get(12)?,
+                    labels: serde_json::from_str(&labels_json).unwrap_or_default(),
+                    criteria: serde_json::from_str(&criteria_json).unwrap_or_default(),
+                })
+            })
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| CoreError::Storage(e.to_string()))
+    }
+
+    pub fn get_issue(&self, issue_id: &str) -> CoreResult<Issue> {
+        self.conn
+            .query_row(
+                "SELECT id, project_id, sprint_id, title, description, status, priority, difficulty, estimate_hours, assignee, epic, branch, agent, labels_json, criteria_json
+                 FROM issues WHERE id = ?1",
+                params![issue_id],
+                |row| {
+                    let status_s: String = row.get(5)?;
+                    let priority_s: String = row.get(6)?;
+                    let diff_s: String = row.get(7)?;
+                    let labels_json: String = row.get(13)?;
+                    let criteria_json: String = row.get(14)?;
+                    Ok(Issue {
+                        id: row.get(0)?,
+                        project_id: row.get(1)?,
+                        sprint_id: row.get(2)?,
+                        title: row.get(3)?,
+                        description: row.get(4)?,
+                        status: IssueStatus::from_str_loose(&status_s),
+                        priority: Priority::from_str_loose(&priority_s),
+                        difficulty: Difficulty::from_str_loose(&diff_s),
+                        estimate_hours: row.get::<_, i64>(8)? as u32,
+                        assignee: row.get(9)?,
+                        epic: row.get(10)?,
+                        branch: row.get(11)?,
+                        agent: row.get(12)?,
+                        labels: serde_json::from_str(&labels_json).unwrap_or_default(),
+                        criteria: serde_json::from_str(&criteria_json).unwrap_or_default(),
+                    })
+                },
+            )
+            .map_err(|_| CoreError::NotFound(format!("Issue {issue_id}")))
+    }
+
+    pub fn upsert_issue(&self, issue: &Issue) -> CoreResult<()> {
+        let labels_json = serde_json::to_string(&issue.labels).unwrap_or_else(|_| "[]".into());
+        let criteria_json = serde_json::to_string(&issue.criteria).unwrap_or_else(|_| "[]".into());
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO issues
+                 (id, project_id, sprint_id, title, description, status, priority, difficulty, estimate_hours, assignee, epic, branch, agent, labels_json, criteria_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                params![
+                    issue.id,
+                    issue.project_id,
+                    issue.sprint_id,
+                    issue.title,
+                    issue.description,
+                    issue.status.as_str(),
+                    issue.priority.as_str(),
+                    issue.difficulty.as_str(),
+                    issue.estimate_hours as i64,
+                    issue.assignee,
+                    issue.epic,
+                    issue.branch,
+                    issue.agent,
+                    labels_json,
+                    criteria_json,
+                ],
+            )
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn move_issue(&self, issue_id: &str, status: IssueStatus) -> CoreResult<Issue> {
+        let mut issue = self.get_issue(issue_id)?;
+        issue.status = status;
+        self.upsert_issue(&issue)?;
+        Ok(issue)
+    }
+
+    pub fn toggle_criterion(&self, issue_id: &str, criterion_id: &str) -> CoreResult<Issue> {
+        let mut issue = self.get_issue(issue_id)?;
+        for c in &mut issue.criteria {
+            if c.id == criterion_id {
+                c.completed = !c.completed;
+            }
+        }
+        self.upsert_issue(&issue)?;
+        Ok(issue)
+    }
+
+    pub fn next_issue_id(&self, project_id: &str, prefix: &str) -> CoreResult<String> {
+        let issues = self.list_issues(project_id)?;
+        let mut max_num = 0u32;
+        let pfx = format!("{prefix}-");
+        for issue in issues {
+            if let Some(rest) = issue.id.strip_prefix(&pfx) {
+                if let Ok(n) = rest.parse::<u32>() {
+                    max_num = max_num.max(n);
+                }
+            }
+        }
+        Ok(format!("{prefix}-{:03}", max_num + 1))
+    }
+
+    // ---- Activity Events ----
+
+    pub fn list_activity(&self, project_id: &str, limit: usize) -> CoreResult<Vec<ActivityEvent>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, project_id, time_label, kind, summary, source
+                 FROM activity_events WHERE project_id = ?1 ORDER BY seq DESC LIMIT ?2",
+            )
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![project_id, limit as i64], |row| {
+                let kind_s: String = row.get(3)?;
+                Ok(ActivityEvent {
+                    id: row.get(0)?,
+                    project_id: row.get(1)?,
+                    time_label: row.get(2)?,
+                    kind: ActivityKind::from_str_loose(&kind_s),
+                    summary: row.get(4)?,
+                    source: row.get(5)?,
+                })
+            })
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| CoreError::Storage(e.to_string()))
+    }
+
+    pub fn record_activity(
+        &self,
+        project_id: &str,
+        kind: ActivityKind,
+        summary: impl Into<String>,
+        source: impl Into<String>,
+    ) -> CoreResult<()> {
+        let time_label = Local::now().format("%H:%M").to_string();
+        self.insert_activity(&ActivityEvent {
+            id: uuid::Uuid::new_v4().to_string(),
+            project_id: project_id.into(),
+            time_label,
+            kind,
+            summary: summary.into(),
+            source: source.into(),
+        })
+    }
+
+    pub fn insert_activity(&self, ev: &ActivityEvent) -> CoreResult<()> {
+        self.conn
+            .execute(
+                "INSERT INTO activity_events (id, project_id, time_label, kind, summary, source)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    ev.id,
+                    ev.project_id,
+                    ev.time_label,
+                    ev.kind.as_str(),
+                    ev.summary,
+                    ev.source,
+                ],
+            )
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    // ---- Documents ----
+
+    pub fn list_documents(&self, project_id: &str) -> CoreResult<Vec<Document>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, project_id, title, category, content, updated_at FROM documents WHERE project_id = ?1 ORDER BY rowid ASC")
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![project_id], |row| {
+                Ok(Document {
+                    id: row.get(0)?,
+                    project_id: row.get(1)?,
+                    title: row.get(2)?,
+                    category: row.get(3)?,
+                    content: row.get(4)?,
+                    updated_at: row.get(5)?,
+                })
+            })
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| CoreError::Storage(e.to_string()))
+    }
+
+    pub fn upsert_document(&self, doc: &Document) -> CoreResult<()> {
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO documents (id, project_id, title, category, content, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![doc.id, doc.project_id, doc.title, doc.category, doc.content, doc.updated_at],
+            )
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    // ---- MCP Clients, Approvals & Audit Log ----
+
+    pub fn list_mcp_clients(&self) -> CoreResult<Vec<McpClient>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, name, initials, mode_label, connected, permissions_json FROM mcp_clients ORDER BY rowid ASC")
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| {
+                let perms_json: String = row.get(5)?;
+                let raw: BTreeMap<String, String> =
+                    serde_json::from_str(&perms_json).unwrap_or_default();
+                let mut permissions = BTreeMap::new();
+                for (k, v) in raw {
+                    if let Some(cap) = Capability::from_key(&k) {
+                        permissions.insert(cap, PermissionLevel::from_str_loose(&v));
+                    }
+                }
+                Ok(McpClient {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    initials: row.get(2)?,
+                    mode_label: row.get(3)?,
+                    connected: row.get::<_, i64>(4)? != 0,
+                    permissions,
+                })
+            })
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| CoreError::Storage(e.to_string()))
+    }
+
+    pub fn get_mcp_client(&self, client_id: &str) -> CoreResult<McpClient> {
+        self.list_mcp_clients()?
+            .into_iter()
+            .find(|c| c.id == client_id || c.name.eq_ignore_ascii_case(client_id))
+            .ok_or_else(|| CoreError::NotFound(format!("MCP client {client_id}")))
+    }
+
+    pub fn upsert_mcp_client(&self, client: &McpClient) -> CoreResult<()> {
+        let mut raw = BTreeMap::new();
+        for (cap, lvl) in &client.permissions {
+            raw.insert(cap.as_key().to_string(), lvl.as_str().to_string());
+        }
+        let perms_json = serde_json::to_string(&raw).unwrap_or_else(|_| "{}".into());
+        let mode_label = if client.is_read_write() {
+            "Read / write"
+        } else {
+            "Read only"
+        };
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO mcp_clients (id, name, initials, mode_label, connected, permissions_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    client.id,
+                    client.name,
+                    client.initials,
+                    mode_label,
+                    if client.connected { 1 } else { 0 },
+                    perms_json,
+                ],
+            )
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn list_approvals(&self) -> CoreResult<Vec<ApprovalRequest>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, client_id, client_name, action, target, reason, created_at, status FROM approval_requests ORDER BY rowid DESC")
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| {
+                let status_s: String = row.get(7)?;
+                Ok(ApprovalRequest {
+                    id: row.get(0)?,
+                    client_id: row.get(1)?,
+                    client_name: row.get(2)?,
+                    action: row.get(3)?,
+                    target: row.get(4)?,
+                    reason: row.get(5)?,
+                    created_at: row.get(6)?,
+                    status: ApprovalStatus::from_str_loose(&status_s),
+                })
+            })
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| CoreError::Storage(e.to_string()))
+    }
+
+    pub fn upsert_approval(&self, req: &ApprovalRequest) -> CoreResult<()> {
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO approval_requests (id, client_id, client_name, action, target, reason, created_at, status)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    req.id,
+                    req.client_id,
+                    req.client_name,
+                    req.action,
+                    req.target,
+                    req.reason,
+                    req.created_at,
+                    req.status.as_str(),
+                ],
+            )
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn resolve_approval(&self, approval_id: &str, approved: bool) -> CoreResult<()> {
+        let new_status = if approved {
+            ApprovalStatus::Approved
+        } else {
+            ApprovalStatus::Rejected
+        };
+        self.conn
+            .execute(
+                "UPDATE approval_requests SET status = ?1 WHERE id = ?2",
+                params![new_status.as_str(), approval_id],
+            )
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+
+        if let Some(req) = self.list_approvals()?.into_iter().find(|r| r.id == approval_id) {
+            self.record_audit(
+                &req.action,
+                &req.target,
+                &req.client_name,
+                if approved {
+                    AuditResult::Success
+                } else {
+                    AuditResult::Denied
+                },
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn list_audit_log(&self, limit: usize) -> CoreResult<Vec<AuditEntry>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, time_label, action, target, client_name, result FROM audit_log ORDER BY seq DESC LIMIT ?1")
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![limit as i64], |row| {
+                let res_s: String = row.get(5)?;
+                Ok(AuditEntry {
+                    id: row.get(0)?,
+                    time_label: row.get(1)?,
+                    action: row.get(2)?,
+                    target: row.get(3)?,
+                    client_name: row.get(4)?,
+                    result: AuditResult::from_str_loose(&res_s),
+                })
+            })
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| CoreError::Storage(e.to_string()))
+    }
+
+    pub fn record_audit(
+        &self,
+        action: impl Into<String>,
+        target: impl Into<String>,
+        client_name: impl Into<String>,
+        result: AuditResult,
+    ) -> CoreResult<()> {
+        let time_label = Local::now().format("%H:%M:%S").to_string();
+        self.insert_audit(&AuditEntry {
+            id: uuid::Uuid::new_v4().to_string(),
+            time_label,
+            action: action.into(),
+            target: target.into(),
+            client_name: client_name.into(),
+            result,
+        })
+    }
+
+    pub fn insert_audit(&self, entry: &AuditEntry) -> CoreResult<()> {
+        self.conn
+            .execute(
+                "INSERT INTO audit_log (id, time_label, action, target, client_name, result)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    entry.id,
+                    entry.time_label,
+                    entry.action,
+                    entry.target,
+                    entry.client_name,
+                    entry.result.as_str(),
+                ],
+            )
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seeds_panier_fute_and_supports_issue_mutations() {
+        let storage = Storage::open_in_memory().unwrap();
+        let workspaces = storage.list_workspaces().unwrap();
+        assert_eq!(workspaces.len(), 1);
+        assert_eq!(workspaces[0].name, "Personal");
+
+        let projects = storage.list_projects(Some(&workspaces[0].id)).unwrap();
+        assert_eq!(projects.len(), 1);
+        assert_eq!(projects[0].name, "Panier Futé");
+
+        let issues = storage.list_issues(&projects[0].id).unwrap();
+        assert_eq!(issues.len(), 8);
+
+        let moved = storage.move_issue("PF-024", IssueStatus::InReview).unwrap();
+        assert_eq!(moved.status, IssueStatus::InReview);
+
+        let toggled = storage.toggle_criterion("PF-024", "crit-3").unwrap();
+        assert!(toggled.criteria.iter().find(|c| c.id == "crit-3").unwrap().completed);
+    }
+
+    #[test]
+    fn mcp_clients_and_approvals_roundtrip() {
+        let storage = Storage::open_in_memory().unwrap();
+        let clients = storage.list_mcp_clients().unwrap();
+        assert_eq!(clients.len(), 3);
+        assert_eq!(clients[0].name, "Claude Code");
+
+        let approvals = storage.list_approvals().unwrap();
+        assert_eq!(approvals.len(), 1);
+        storage.resolve_approval(&approvals[0].id, true).unwrap();
+
+        let after = storage.list_approvals().unwrap();
+        assert_eq!(after[0].status, ApprovalStatus::Approved);
+    }
+}

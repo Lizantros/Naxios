@@ -1,0 +1,27 @@
+pub mod models;
+pub mod permissions;
+pub mod planner;
+
+pub use models::*;
+pub use permissions::*;
+pub use planner::*;
+
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum CoreError {
+    #[error("Not found: {0}")]
+    NotFound(String),
+    #[error("Permission denied: {0}")]
+    PermissionDenied(String),
+    #[error("Approval required: {0}")]
+    ApprovalRequired(String),
+    #[error("Invalid input: {0}")]
+    InvalidInput(String),
+    #[error("Storage error: {0}")]
+    Storage(String),
+    #[error("Git error: {0}")]
+    Git(String),
+}
+
+pub type CoreResult<T> = Result<T, CoreError>;
