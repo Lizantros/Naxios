@@ -277,11 +277,103 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
         .into()
     };
 
+    // Labels row + inline add
+    let mut labels_row = row![].spacing(6).align_y(Alignment::Center);
+    for lbl in &issue.labels {
+        labels_row = labels_row.push(
+            button(
+                row![
+                    text(lbl).size(11).color(palette::INFO_PURPLE),
+                    text("×").size(11).color(palette::TEXT_MUTED),
+                ]
+                .spacing(4)
+                .align_y(Alignment::Center),
+            )
+            .padding([3, 10])
+            .style(ds::secondary_button)
+            .on_press(Message::RemoveLabel(issue.id.clone(), lbl.clone())),
+        );
+    }
+
+    let labels_section = column![
+        text("Labels")
+            .size(13)
+            .font(bold_font())
+            .color(palette::TEXT_PRIMARY),
+        labels_row,
+        row![
+            text_input("Add label (e.g. api, bug, ux)...", &app.new_label_input)
+                .on_input(Message::NewLabelChanged)
+                .padding([7, 10])
+                .size(12)
+                .style(ds::input_style),
+            button(text("Add").size(12).font(bold_font()))
+                .padding([7, 14])
+                .style(ds::secondary_button)
+                .on_press(Message::AddLabel(issue.id.clone())),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    ]
+    .spacing(8);
+
+    // Comments thread + composer
+    let mut comments_col = column![
+        text(format!("Comments ({})", app.issue_comments.len()))
+            .size(14)
+            .font(bold_font())
+            .color(palette::TEXT_PRIMARY),
+    ]
+    .spacing(8);
+
+    for cm in &app.issue_comments {
+        comments_col = comments_col.push(
+            container(
+                column![
+                    row![
+                        text(&cm.author)
+                            .size(12)
+                            .font(bold_font())
+                            .color(palette::TEXT_PRIMARY),
+                        horizontal_space(),
+                        text(&cm.created_at)
+                            .size(11)
+                            .font(Font::MONOSPACE)
+                            .color(palette::TEXT_MUTED),
+                    ],
+                    text(&cm.body).size(13).color(palette::TEXT_SECONDARY),
+                ]
+                .spacing(4),
+            )
+            .padding(12)
+            .width(Length::Fill)
+            .style(ds::elevated_box_style),
+        );
+    }
+
+    comments_col = comments_col.push(
+        row![
+            text_input("Write a comment...", &app.new_comment_input)
+                .on_input(Message::NewCommentChanged)
+                .padding([8, 12])
+                .size(13)
+                .style(ds::input_style),
+            button(text("Comment").size(12).font(bold_font()))
+                .padding([8, 16])
+                .style(ds::primary_button)
+                .on_press(Message::AddComment(issue.id.clone())),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    );
+
     let left_col = column![
         breadcrumb,
         title_and_desc,
+        labels_section,
         criteria_col,
         related_code,
+        comments_col,
     ]
     .spacing(20)
     .width(Length::FillPortion(7));
@@ -330,6 +422,18 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
                 palette::TEXT_PRIMARY,
                 false
             ),
+            container(horizontal_space())
+                .height(1)
+                .width(Length::Fill)
+                .style(ds::divider_style),
+            container(
+                button(text("Delete issue").size(12).color(palette::DANGER))
+                    .padding([8, 14])
+                    .width(Length::Fill)
+                    .style(ds::secondary_button)
+                    .on_press(Message::DeleteIssue(issue.id.clone()))
+            )
+            .padding([12, 0]),
         ]
         .spacing(2),
     )

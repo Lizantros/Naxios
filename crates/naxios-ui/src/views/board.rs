@@ -194,6 +194,15 @@ fn view_board_card(issue: &Issue) -> Element<'_, Message> {
     let prio_color = priority_color(issue.priority);
     let next_status = issue.status.next();
 
+    let mut labels_row = row![].spacing(4);
+    for lbl in issue.labels.iter().take(3) {
+        labels_row = labels_row.push(
+            container(text(lbl).size(10).color(palette::INFO_PURPLE))
+                .padding([2, 7])
+                .style(ds::pill_badge_style),
+        );
+    }
+
     let card_body = column![
         row![
             text(&issue.id)
@@ -211,6 +220,7 @@ fn view_board_card(issue: &Issue) -> Element<'_, Message> {
             .size(14)
             .font(bold_font())
             .color(palette::TEXT_PRIMARY),
+        labels_row,
         container(horizontal_space())
             .height(1)
             .width(Length::Fill)
