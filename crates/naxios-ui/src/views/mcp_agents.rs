@@ -339,6 +339,37 @@ pub fn view_mcp_agents(app: &NaxiosApp) -> Element<'_, Message> {
         );
     }
 
+    let config_card = container(
+        column![
+            row![
+                text("Client configuration (stdio)")
+                    .size(14)
+                    .font(bold_font())
+                    .color(palette::TEXT_PRIMARY),
+                horizontal_space(),
+                text("Claude Code · Codex · Gemini CLI")
+                    .size(12)
+                    .color(palette::TEXT_MUTED),
+            ]
+            .align_y(Alignment::Center),
+            container(
+                text(
+                    "{\n  \"mcpServers\": {\n    \"naxios\": {\n      \"command\": \"cargo\",\n      \"args\": [\"run\", \"--quiet\", \"-p\", \"naxios-mcp\"],\n      \"env\": { \"NAXIOS_MCP_CLIENT\": \"claude-code\" }\n    }\n  }\n}"
+                )
+                .size(12)
+                .font(Font::MONOSPACE)
+                .color(palette::LIME)
+            )
+            .padding(14)
+            .width(Length::Fill)
+            .style(ds::elevated_box_style),
+        ]
+        .spacing(10),
+    )
+    .padding(16)
+    .width(Length::Fill)
+    .style(ds::card_style);
+
     column![
         header,
         status_card,
@@ -346,6 +377,7 @@ pub fn view_mcp_agents(app: &NaxiosApp) -> Element<'_, Message> {
         row![clients_card, perms_card]
             .spacing(20)
             .align_y(Alignment::Start),
+        config_card,
         audit_col,
     ]
     .spacing(20)
