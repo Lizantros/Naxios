@@ -1,7 +1,8 @@
 use iced::widget::{button, column, container, horizontal_space, row, scrollable, text, text_input};
 use iced::{Alignment, Element, Font, Length};
+use naxios_core::CheckStatus;
 use naxios_design::{self as ds, icons, palette};
-use naxios_git::{DiffLineKind, FileChangeKind};
+use naxios_git::{ConflictResolution, DiffLineKind, FileChangeKind};
 
 use crate::{bold_font, GitSubTab, Message, NaxiosApp};
 
@@ -35,6 +36,8 @@ pub fn view_git_workspace(app: &NaxiosApp) -> Element<'_, Message> {
 
     let body: Element<'_, Message> = match app.git_sub_tab {
         GitSubTab::Changes => view_changes_tab(app),
+        GitSubTab::Conflicts => view_conflicts_tab(app),
+        GitSubTab::Checks => view_checks_tab(app),
         GitSubTab::History => view_history_tab(app),
         GitSubTab::Branches => view_branches_tab(app),
         GitSubTab::PullRequests => view_prs_tab(app),
@@ -691,4 +694,300 @@ fn view_prs_tab(app: &NaxiosApp) -> Element<'_, Message> {
         .width(Length::Fill)
         .style(ds::card_style)
         .into()
+}
+
+fn view_conflicts_tab(app: &NaxiosApp) -> Element<'_, Message> {
+    let c = app.colors();
+    let mut col = column![
+        row![
+            text("Merge Conflicts")
+                .size(16)
+                .font(bold_font())
+                .color(c.text_primary),
+            horizontal_space(),
+            text(format!("{} unresolved", app.conflicts.len()))
+                .size(12)
+                .font(Font::MONOSPACE)
+                .color(if app.conflicts.is_empty() {
+                    c.success
+                } else {
+                    c.danger
+                }),
+        ]
+        .align_y(Alignment::Center),
+        container(horizontal_space())
+            .height(1)
+            .width(Length::Fill)
+            .style(ds::divider_style),
+    ]
+    .spacing(12);
+
+    if app.conflicts.is_empty() {
+        col = col.push(
+            row![
+                icons::icon(icons::CHECK, 16.0, c.success),
+                text("No merge conflicts detected in this repository. When a merge or rebase hits a conflict, you can compare Ours vs Theirs and resolve it here in 1 click.")
+                    .size(13)
+                    .color(c.text_secondary),
+            ]
+            .spacing(10)
+            .padding([12, 4])
+            .align_y(Alignment::Center),
+        );
+    } else {
+        for cf in &app.conflicts {
+            let mut file_section = column![
+                row![
+                    icons::icon(icons::FILE, 14.0, c.danger),
+                    text(&cf.path)
+                        .size(13)
+                        .font(Font::MONOSPACE)
+                        .color(c.text_primary),
+                    horizontal_space(),
+                    button(text("Keep Ours").size(12).font(bold_font()))
+                        .padding([6, 12])
+                        .style(ds::secondary_button)
+                        .on_press(Message::ResolveConflict(
+                            cf.path.clone(),
+                            ConflictResolution::Ours
+                        )),
+                    button(text("Keep Theirs").size(12).font(bold_font()))
+                        .padding([6, 12])
+                        .style(ds::secondary_button)
+                        .on_press(Message::ResolveConflict(
+                            cf.path.clone(),
+                            ConflictResolution::Theirs
+                        )),
+                    button(text("Keep Both").size(12).font(bold_font()))
+                        .padding([6, 12])
+                        .style(ds::primary_button)
+                        .on_press(Message::ResolveConflict(
+                            cf.path.clone(),
+                            ConflictResolution::Both
+                        )),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            ]
+            .spacing(10);
+
+            for blk in &cf.blocks {
+                file_section = file_section.push(
+                    row![
+                        container(
+                            column![
+                                text(format!("Ours ({})", blk.ours_label))
+                                    .size(11)
+                                    .font(bold_font())
+                                    .color(c.success),
+                                text(&blk.ours)
+                                    .size(12)
+                                    .font(Font::MONOSPACE)
+                                    .color(c.text_primary),
+                            ]
+                            .spacing(4)
+                        )
+                        .padding(12)
+                        .width(Length::FillPortion(1))
+                        .style(ds::diff_add_row_style),
+                        container(
+                            column![
+                                text(format!("Theirs ({})", blk.theirs_label))
+                                    .size(11)
+                                    .font(bold_font())
+                                    .color(c.info_blue),
+                                text(&blk.theirs)
+                                    .size(12)
+                                    .font(Font::MONOSPACE)
+                                    .color(c.text_primary),
+                            ]
+                            .spacing(4)
+                        )
+                        .padding(12)
+                        .width(Length::FillPortion(1))
+                        .style(ds::diff_hunk_row_style),
+                    ]
+                    .spacing(12),
+                );
+            }
+
+            col = col.push(file_section);
+            col = col.push(
+                container(horizontal_space())
+                    .height(1)
+                    .width(Length::Fill)
+                    .style(ds::divider_style),
+            );
+        }
+    }
+
+    container(col)
+        .padding(20)
+        .width(Length::Fill)
+        .style(ds::card_style)
+        .into()
+}
+
+fn view_checks_tab(app: &NaxiosApp) -> Element<'_, Message> {
+    let c = app.colors();
+
+    let header = row![
+        column![
+            text("Pre-Push Verification Checks")
+                .size(16)
+                .font(bold_font())
+                .color(c.text_primary),
+            text("Required checks run automatically before git push and block pushing if any check fails.")
+                .size(12)
+                .color(c.text_secondary),
+        ]
+        .spacing(4),
+        horizontal_space(),
+        button(text("Run all checks").size(12).font(bold_font()))
+            .padding([8, 16])
+            .style(ds::primary_button)
+            .on_press(Message::RunAllChecks),
+    ]
+    .align_y(Alignment::Center);
+
+    let add_form = row![
+        text_input("Check name (e.g. App Boot Test)", &app.new_check_name)
+            .on_input(Message::NewCheckNameChanged)
+            .padding(8)
+            .size(13)
+            .width(Length::FillPortion(3))
+            .style(ds::input_style),
+        text_input("Shell command (e.g. cargo test --workspace)", &app.new_check_cmd)
+            .on_input(Message::NewCheckCmdChanged)
+            .padding(8)
+            .size(13)
+            .width(Length::FillPortion(5))
+            .style(ds::input_style),
+        button(text("+ Add check").size(12).font(bold_font()))
+            .padding([8, 16])
+            .style(ds::secondary_button)
+            .on_press(Message::AddCustomCheck),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+
+    let presets = row![
+        text("Quick presets:").size(12).color(c.text_muted),
+        button(text("+ Cargo Check").size(11))
+            .padding([5, 10])
+            .style(ds::secondary_button)
+            .on_press(Message::AddPresetCheck("Cargo Check", "cargo check --workspace")),
+        button(text("+ Cargo Test").size(11))
+            .padding([5, 10])
+            .style(ds::secondary_button)
+            .on_press(Message::AddPresetCheck("Cargo Test", "cargo test --workspace")),
+        button(text("+ Build UI").size(11))
+            .padding([5, 10])
+            .style(ds::secondary_button)
+            .on_press(Message::AddPresetCheck("Build Desktop UI", "cargo build -p naxios-ui")),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+
+    let mut rows = column![].spacing(0);
+    for chk in &app.pre_push_checks {
+        let status_color = match chk.last_status {
+            CheckStatus::Passed => c.success,
+            CheckStatus::Failed => c.danger,
+            CheckStatus::Idle => c.text_muted,
+        };
+
+        let mut item = column![
+            row![
+                column![
+                    row![
+                        text(&chk.name)
+                            .size(13)
+                            .font(bold_font())
+                            .color(c.text_primary),
+                        container(
+                            text(chk.last_status.label())
+                                .size(10)
+                                .font(bold_font())
+                                .color(status_color)
+                        )
+                        .padding([2, 7])
+                        .style(ds::pill_badge_style),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                    text(&chk.command)
+                        .size(12)
+                        .font(Font::MONOSPACE)
+                        .color(c.text_muted),
+                ]
+                .spacing(3),
+                horizontal_space(),
+                button(text(if chk.enabled { "Enabled" } else { "Disabled" }).size(11))
+                    .padding([5, 10])
+                    .style(ds::secondary_button)
+                    .on_press(Message::ToggleCheckEnabled(chk.id.clone())),
+                button(text(if chk.required_before_push { "Blocks Push" } else { "Optional" }).size(11))
+                    .padding([5, 10])
+                    .style(if chk.required_before_push {
+                        ds::primary_button
+                    } else {
+                        ds::secondary_button
+                    })
+                    .on_press(Message::ToggleCheckRequired(chk.id.clone())),
+                button(text("Run").size(11).font(bold_font()))
+                    .padding([5, 12])
+                    .style(ds::secondary_button)
+                    .on_press(Message::RunSingleCheck(chk.id.clone())),
+                button(text("×").size(12).color(c.danger))
+                    .padding([5, 9])
+                    .style(ds::secondary_button)
+                    .on_press(Message::DeleteCheck(chk.id.clone())),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(6)
+        .padding([12, 4]);
+
+        if !chk.last_output.trim().is_empty() {
+            item = item.push(
+                container(
+                    text(&chk.last_output)
+                        .size(11)
+                        .font(Font::MONOSPACE)
+                        .color(c.text_secondary),
+                )
+                .padding(10)
+                .width(Length::Fill)
+                .style(ds::elevated_box_style),
+            );
+        }
+
+        rows = rows.push(item);
+        rows = rows.push(
+            container(horizontal_space())
+                .height(1)
+                .width(Length::Fill)
+                .style(ds::divider_style),
+        );
+    }
+
+    container(
+        column![
+            header,
+            add_form,
+            presets,
+            container(horizontal_space())
+                .height(1)
+                .width(Length::Fill)
+                .style(ds::divider_style),
+            rows,
+        ]
+        .spacing(12),
+    )
+    .padding(20)
+    .width(Length::Fill)
+    .style(ds::card_style)
+    .into()
 }

@@ -55,6 +55,27 @@ pub struct CommitEntry {
     pub relative_time: String,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ConflictResolution {
+    Ours,
+    Theirs,
+    Both,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ConflictBlock {
+    pub ours_label: String,
+    pub theirs_label: String,
+    pub ours: String,
+    pub theirs: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ConflictFile {
+    pub path: String,
+    pub blocks: Vec<ConflictBlock>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PullRequestSummary {
     pub number: u64,
@@ -315,6 +336,94 @@ impl GitService {
             .collect()
     }
 
+    pub fn list_conflicts(repo_path: &Path) -> Vec<ConflictFile> {
+        let Ok(out) = Self::run_git(repo_path, &["diff", "--name-only", "--diff-filter=U"]) else {
+            return vec![];
+        };
+        let mut conflicts = Vec::new();
+        for line in out.lines() {
+            let path = line.trim();
+            if path.is_empty() {
+                continue;
+            }
+            let full = repo_path.join(path);
+            let blocks = std::fs::read_to_string(&full)
+                .map(|c| parse_conflict_blocks(&c))
+                .unwrap_or_default();
+            conflicts.push(ConflictFile {
+                path: path.to_string(),
+                blocks,
+            });
+        }
+        conflicts
+    }
+
+    pub fn resolve_conflict(
+        repo_path: &Path,
+        file_path: &str,
+        strategy: ConflictResolution,
+    ) -> CoreResult<()> {
+        match strategy {
+            ConflictResolution::Ours => {
+                Self::run_git(repo_path, &["checkout", "--ours", "--", file_path])?;
+                Self::run_git(repo_path, &["add", "--", file_path])?;
+            }
+            ConflictResolution::Theirs => {
+                Self::run_git(repo_path, &["checkout", "--theirs", "--", file_path])?;
+                Self::run_git(repo_path, &["add", "--", file_path])?;
+            }
+            ConflictResolution::Both => {
+                let full = repo_path.join(file_path);
+                let content = std::fs::read_to_string(&full)
+                    .map_err(|e| CoreError::Git(format!("Cannot read {file_path}: {e}")))?;
+                let resolved = strip_conflict_markers_keep_both(&content);
+                std::fs::write(&full, resolved)
+                    .map_err(|e| CoreError::Git(format!("Cannot write {file_path}: {e}")))?;
+                Self::run_git(repo_path, &["add", "--", file_path])?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Runs a user-defined pre-push verification command in the repository directory.
+    pub fn run_shell_check(repo_path: &Path, command: &str) -> (bool, String) {
+        let output = if cfg!(target_os = "windows") {
+            Command::new("cmd")
+                .current_dir(repo_path)
+                .args(["/C", command])
+                .output()
+        } else {
+            Command::new("sh")
+                .current_dir(repo_path)
+                .args(["-c", command])
+                .output()
+        };
+
+        match output {
+            Ok(out) => {
+                let mut combined = String::from_utf8_lossy(&out.stdout).to_string();
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                if !stderr.trim().is_empty() {
+                    if !combined.is_empty() {
+                        combined.push('\n');
+                    }
+                    combined.push_str(&stderr);
+                }
+                let trimmed = combined
+                    .lines()
+                    .rev()
+                    .take(8)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                (out.status.success(), trimmed)
+            }
+            Err(e) => (false, format!("Failed to execute check: {e}")),
+        }
+    }
+
     /// Demo commits for initial preview when no local repository is attached.
     pub fn demo_commits() -> Vec<CommitEntry> {
         vec![
@@ -530,9 +639,66 @@ fn extract_issue_key(branch: &str) -> Option<String> {
     None
 }
 
+pub fn parse_conflict_blocks(content: &str) -> Vec<ConflictBlock> {
+    let mut blocks = Vec::new();
+    let mut state = 0u8; // 0 = normal, 1 = ours, 2 = theirs
+    let mut ours_label = String::new();
+    let mut ours = Vec::new();
+    let mut theirs = Vec::new();
+
+    for line in content.lines() {
+        if let Some(rest) = line.strip_prefix("<<<<<<<") {
+            state = 1;
+            ours_label = rest.trim().to_string();
+            ours.clear();
+            theirs.clear();
+        } else if line.starts_with("=======") && state == 1 {
+            state = 2;
+        } else if let Some(rest) = line.strip_prefix(">>>>>>>") {
+            if state == 2 {
+                blocks.push(ConflictBlock {
+                    ours_label: ours_label.clone(),
+                    theirs_label: rest.trim().to_string(),
+                    ours: ours.join("\n"),
+                    theirs: theirs.join("\n"),
+                });
+            }
+            state = 0;
+        } else if state == 1 {
+            ours.push(line);
+        } else if state == 2 {
+            theirs.push(line);
+        }
+    }
+    blocks
+}
+
+pub fn strip_conflict_markers_keep_both(content: &str) -> String {
+    content
+        .lines()
+        .filter(|l| {
+            !l.starts_with("<<<<<<<") && !l.starts_with("=======") && !l.starts_with(">>>>>>>")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_and_resolves_merge_conflicts() {
+        let raw = "line1\n<<<<<<< HEAD\nlet a = 1;\n=======\nlet a = 2;\n>>>>>>> feat/x\nline2";
+        let blocks = parse_conflict_blocks(raw);
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].ours, "let a = 1;");
+        assert_eq!(blocks[0].theirs, "let a = 2;");
+        let both = strip_conflict_markers_keep_both(raw);
+        assert!(both.contains("let a = 1;"));
+        assert!(both.contains("let a = 2;"));
+        assert!(!both.contains("<<<<<<<"));
+    }
 
     #[test]
     fn extracts_issue_key_and_suggests_commit() {

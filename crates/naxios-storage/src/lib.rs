@@ -148,6 +148,17 @@ impl Storage {
                     body TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS pre_push_checks (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    command TEXT NOT NULL,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    required_before_push INTEGER NOT NULL DEFAULT 1,
+                    last_status TEXT NOT NULL DEFAULT 'idle',
+                    last_output TEXT NOT NULL DEFAULT ''
+                );
                 ",
             )
             .map_err(|e| CoreError::Storage(e.to_string()))
@@ -829,6 +840,67 @@ impl Storage {
             client_name: client_name.into(),
             result,
         })
+    }
+
+    pub fn list_checks(&self, project_id: &str) -> CoreResult<Vec<PrePushCheck>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, project_id, name, command, enabled, required_before_push, last_status, last_output
+                 FROM pre_push_checks WHERE project_id = ?1 ORDER BY rowid ASC",
+            )
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![project_id], |row| {
+                let st_s: String = row.get(6)?;
+                Ok(PrePushCheck {
+                    id: row.get(0)?,
+                    project_id: row.get(1)?,
+                    name: row.get(2)?,
+                    command: row.get(3)?,
+                    enabled: row.get::<_, i64>(4)? != 0,
+                    required_before_push: row.get::<_, i64>(5)? != 0,
+                    last_status: CheckStatus::from_str_loose(&st_s),
+                    last_output: row.get(7)?,
+                })
+            })
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| CoreError::Storage(e.to_string()))
+    }
+
+    pub fn upsert_check(&self, check: &PrePushCheck) -> CoreResult<()> {
+        self.conn
+            .execute(
+                "INSERT INTO pre_push_checks (id, project_id, name, command, enabled, required_before_push, last_status, last_output)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                 ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    command = excluded.command,
+                    enabled = excluded.enabled,
+                    required_before_push = excluded.required_before_push,
+                    last_status = excluded.last_status,
+                    last_output = excluded.last_output",
+                params![
+                    check.id,
+                    check.project_id,
+                    check.name,
+                    check.command,
+                    if check.enabled { 1 } else { 0 },
+                    if check.required_before_push { 1 } else { 0 },
+                    check.last_status.as_str(),
+                    check.last_output,
+                ],
+            )
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn delete_check(&self, check_id: &str) -> CoreResult<()> {
+        self.conn
+            .execute("DELETE FROM pre_push_checks WHERE id = ?1", params![check_id])
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        Ok(())
     }
 
     pub fn insert_audit(&self, entry: &AuditEntry) -> CoreResult<()> {
