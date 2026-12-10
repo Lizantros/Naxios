@@ -1,4 +1,4 @@
-use iced::widget::{button, column, container, horizontal_space, row, text};
+use iced::widget::{button, column, container, horizontal_space, row, text, text_input};
 use iced::{Alignment, Element, Font, Length};
 use naxios_core::IssueStatus;
 use naxios_design::{self as ds, icons, palette};
@@ -127,6 +127,23 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
         }
     }
 
+    criteria_col = criteria_col.push(
+        row![
+            text_input("Add acceptance criterion...", &app.new_criterion_input)
+                .on_input(Message::NewCriterionChanged)
+                .padding([8, 10])
+                .size(13)
+                .style(ds::input_style),
+            button(text("Add").size(12).font(bold_font()))
+                .padding([8, 14])
+                .style(ds::secondary_button)
+                .on_press(Message::AddCriterion(issue.id.clone())),
+        ]
+        .spacing(8)
+        .padding([8, 0])
+        .align_y(Alignment::Center),
+    );
+
     // Related code card
     let branch_label = issue
         .branch
@@ -167,53 +184,102 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
     .width(Length::Fill)
     .style(ds::card_style);
 
+    let title_and_desc: Element<'_, Message> = if app.editing_issue {
+        container(
+            column![
+                text("Edit issue").size(13).font(bold_font()).color(palette::LIME),
+                text_input("Title", &app.edit_title)
+                    .on_input(Message::EditTitleChanged)
+                    .padding(10)
+                    .size(15)
+                    .style(ds::input_style),
+                text_input("Description", &app.edit_desc)
+                    .on_input(Message::EditDescChanged)
+                    .padding(10)
+                    .size(13)
+                    .style(ds::input_style),
+                row![
+                    text("Estimate (h):").size(12).color(palette::TEXT_MUTED),
+                    text_input("4", &app.edit_hours)
+                        .on_input(Message::EditHoursChanged)
+                        .width(64)
+                        .padding(8)
+                        .size(13)
+                        .style(ds::input_style),
+                    horizontal_space(),
+                    button(text("Cancel").size(12))
+                        .padding([7, 14])
+                        .style(ds::secondary_button)
+                        .on_press(Message::CancelEditIssue),
+                    button(text("Save changes").size(12).font(bold_font()))
+                        .padding([7, 16])
+                        .style(ds::primary_button)
+                        .on_press(Message::SaveEditIssue),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            ]
+            .spacing(10),
+        )
+        .padding(16)
+        .width(Length::Fill)
+        .style(ds::card_style)
+        .into()
+    } else {
+        column![
+            column![
+                text(&issue.id)
+                    .size(12)
+                    .font(Font::MONOSPACE)
+                    .color(palette::TEXT_MUTED),
+                text(&issue.title)
+                    .size(28)
+                    .font(bold_font())
+                    .color(palette::TEXT_PRIMARY),
+                row![
+                    row![
+                        text(dot).size(12).color(dot_color),
+                        text(issue.status.label())
+                            .size(13)
+                            .color(palette::TEXT_SECONDARY),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                    container(
+                        text(format!("{} priority", issue.priority.label()))
+                            .size(12)
+                            .color(prio_color)
+                    )
+                    .padding([3, 10])
+                    .style(ds::pill_badge_style),
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center),
+            ]
+            .spacing(6),
+            status_pills,
+            container(horizontal_space())
+                .height(1)
+                .width(Length::Fill)
+                .style(ds::divider_style),
+            column![
+                text("Description")
+                    .size(14)
+                    .font(bold_font())
+                    .color(palette::TEXT_PRIMARY),
+                text(&issue.description)
+                    .size(13)
+                    .color(palette::TEXT_SECONDARY),
+            ]
+            .spacing(8),
+        ]
+        .spacing(18)
+        .into()
+    };
+
     let left_col = column![
         breadcrumb,
-        column![
-            text(&issue.id)
-                .size(12)
-                .font(Font::MONOSPACE)
-                .color(palette::TEXT_MUTED),
-            text(&issue.title)
-                .size(28)
-                .font(bold_font())
-                .color(palette::TEXT_PRIMARY),
-            row![
-                row![
-                    text(dot).size(12).color(dot_color),
-                    text(issue.status.label())
-                        .size(13)
-                        .color(palette::TEXT_SECONDARY),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
-                container(
-                    text(format!("{} priority", issue.priority.label()))
-                        .size(12)
-                        .color(prio_color)
-                )
-                .padding([3, 10])
-                .style(ds::pill_badge_style),
-            ]
-            .spacing(12)
-            .align_y(Alignment::Center),
-        ]
-        .spacing(6),
-        status_pills,
-        container(horizontal_space())
-            .height(1)
-            .width(Length::Fill)
-            .style(ds::divider_style),
-        column![
-            text("Description")
-                .size(14)
-                .font(bold_font())
-                .color(palette::TEXT_PRIMARY),
-            text(&issue.description)
-                .size(13)
-                .color(palette::TEXT_SECONDARY),
-        ]
-        .spacing(8),
+        title_and_desc,
         criteria_col,
         related_code,
     ]
@@ -275,6 +341,137 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
         .spacing(32)
         .align_y(Alignment::Start)
         .into()
+}
+
+/// Distraction-free Focus Mode for the active issue.
+pub fn view_focus_mode<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'a, Message> {
+    let Some(issue) = app.issues.iter().find(|i| i.id == issue_id) else {
+        return button(text("Exit Focus Mode"))
+            .on_press(Message::ToggleFocusMode)
+            .into();
+    };
+
+    let completed = issue.criteria.iter().filter(|c| c.completed).count();
+    let total = issue.criteria.len();
+
+    let mut criteria_list = column![].spacing(6);
+    for crit in &issue.criteria {
+        let check_box = container(
+            text(if crit.completed { "✓" } else { "" })
+                .size(11)
+                .font(bold_font())
+                .color(palette::LIME_TEXT),
+        )
+        .width(18)
+        .height(18)
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center)
+        .style(if crit.completed {
+            ds::segment_done_style
+        } else {
+            ds::elevated_box_style
+        });
+
+        criteria_list = criteria_list.push(
+            button(
+                row![
+                    check_box,
+                    text(&crit.text).size(14).color(palette::TEXT_PRIMARY),
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center),
+            )
+            .width(Length::Fill)
+            .padding([10, 8])
+            .style(ds::row_button(false))
+            .on_press(Message::ToggleCriterion(issue.id.clone(), crit.id.clone())),
+        );
+    }
+
+    let branch_label = issue.branch.as_deref().unwrap_or(&app.repo_status.branch);
+
+    container(
+        column![
+            row![
+                row![
+                    icons::icon(icons::TARGET, 16.0, palette::LIME),
+                    text("FOCUS MODE")
+                        .size(11)
+                        .font(Font::MONOSPACE)
+                        .color(palette::LIME),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+                horizontal_space(),
+                button(text("Exit Focus Mode").size(12).font(bold_font()))
+                    .padding([7, 14])
+                    .style(ds::secondary_button)
+                    .on_press(Message::ToggleFocusMode),
+            ]
+            .align_y(Alignment::Center),
+            column![
+                text(&issue.id)
+                    .size(13)
+                    .font(Font::MONOSPACE)
+                    .color(palette::TEXT_MUTED),
+                text(&issue.title)
+                    .size(32)
+                    .font(bold_font())
+                    .color(palette::TEXT_PRIMARY),
+                text(&issue.description)
+                    .size(14)
+                    .color(palette::TEXT_SECONDARY),
+            ]
+            .spacing(8),
+            container(
+                column![
+                    row![
+                        text("Acceptance criteria")
+                            .size(14)
+                            .font(bold_font())
+                            .color(palette::TEXT_PRIMARY),
+                        horizontal_space(),
+                        text(format!("{completed} / {total}"))
+                            .size(12)
+                            .font(Font::MONOSPACE)
+                            .color(palette::LIME),
+                    ],
+                    criteria_list,
+                ]
+                .spacing(10),
+            )
+            .padding(20)
+            .width(Length::Fill)
+            .style(ds::card_style),
+            container(
+                row![
+                    icons::icon(icons::GIT_BRANCH, 14.0, palette::LIME),
+                    text(branch_label)
+                        .size(13)
+                        .font(Font::MONOSPACE)
+                        .color(palette::TEXT_PRIMARY),
+                    text(format!("· {} changed files", app.repo_status.files.len()))
+                        .size(12)
+                        .color(palette::TEXT_MUTED),
+                    horizontal_space(),
+                    button(text("Mark Done").size(12).font(bold_font()))
+                        .padding([8, 16])
+                        .style(ds::primary_button)
+                        .on_press(Message::MoveIssue(issue.id.clone(), IssueStatus::Done)),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            )
+            .padding(16)
+            .width(Length::Fill)
+            .style(ds::card_style),
+        ]
+        .spacing(22)
+        .max_width(760),
+    )
+    .width(Length::Fill)
+    .align_x(Alignment::Center)
+    .into()
 }
 
 fn prop_row<'a>(
