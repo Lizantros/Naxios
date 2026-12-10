@@ -10,7 +10,7 @@ pub fn icon<'a>(raw_svg: &'static str, size: f32, color: Color) -> Svg<'a> {
         .style(move |_theme, _status| svg::Style { color: Some(color) })
 }
 
-/// Custom geometric Naxios brand emblem (interlocking orbital N-node mark).
+/// Custom geometric Naxios brand emblem (luminous white interlocking N-node mark).
 pub fn brand_logo<'a>(size: f32) -> Svg<'a> {
     let handle = svg::Handle::from_memory(NAXIOS_LOGO_SVG.as_bytes());
     svg(handle)
@@ -19,11 +19,11 @@ pub fn brand_logo<'a>(size: f32) -> Svg<'a> {
 }
 
 pub const NAXIOS_LOGO_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
-  <rect x="1" y="1" width="30" height="30" rx="8" fill="#1C2219" stroke="#D8F993" stroke-opacity="0.38" stroke-width="1.5"/>
-  <path d="M9.5 22.5V9.5L22.5 22.5V9.5" stroke="#D8F993" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="9.5" cy="9.5" r="2.2" fill="#D8F993"/>
-  <circle cx="22.5" cy="22.5" r="2.2" fill="#D8F993"/>
-  <circle cx="22.5" cy="9.5" r="1.7" fill="#F1F2EF"/>
+  <rect x="1.5" y="1.5" width="29" height="29" rx="9" fill="#FFFFFF" fill-opacity="0.18" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="1.4"/>
+  <path d="M10 22V10L22 22V10" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="10" cy="10" r="2.1" fill="#FFFFFF"/>
+  <circle cx="22" cy="22" r="2.1" fill="#FFFFFF"/>
+  <circle cx="22" cy="10" r="1.7" fill="#E8D7F7"/>
 </svg>"##;
 
 pub const FOLDER: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>"#;
@@ -69,3 +69,11 @@ pub const SUN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24
 pub const MOON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>"#;
 
 pub const REFRESH: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>"#;
+
+pub const HOME: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>"#;
+
+pub const BOOK_OPEN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>"#;
+
+pub const HELP_CIRCLE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>"#;
+
+pub const GLOBE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>"#;
