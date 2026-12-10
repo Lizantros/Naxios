@@ -201,45 +201,30 @@ pub fn floating_rail_style(theme: &Theme) -> container::Style {
     }
 }
 
-/// Frosted Liquid Glass Card — milky translucent white in Aurora Light, dark slate glass in Dark.
+/// Refined 2026 Linear/Apple architectural surface — crisp 12px radius, hairline border, no muddy shadow.
 pub fn card_style(theme: &Theme) -> container::Style {
     if is_dark(theme) {
-        let grad = Gradient::Linear(
-            iced::gradient::Linear::new(std::f32::consts::PI)
-                .add_stop(0.0, rgba(0xFFFFFF, 0.09))
-                .add_stop(1.0, rgba(0xFFFFFF, 0.04)),
-        );
         container::Style {
-            background: Some(Background::Gradient(grad)),
+            background: Some(Background::Color(rgba(0x161826, 0.72))),
             border: Border {
-                color: rgba(0xFFFFFF, 0.15),
+                color: rgba(0xFFFFFF, 0.10),
                 width: 1.0,
-                radius: 20.0.into(),
-            },
-            shadow: Shadow {
-                color: rgba(0x000000, 0.28),
-                offset: Vector::new(0.0, 8.0),
-                blur_radius: 24.0,
+                radius: 12.0.into(),
             },
             ..Default::default()
         }
     } else {
-        let grad = Gradient::Linear(
-            iced::gradient::Linear::new(std::f32::consts::PI)
-                .add_stop(0.0, rgba(0xFFFFFF, 0.68))
-                .add_stop(1.0, rgba(0xFFFFFF, 0.50)),
-        );
         container::Style {
-            background: Some(Background::Gradient(grad)),
+            background: Some(Background::Color(rgba(0xFFFFFF, 0.76))),
             border: Border {
-                color: rgba(0xFFFFFF, 0.88),
+                color: rgba(0x181B2C, 0.09),
                 width: 1.0,
-                radius: 20.0.into(),
+                radius: 12.0.into(),
             },
             shadow: Shadow {
-                color: rgba(0x282B4D, 0.09),
-                offset: Vector::new(0.0, 8.0),
-                blur_radius: 22.0,
+                color: rgba(0x181B2C, 0.05),
+                offset: Vector::new(0.0, 2.0),
+                blur_radius: 10.0,
             },
             ..Default::default()
         }
@@ -626,9 +611,9 @@ pub fn card_button(theme: &Theme, status: button::Status) -> button::Style {
     if is_dark(theme) {
         let (bg, border_color) = match status {
             button::Status::Hovered | button::Status::Pressed => {
-                (rgba(0xFFFFFF, 0.14), rgba(0xFFFFFF, 0.28))
+                (rgba(0x1E2136, 0.88), rgba(0xFFFFFF, 0.24))
             }
-            _ => (rgba(0xFFFFFF, 0.08), rgba(0xFFFFFF, 0.15)),
+            _ => (rgba(0x161826, 0.72), rgba(0xFFFFFF, 0.10)),
         };
         button::Style {
             background: Some(Background::Color(bg)),
@@ -636,16 +621,16 @@ pub fn card_button(theme: &Theme, status: button::Status) -> button::Style {
             border: Border {
                 color: border_color,
                 width: 1.0,
-                radius: 18.0.into(),
+                radius: 11.0.into(),
             },
             ..Default::default()
         }
     } else {
         let (bg, border_color) = match status {
             button::Status::Hovered | button::Status::Pressed => {
-                (rgba(0xFFFFFF, 0.86), rgba(0xFFFFFF, 0.98))
+                (rgba(0xFFFFFF, 0.96), rgba(0x181B2C, 0.20))
             }
-            _ => (rgba(0xFFFFFF, 0.62), rgba(0xFFFFFF, 0.86)),
+            _ => (rgba(0xFFFFFF, 0.78), rgba(0x181B2C, 0.09)),
         };
         button::Style {
             background: Some(Background::Color(bg)),
@@ -653,7 +638,7 @@ pub fn card_button(theme: &Theme, status: button::Status) -> button::Style {
             border: Border {
                 color: border_color,
                 width: 1.0,
-                radius: 18.0.into(),
+                radius: 11.0.into(),
             },
             ..Default::default()
         }
