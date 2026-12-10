@@ -1,4 +1,4 @@
-use iced::widget::{button, column, container, horizontal_space, row, text};
+use iced::widget::{button, column, container, horizontal_space, row, text, text_input};
 use iced::{Alignment, Element, Font, Length};
 use naxios_core::{Issue, IssueStatus, Priority};
 use naxios_design::{self as ds, icons, palette};
@@ -12,44 +12,62 @@ pub fn view_board(app: &NaxiosApp) -> Element<'_, Message> {
         .map(|s| s.name.as_str())
         .unwrap_or("Sprint 03");
 
+    let filtered_count = filtered_issues(app).len();
+
     let header = row![
         text(sprint_name)
             .size(22)
             .font(bold_font())
             .color(palette::TEXT_PRIMARY),
-        text(format!("{} issues", app.issues.len()))
+        text(format!("{filtered_count} issues"))
             .size(13)
             .color(palette::TEXT_MUTED),
     ]
     .spacing(12)
     .align_y(Alignment::Center);
 
+    let mut prio_filters = row![
+        button(text("All").size(12).color(if app.issue_priority_filter.is_none() {
+            palette::LIME_TEXT
+        } else {
+            palette::TEXT_SECONDARY
+        }))
+        .padding([6, 10])
+        .style(if app.issue_priority_filter.is_none() {
+            ds::primary_button
+        } else {
+            ds::secondary_button
+        })
+        .on_press(Message::SetPriorityFilter(None)),
+    ]
+    .spacing(4);
+
+    for p in Priority::ALL {
+        let active = app.issue_priority_filter == Some(p);
+        prio_filters = prio_filters.push(
+            button(text(p.label()).size(12).color(if active {
+                palette::LIME_TEXT
+            } else {
+                palette::TEXT_SECONDARY
+            }))
+            .padding([6, 10])
+            .style(if active {
+                ds::primary_button
+            } else {
+                ds::secondary_button
+            })
+            .on_press(Message::SetPriorityFilter(Some(p))),
+        );
+    }
+
     let controls = row![
-        container(
-            row![
-                text(sprint_name)
-                    .size(13)
-                    .font(bold_font())
-                    .color(palette::TEXT_PRIMARY),
-                icons::icon(icons::CHEVRON_DOWN, 13.0, palette::TEXT_MUTED),
-            ]
-            .spacing(10)
-            .align_y(Alignment::Center)
-        )
-        .padding([7, 12])
-        .style(ds::elevated_box_style),
-        container(
-            row![
-                icons::icon(icons::KANBAN, 13.0, palette::TEXT_MUTED),
-                text("Group by status")
-                    .size(13)
-                    .color(palette::TEXT_SECONDARY),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center)
-        )
-        .padding([7, 12])
-        .style(ds::elevated_box_style),
+        text_input("Filter issues...", &app.issue_search)
+            .on_input(Message::IssueSearchChanged)
+            .width(220)
+            .padding([7, 12])
+            .size(13)
+            .style(ds::input_style),
+        prio_filters,
         horizontal_space(),
         row![
             button(icons::icon(
@@ -95,8 +113,28 @@ pub fn view_board(app: &NaxiosApp) -> Element<'_, Message> {
     column![header, controls, body].spacing(18).into()
 }
 
+fn filtered_issues(app: &NaxiosApp) -> Vec<&Issue> {
+    let q = app.issue_search.trim().to_lowercase();
+    app.issues
+        .iter()
+        .filter(|i| {
+            let matches_q = q.is_empty()
+                || i.title.to_lowercase().contains(&q)
+                || i.id.to_lowercase().contains(&q);
+            let matches_p = app
+                .issue_priority_filter
+                .map(|p| i.priority == p)
+                .unwrap_or(true);
+            matches_q && matches_p
+        })
+        .collect()
+}
+
 fn view_kanban_column(app: &NaxiosApp, status: IssueStatus) -> Element<'_, Message> {
-    let items: Vec<&Issue> = app.issues.iter().filter(|i| i.status == status).collect();
+    let items: Vec<&Issue> = filtered_issues(app)
+        .into_iter()
+        .filter(|i| i.status == status)
+        .collect();
     let (dot, dot_color) = status_indicator(status);
 
     let col_header = row![
@@ -221,7 +259,7 @@ pub fn view_issues_list(app: &NaxiosApp) -> Element<'_, Message> {
     ]
     .spacing(2);
 
-    for issue in &app.issues {
+    for issue in filtered_issues(app) {
         let (dot, dot_color) = status_indicator(issue.status);
         let p_color = priority_color(issue.priority);
         list = list.push(

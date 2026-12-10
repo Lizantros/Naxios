@@ -92,6 +92,22 @@ pub struct NaxiosApp {
     pub selected_issue_id: Option<String>,
     pub board_list_mode: bool,
     pub light_theme: bool,
+    pub focus_mode: bool,
+
+    // Filters & inline issue editing
+    pub issue_search: String,
+    pub issue_priority_filter: Option<Priority>,
+    pub editing_issue: bool,
+    pub edit_title: String,
+    pub edit_desc: String,
+    pub edit_hours: String,
+    pub new_criterion_input: String,
+
+    // New project modal
+    pub new_project_open: bool,
+    pub new_project_name: String,
+    pub new_project_key: String,
+    pub new_project_repo: String,
 
     // Feature planning state
     pub plan_prompt: String,
@@ -133,6 +149,26 @@ pub enum Message {
     ToggleCommandPalette,
     CommandQueryChanged(String),
     ToggleTheme,
+    ToggleFocusMode,
+
+    // Filters & inline editing
+    IssueSearchChanged(String),
+    SetPriorityFilter(Option<Priority>),
+    StartEditIssue,
+    CancelEditIssue,
+    EditTitleChanged(String),
+    EditDescChanged(String),
+    EditHoursChanged(String),
+    SaveEditIssue,
+    NewCriterionChanged(String),
+    AddCriterion(String),
+
+    // New project modal
+    OpenNewProject,
+    NewProjectNameChanged(String),
+    NewProjectKeyChanged(String),
+    NewProjectRepoChanged(String),
+    SubmitNewProject,
 
     // Git actions
     SelectDiffFile(String, bool),
@@ -221,6 +257,18 @@ impl NaxiosApp {
             selected_issue_id: None,
             board_list_mode: false,
             light_theme: false,
+            focus_mode: false,
+            issue_search: String::new(),
+            issue_priority_filter: None,
+            editing_issue: false,
+            edit_title: String::new(),
+            edit_desc: String::new(),
+            edit_hours: String::new(),
+            new_criterion_input: String::new(),
+            new_project_open: false,
+            new_project_name: String::new(),
+            new_project_key: String::new(),
+            new_project_repo: String::new(),
             plan_prompt: default_prompt,
             proposed_plan,
             plan_toast: None,
@@ -344,10 +392,14 @@ impl NaxiosApp {
                 self.route = SidebarRoute::ProjectDetail;
                 self.project_tab = ProjectTab::Issues;
                 self.selected_issue_id = Some(id);
+                self.editing_issue = false;
+                self.new_criterion_input.clear();
                 self.command_palette_open = false;
             }
             Message::CloseIssueDetail => {
                 self.selected_issue_id = None;
+                self.editing_issue = false;
+                self.focus_mode = false;
             }
             Message::MoveIssue(id, status) => {
                 if self.storage.move_issue(&id, status).is_ok() {
@@ -384,6 +436,7 @@ impl NaxiosApp {
             Message::CloseModals => {
                 self.command_palette_open = false;
                 self.new_issue_open = false;
+                self.new_project_open = false;
             }
             Message::NewIssueTitleChanged(v) => self.new_issue_title = v,
             Message::NewIssueDescChanged(v) => self.new_issue_desc = v,
@@ -438,6 +491,118 @@ impl NaxiosApp {
             Message::CommandQueryChanged(q) => self.command_query = q,
             Message::ToggleTheme => {
                 self.light_theme = !self.light_theme;
+            }
+            Message::ToggleFocusMode => {
+                self.focus_mode = !self.focus_mode;
+            }
+            Message::IssueSearchChanged(q) => self.issue_search = q,
+            Message::SetPriorityFilter(p) => self.issue_priority_filter = p,
+            Message::StartEditIssue => {
+                if let Some(id) = &self.selected_issue_id {
+                    if let Some(issue) = self.issues.iter().find(|i| &i.id == id) {
+                        self.edit_title = issue.title.clone();
+                        self.edit_desc = issue.description.clone();
+                        self.edit_hours = issue.estimate_hours.to_string();
+                        self.editing_issue = true;
+                    }
+                }
+            }
+            Message::CancelEditIssue => self.editing_issue = false,
+            Message::EditTitleChanged(v) => self.edit_title = v,
+            Message::EditDescChanged(v) => self.edit_desc = v,
+            Message::EditHoursChanged(v) => self.edit_hours = v,
+            Message::SaveEditIssue => {
+                if let Some(id) = self.selected_issue_id.clone() {
+                    if let Ok(mut issue) = self.storage.get_issue(&id) {
+                        let t = self.edit_title.trim();
+                        if !t.is_empty() {
+                            issue.title = t.to_string();
+                        }
+                        issue.description = self.edit_desc.trim().to_string();
+                        if let Ok(h) = self.edit_hours.trim().parse::<u32>() {
+                            issue.estimate_hours = h;
+                        }
+                        if self.storage.upsert_issue(&issue).is_ok() {
+                            self.editing_issue = false;
+                            self.reload_project_data();
+                        }
+                    }
+                }
+            }
+            Message::NewCriterionChanged(v) => self.new_criterion_input = v,
+            Message::AddCriterion(issue_id) => {
+                let text_val = self.new_criterion_input.trim().to_string();
+                if !text_val.is_empty() {
+                    if let Ok(mut issue) = self.storage.get_issue(&issue_id) {
+                        issue.criteria.push(AcceptanceCriterion {
+                            id: uuid::Uuid::new_v4().to_string(),
+                            text: text_val,
+                            completed: false,
+                        });
+                        if self.storage.upsert_issue(&issue).is_ok() {
+                            self.new_criterion_input.clear();
+                            self.reload_project_data();
+                        }
+                    }
+                }
+            }
+            Message::OpenNewProject => {
+                self.new_project_name.clear();
+                self.new_project_key.clear();
+                self.new_project_repo.clear();
+                self.new_project_open = true;
+                self.command_palette_open = false;
+            }
+            Message::NewProjectNameChanged(v) => self.new_project_name = v,
+            Message::NewProjectKeyChanged(v) => self.new_project_key = v,
+            Message::NewProjectRepoChanged(v) => self.new_project_repo = v,
+            Message::SubmitNewProject => {
+                let name = self.new_project_name.trim().to_string();
+                if !name.is_empty() {
+                    let key = if self.new_project_key.trim().is_empty() {
+                        name.chars()
+                            .filter(|c| c.is_ascii_alphabetic())
+                            .take(3)
+                            .collect::<String>()
+                            .to_uppercase()
+                    } else {
+                        self.new_project_key.trim().to_uppercase()
+                    };
+                    let slug = name.to_lowercase().replace(' ', "-");
+                    let id = format!("proj-{}", uuid::Uuid::new_v4());
+                    let repo_path = if self.new_project_repo.trim().is_empty() {
+                        None
+                    } else {
+                        Some(self.new_project_repo.trim().to_string())
+                    };
+                    let project = Project {
+                        id: id.clone(),
+                        workspace_id: self
+                            .workspaces
+                            .first()
+                            .map(|w| w.id.clone())
+                            .unwrap_or_else(|| "ws-personal".into()),
+                        key: if key.is_empty() { "PRJ".into() } else { key },
+                        name: name.clone(),
+                        slug,
+                        description: format!("Local project workspace for {name}."),
+                        repo_path: repo_path.clone(),
+                        default_branch: "main".into(),
+                        active_sprint_id: None,
+                    };
+                    if self.storage.upsert_project(&project).is_ok() {
+                        self.projects = self.storage.list_projects(None).unwrap_or_default();
+                        self.active_project_id = id;
+                        if let Some(rp) = repo_path {
+                            self.repo_path_input = rp;
+                            self.refresh_real_git();
+                        }
+                        self.new_project_open = false;
+                        self.route = SidebarRoute::ProjectDetail;
+                        self.project_tab = ProjectTab::Overview;
+                        self.reload_project_data();
+                    }
+                }
             }
             Message::SelectDiffFile(path, staged) => {
                 self.selected_diff_file = Some(path.clone());
@@ -667,6 +832,20 @@ impl NaxiosApp {
         .width(Length::Fill)
         .height(Length::Fill);
 
+        if self.focus_mode {
+            if let Some(issue_id) = &self.selected_issue_id {
+                return container(
+                    scrollable(views::issue_detail::view_focus_mode(self, issue_id))
+                        .height(Length::Fill),
+                )
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .padding([32, 80])
+                .style(ds::canvas_style)
+                .into();
+            }
+        }
+
         let base = container(row![
             sidebar,
             container(vertical_space())
@@ -683,6 +862,8 @@ impl NaxiosApp {
             stack![base, self.view_command_palette()].into()
         } else if self.new_issue_open {
             stack![base, self.view_new_issue_modal()].into()
+        } else if self.new_project_open {
+            stack![base, self.view_new_project_modal()].into()
         } else {
             base.into()
         }
@@ -837,7 +1018,10 @@ impl NaxiosApp {
                     row![
                         text("Projects").size(12).color(palette::TEXT_MUTED),
                         horizontal_space(),
-                        text("+").size(14).color(palette::TEXT_MUTED),
+                        button(icons::icon(icons::PLUS, 13.0, palette::TEXT_MUTED))
+                            .padding([2, 4])
+                            .style(ds::ghost_button)
+                            .on_press(Message::OpenNewProject),
                     ]
                     .padding([0, 8])
                     .align_y(Alignment::Center),
@@ -982,11 +1166,29 @@ impl NaxiosApp {
             .spacing(8)
             .into()
         } else if self.selected_issue_id.is_some() {
-            button(text("Edit issue").size(13).font(bold_font()))
-                .padding([8, 16])
+            row![
+                button(
+                    row![
+                        icons::icon(icons::TARGET, 14.0, palette::LIME),
+                        text("Focus").size(13).font(bold_font()),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center)
+                )
+                .padding([8, 14])
                 .style(ds::secondary_button)
-                .on_press(Message::CloseIssueDetail)
-                .into()
+                .on_press(Message::ToggleFocusMode),
+                button(text(if self.editing_issue { "Cancel" } else { "Edit issue" }).size(13).font(bold_font()))
+                    .padding([8, 16])
+                    .style(ds::secondary_button)
+                    .on_press(if self.editing_issue {
+                        Message::CancelEditIssue
+                    } else {
+                        Message::StartEditIssue
+                    }),
+            ]
+            .spacing(8)
+            .into()
         } else {
             button(text("+ New issue").size(13).font(bold_font()))
                 .padding([8, 16])
@@ -1231,6 +1433,67 @@ impl NaxiosApp {
             .spacing(14),
         )
         .width(500)
+        .padding(20)
+        .style(ds::glass_modal_style);
+
+        container(modal)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center)
+            .style(|_| iced::widget::container::Style {
+                background: Some(iced::Background::Color(palette::MODAL_BACKDROP)),
+                ..Default::default()
+            })
+            .into()
+    }
+
+    fn view_new_project_modal(&self) -> Element<'_, Message> {
+        let modal = container(
+            column![
+                row![
+                    text("New project")
+                        .size(18)
+                        .font(bold_font())
+                        .color(palette::TEXT_PRIMARY),
+                    horizontal_space(),
+                    button(text("✕").size(13))
+                        .padding([4, 8])
+                        .style(ds::ghost_button)
+                        .on_press(Message::CloseModals),
+                ]
+                .align_y(Alignment::Center),
+                text_input("Project name (e.g. Naxios Mobile)", &self.new_project_name)
+                    .on_input(Message::NewProjectNameChanged)
+                    .padding(10)
+                    .size(14)
+                    .style(ds::input_style),
+                text_input("Issue key prefix (e.g. NM)", &self.new_project_key)
+                    .on_input(Message::NewProjectKeyChanged)
+                    .padding(10)
+                    .size(13)
+                    .style(ds::input_style),
+                text_input("Local Git repo path (optional)", &self.new_project_repo)
+                    .on_input(Message::NewProjectRepoChanged)
+                    .padding(10)
+                    .size(13)
+                    .style(ds::input_style),
+                row![
+                    horizontal_space(),
+                    button(text("Cancel").size(13))
+                        .padding([8, 16])
+                        .style(ds::secondary_button)
+                        .on_press(Message::CloseModals),
+                    button(text("Create project").size(13).font(bold_font()))
+                        .padding([8, 18])
+                        .style(ds::primary_button)
+                        .on_press(Message::SubmitNewProject),
+                ]
+                .spacing(10),
+            ]
+            .spacing(14),
+        )
+        .width(480)
         .padding(20)
         .style(ds::glass_modal_style);
 
