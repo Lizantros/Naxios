@@ -1,7 +1,7 @@
 use iced::widget::{button, column, container, horizontal_space, row, text};
 use iced::{Alignment, Element, Font, Length};
 use naxios_core::IssueStatus;
-use naxios_design::{self as ds, palette};
+use naxios_design::{self as ds, icons, palette};
 
 use crate::views::board::priority_color;
 use crate::views::overview::status_indicator;
@@ -33,7 +33,7 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
                 .size(13)
                 .font(bold_font())
                 .color(palette::TEXT_SECONDARY),
-            text("›").size(14).color(palette::TEXT_MUTED),
+            icons::icon(icons::CHEVRON_RIGHT, 13.0, palette::TEXT_MUTED),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
@@ -139,7 +139,7 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
                 .font(bold_font())
                 .color(palette::TEXT_PRIMARY),
             row![
-                text("⎇").size(13).color(palette::TEXT_MUTED),
+                icons::icon(icons::GIT_BRANCH, 13.0, palette::TEXT_MUTED),
                 text(branch_label)
                     .size(12)
                     .font(Font::MONOSPACE)

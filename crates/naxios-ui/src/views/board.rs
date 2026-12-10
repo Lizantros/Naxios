@@ -1,7 +1,7 @@
 use iced::widget::{button, column, container, horizontal_space, row, text};
 use iced::{Alignment, Element, Font, Length};
 use naxios_core::{Issue, IssueStatus, Priority};
-use naxios_design::{self as ds, palette};
+use naxios_design::{self as ds, icons, palette};
 
 use crate::views::overview::status_indicator;
 use crate::{bold_font, Message, NaxiosApp};
@@ -31,7 +31,7 @@ pub fn view_board(app: &NaxiosApp) -> Element<'_, Message> {
                     .size(13)
                     .font(bold_font())
                     .color(palette::TEXT_PRIMARY),
-                text("⌄").size(12).color(palette::TEXT_MUTED),
+                icons::icon(icons::CHEVRON_DOWN, 13.0, palette::TEXT_MUTED),
             ]
             .spacing(10)
             .align_y(Alignment::Center)
@@ -40,7 +40,7 @@ pub fn view_board(app: &NaxiosApp) -> Element<'_, Message> {
         .style(ds::elevated_box_style),
         container(
             row![
-                text("▤").size(12).color(palette::TEXT_MUTED),
+                icons::icon(icons::KANBAN, 13.0, palette::TEXT_MUTED),
                 text("Group by status")
                     .size(13)
                     .color(palette::TEXT_SECONDARY),
@@ -52,20 +52,28 @@ pub fn view_board(app: &NaxiosApp) -> Element<'_, Message> {
         .style(ds::elevated_box_style),
         horizontal_space(),
         row![
-            button(text("▤").size(13).color(if !app.board_list_mode {
-                palette::LIME
-            } else {
-                palette::TEXT_MUTED
-            }))
-            .padding([6, 10])
+            button(icons::icon(
+                icons::KANBAN,
+                14.0,
+                if !app.board_list_mode {
+                    palette::LIME
+                } else {
+                    palette::TEXT_MUTED
+                }
+            ))
+            .padding([7, 10])
             .style(ds::secondary_button)
             .on_press(Message::ToggleBoardViewMode(false)),
-            button(text("☰").size(13).color(if app.board_list_mode {
-                palette::LIME
-            } else {
-                palette::TEXT_MUTED
-            }))
-            .padding([6, 10])
+            button(icons::icon(
+                icons::LIST,
+                14.0,
+                if app.board_list_mode {
+                    palette::LIME
+                } else {
+                    palette::TEXT_MUTED
+                }
+            ))
+            .padding([7, 10])
             .style(ds::secondary_button)
             .on_press(Message::ToggleBoardViewMode(true)),
         ]
@@ -188,17 +196,12 @@ fn view_board_card(issue: &Issue) -> Element<'_, Message> {
     ]
     .spacing(8);
 
-    button(
-        container(card_body)
-            .padding(12)
-            .width(Length::Fill)
-            .style(ds::board_card_style),
-    )
-    .padding(0)
-    .width(Length::Fill)
-    .style(ds::ghost_button)
-    .on_press(Message::OpenIssue(issue.id.clone()))
-    .into()
+    button(card_body)
+        .padding(12)
+        .width(Length::Fill)
+        .style(ds::card_button)
+        .on_press(Message::OpenIssue(issue.id.clone()))
+        .into()
 }
 
 pub fn view_issues_list(app: &NaxiosApp) -> Element<'_, Message> {

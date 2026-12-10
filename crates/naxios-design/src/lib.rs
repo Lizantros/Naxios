@@ -1,3 +1,5 @@
+pub mod icons;
+
 use iced::widget::{button, container, text_input};
 use iced::{Background, Border, Color, Gradient, Shadow, Theme, Vector};
 
@@ -70,6 +72,19 @@ pub fn naxios_theme() -> Theme {
             primary: palette::LIME,
             success: palette::SUCCESS,
             danger: palette::DANGER,
+        },
+    )
+}
+
+pub fn naxios_light_theme() -> Theme {
+    Theme::custom(
+        "Naxios Light".to_string(),
+        iced::theme::Palette {
+            background: palette::hex(0xF4F5F3),
+            text: palette::hex(0x161816),
+            primary: palette::hex(0x4C6B22),
+            success: palette::hex(0x267D60),
+            danger: palette::hex(0xC94545),
         },
     )
 }
@@ -320,6 +335,57 @@ pub fn ghost_button(_theme: &Theme, status: button::Status) -> button::Style {
             radius: 7.0.into(),
             ..Default::default()
         },
+        ..Default::default()
+    }
+}
+
+/// Clean transparent button for project tabs — NEVER draws a clunky grey box on hover,
+/// only smoothly brightens text color while keeping the crisp bottom hairline indicator.
+pub fn tab_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_theme, status| {
+        let text_color = if active {
+            palette::TEXT_PRIMARY
+        } else {
+            match status {
+                button::Status::Hovered | button::Status::Pressed => palette::TEXT_PRIMARY,
+                _ => palette::TEXT_MUTED,
+            }
+        };
+        button::Style {
+            background: None,
+            text_color,
+            border: Border::default(),
+            ..Default::default()
+        }
+    }
+}
+
+/// Transparent wrapper button for clickable cards — subtle border glow on hover instead of grey fill.
+pub fn card_button(_theme: &Theme, status: button::Status) -> button::Style {
+    let (bg, border_color) = match status {
+        button::Status::Hovered | button::Status::Pressed => (
+            palette::hex(0x1E2022),
+            palette::BORDER_STRONG,
+        ),
+        _ => (palette::CARD, palette::BORDER),
+    };
+    button::Style {
+        background: Some(Background::Color(bg)),
+        text_color: palette::TEXT_PRIMARY,
+        border: Border {
+            color: border_color,
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+/// Completely transparent button (for glass pill wrapper etc.)
+pub fn plain_button(_theme: &Theme, _status: button::Status) -> button::Style {
+    button::Style {
+        background: None,
+        text_color: palette::TEXT_PRIMARY,
         ..Default::default()
     }
 }
