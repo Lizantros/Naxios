@@ -334,31 +334,3 @@ pub fn status_indicator(status: IssueStatus) -> (&'static str, iced::Color) {
         IssueStatus::Done => ("✓", palette::SUCCESS),
     }
 }
-
-pub fn view_tab_placeholder(tab: ProjectTab) -> Element<'static, Message> {
-    container(
-        text(format!("{} view — coming in next feature PR", tab.label()))
-            .size(14)
-            .color(palette::TEXT_MUTED),
-    )
-    .padding(24)
-    .style(ds::card_style)
-    .into()
-}
-
-pub fn view_route_placeholder(name: &'static str) -> Element<'static, Message> {
-    container(
-        column![
-            text(name)
-                .size(28)
-                .font(bold_font())
-                .color(palette::TEXT_PRIMARY),
-            text("Coming in next feature PR.")
-                .size(13)
-                .color(palette::TEXT_MUTED),
-        ]
-        .spacing(8),
-    )
-    .padding([24, 0])
-    .into()
-}

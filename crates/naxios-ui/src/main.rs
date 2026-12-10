@@ -632,15 +632,31 @@ impl NaxiosApp {
                         ProjectTab::Issues => {
                             self.view_project_frame(views::board::view_issues_list(self))
                         }
-                        tab => self.view_project_frame(views::overview::view_tab_placeholder(tab)),
+                        ProjectTab::Git => {
+                            self.view_project_frame(views::git_workspace::view_git_workspace(self))
+                        }
+                        ProjectTab::Roadmap => {
+                            self.view_project_frame(views::secondary::view_roadmap(self))
+                        }
+                        ProjectTab::Sprints => {
+                            self.view_project_frame(views::secondary::view_sprints(self))
+                        }
+                        ProjectTab::Docs => {
+                            self.view_project_frame(views::secondary::view_docs(self))
+                        }
+                        ProjectTab::Intelligence => {
+                            self.view_project_frame(views::planning::view_feature_planning(self))
+                        }
                     }
                 }
             }
-            SidebarRoute::McpAgents => views::overview::view_route_placeholder("MCP & Agents"),
-            SidebarRoute::Projects => views::overview::view_route_placeholder("Projects"),
-            SidebarRoute::Inbox => views::overview::view_route_placeholder("Inbox"),
-            SidebarRoute::Roadmap => views::overview::view_route_placeholder("Roadmap"),
-            SidebarRoute::Settings => views::overview::view_route_placeholder("Settings"),
+            SidebarRoute::McpAgents => views::mcp_agents::view_mcp_agents(self),
+            SidebarRoute::Projects => views::secondary::view_projects_directory(self),
+            SidebarRoute::Inbox => views::secondary::view_inbox(self),
+            SidebarRoute::Roadmap => container(views::secondary::view_roadmap(self))
+                .padding([22, 0])
+                .into(),
+            SidebarRoute::Settings => views::secondary::view_settings(self),
         };
 
         let right_pane = column![
