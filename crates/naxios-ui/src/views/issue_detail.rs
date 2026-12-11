@@ -80,35 +80,36 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
     ]
     .spacing(6);
 
+    let c = app.colors();
     if issue.criteria.is_empty() {
         criteria_col = criteria_col.push(
             text("No acceptance criteria defined yet.")
                 .size(13)
-                .color(palette::TEXT_MUTED),
+                .color(c.text_muted),
         );
     } else {
         for crit in &issue.criteria {
-            let check_box = container(
-                text(if crit.completed { "✓" } else { "" })
-                    .size(11)
-                    .font(bold_font())
-                    .color(palette::LIME_TEXT),
-            )
-            .width(18)
-            .height(18)
-            .align_x(Alignment::Center)
-            .align_y(Alignment::Center)
-            .style(if crit.completed {
-                ds::segment_done_style
+            let check_box: Element<'_, Message> = if crit.completed {
+                container(icons::icon(icons::CHECK, 12.0, c.accent_text))
+                    .width(18)
+                    .height(18)
+                    .align_x(Alignment::Center)
+                    .align_y(Alignment::Center)
+                    .style(ds::checkbox_checked_style)
+                    .into()
             } else {
-                ds::elevated_box_style
-            });
+                container(horizontal_space())
+                    .width(18)
+                    .height(18)
+                    .style(ds::checkbox_unchecked_style)
+                    .into()
+            };
 
             criteria_col = criteria_col.push(
                 button(
                     row![
                         check_box,
-                        text(&crit.text).size(13).color(palette::TEXT_PRIMARY),
+                        text(&crit.text).size(13).color(c.text_primary),
                     ]
                     .spacing(12)
                     .align_y(Alignment::Center),
@@ -458,29 +459,30 @@ pub fn view_focus_mode<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'a,
     let completed = issue.criteria.iter().filter(|c| c.completed).count();
     let total = issue.criteria.len();
 
+    let c = app.colors();
     let mut criteria_list = column![].spacing(6);
     for crit in &issue.criteria {
-        let check_box = container(
-            text(if crit.completed { "✓" } else { "" })
-                .size(11)
-                .font(bold_font())
-                .color(palette::LIME_TEXT),
-        )
-        .width(18)
-        .height(18)
-        .align_x(Alignment::Center)
-        .align_y(Alignment::Center)
-        .style(if crit.completed {
-            ds::segment_done_style
+        let check_box: Element<'_, Message> = if crit.completed {
+            container(icons::icon(icons::CHECK, 12.0, c.accent_text))
+                .width(18)
+                .height(18)
+                .align_x(Alignment::Center)
+                .align_y(Alignment::Center)
+                .style(ds::checkbox_checked_style)
+                .into()
         } else {
-            ds::elevated_box_style
-        });
+            container(horizontal_space())
+                .width(18)
+                .height(18)
+                .style(ds::checkbox_unchecked_style)
+                .into()
+        };
 
         criteria_list = criteria_list.push(
             button(
                 row![
                     check_box,
-                    text(&crit.text).size(14).color(palette::TEXT_PRIMARY),
+                    text(&crit.text).size(14).color(c.text_primary),
                 ]
                 .spacing(12)
                 .align_y(Alignment::Center),
