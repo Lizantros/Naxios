@@ -6,18 +6,29 @@ use naxios_design::{self as ds, icons, palette};
 use crate::{bold_font, Message, NaxiosApp, ProjectTab};
 
 pub fn view_projects_directory(app: &NaxiosApp) -> Element<'_, Message> {
-    let mut cards = column![
-        text("Projects")
-            .size(32)
-            .font(bold_font())
-            .color(palette::TEXT_PRIMARY),
-        text("Workspaces, local repositories, and active sprint progress.")
-            .size(13)
-            .color(palette::TEXT_MUTED),
+    let c = app.colors();
+    let header = row![
+        column![
+            text("Projects")
+                .size(28)
+                .font(bold_font())
+                .color(c.text_primary),
+            text("Switch between your projects or create a new local workspace.")
+                .size(13)
+                .color(c.text_secondary),
+        ]
+        .spacing(4),
+        horizontal_space(),
+        button(text("+ New project").size(13).font(bold_font()))
+            .padding([10, 20])
+            .style(ds::primary_button)
+            .on_press(Message::OpenNewProject),
     ]
-    .spacing(8);
+    .align_y(Alignment::Center);
 
-    for proj in &app.projects {
+    let mut rows = column![].spacing(0);
+    for (idx, proj) in app.projects.iter().enumerate() {
+        let is_active = proj.id == app.active_project_id;
         let done = app
             .issues
             .iter()
@@ -29,55 +40,77 @@ pub fn view_projects_directory(app: &NaxiosApp) -> Element<'_, Message> {
             .filter(|i| i.project_id == proj.id)
             .count();
 
-        cards = cards.push(
+        rows = rows.push(
             button(
-                container(
-                    row![
-                        container(text(&proj.key).size(13).font(bold_font()).color(palette::LIME))
-                            .width(38)
-                            .height(38)
-                            .align_x(Alignment::Center)
-                            .align_y(Alignment::Center)
-                            .style(ds::pf_badge_style),
-                        column![
+                row![
+                    container(text(&proj.key).size(12).font(bold_font()).color(c.text_primary))
+                        .width(36)
+                        .height(36)
+                        .align_x(Alignment::Center)
+                        .align_y(Alignment::Center)
+                        .style(ds::pf_badge_style),
+                    column![
+                        row![
                             text(&proj.name)
-                                .size(16)
+                                .size(15)
                                 .font(bold_font())
-                                .color(palette::TEXT_PRIMARY),
-                            text(&proj.description)
-                                .size(12)
-                                .color(palette::TEXT_MUTED),
+                                .color(c.text_primary),
+                            if is_active {
+                                Element::from(
+                                    container(text("Active").size(10).font(bold_font()).color(c.success))
+                                        .padding([2, 8])
+                                        .style(ds::pf_badge_style),
+                                )
+                            } else {
+                                Element::from(horizontal_space().width(0))
+                            },
                         ]
-                        .spacing(3),
-                        horizontal_space(),
-                        column![
-                            text(format!("{done}/{total} issues done"))
-                                .size(12)
-                                .font(Font::MONOSPACE)
-                                .color(palette::LIME),
-                            text(&app.repo_status.branch)
-                                .size(12)
-                                .font(Font::MONOSPACE)
-                                .color(palette::TEXT_MUTED),
-                        ]
-                        .spacing(3)
-                        .align_x(Alignment::End),
+                        .spacing(8)
+                        .align_y(Alignment::Center),
+                        text(&proj.description).size(12).color(c.text_muted),
                     ]
-                    .spacing(14)
-                    .align_y(Alignment::Center),
-                )
-                .padding(18)
-                .width(Length::Fill)
-                .style(ds::card_style),
+                    .spacing(3),
+                    horizontal_space(),
+                    column![
+                        text(format!("{done}/{total} issues done"))
+                            .size(12)
+                            .font(Font::MONOSPACE)
+                            .color(c.text_secondary),
+                        text(proj.repo_path.as_deref().unwrap_or("Local workspace"))
+                            .size(11)
+                            .font(Font::MONOSPACE)
+                            .color(c.text_muted),
+                    ]
+                    .spacing(3)
+                    .align_x(Alignment::End),
+                ]
+                .spacing(14)
+                .align_y(Alignment::Center),
             )
-            .padding(0)
+            .padding([14, 12])
             .width(Length::Fill)
-            .style(ds::ghost_button)
+            .style(ds::row_button(is_active))
             .on_press(Message::SelectProject(proj.id.clone())),
         );
+        if idx + 1 < app.projects.len() {
+            rows = rows.push(
+                container(horizontal_space())
+                    .height(1)
+                    .width(Length::Fill)
+                    .style(ds::divider_style),
+            );
+        }
     }
 
-    container(cards).padding([22, 0]).into()
+    column![
+        header,
+        container(rows)
+            .padding([8, 12])
+            .width(Length::Fill)
+            .style(ds::card_style),
+    ]
+    .spacing(18)
+    .into()
 }
 
 pub fn view_inbox(app: &NaxiosApp) -> Element<'_, Message> {

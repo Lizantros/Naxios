@@ -371,6 +371,43 @@ impl NaxiosApp {
         (app, Task::none())
     }
 
+    fn sync_tutorial_route(&mut self, step: usize) {
+        self.focus_mode = false;
+        self.editing_issue = false;
+        match step {
+            0 => {
+                self.route = SidebarRoute::ProjectDetail;
+                self.project_tab = ProjectTab::Overview;
+                self.selected_issue_id = None;
+            }
+            1 => {
+                self.route = SidebarRoute::ProjectDetail;
+                self.project_tab = ProjectTab::Board;
+                self.selected_issue_id = None;
+            }
+            2 => {
+                self.route = SidebarRoute::ProjectDetail;
+                self.project_tab = ProjectTab::Issues;
+                let target = self
+                    .issues
+                    .first()
+                    .map(|i| i.id.clone())
+                    .unwrap_or_else(|| "PF-024".into());
+                self.issue_comments = self.storage.list_comments(&target).unwrap_or_default();
+                self.selected_issue_id = Some(target);
+            }
+            3 => {
+                self.route = SidebarRoute::ProjectDetail;
+                self.project_tab = ProjectTab::Git;
+                self.selected_issue_id = None;
+            }
+            _ => {
+                self.route = SidebarRoute::McpAgents;
+                self.selected_issue_id = None;
+            }
+        }
+    }
+
     pub fn colors(&self) -> ds::Colors {
         ds::Colors::for_mode(self.dark_glass)
     }
@@ -599,19 +636,25 @@ impl NaxiosApp {
             Message::OpenTutorial => {
                 self.tutorial_step = Some(0);
                 self.command_palette_open = false;
+                self.sync_tutorial_route(0);
             }
             Message::TutorialNext => {
                 if let Some(step) = self.tutorial_step {
                     if step + 1 >= 5 {
                         self.tutorial_step = None;
+                        self.sync_tutorial_route(0);
                     } else {
-                        self.tutorial_step = Some(step + 1);
+                        let next = step + 1;
+                        self.tutorial_step = Some(next);
+                        self.sync_tutorial_route(next);
                     }
                 }
             }
             Message::TutorialPrev => {
                 if let Some(step) = self.tutorial_step {
-                    self.tutorial_step = Some(step.saturating_sub(1));
+                    let prev = step.saturating_sub(1);
+                    self.tutorial_step = Some(prev);
+                    self.sync_tutorial_route(prev);
                 }
             }
             Message::CloseTutorial => {
@@ -1116,24 +1159,19 @@ impl NaxiosApp {
         }
     }
 
-    /// Ultra-slim floating glass icon rail (matching the left floating pill in the reference image).
+    /// Ultra-slim floating glass icon rail — Workspace-level destinations ONLY (zero duplication with top bar).
     fn view_floating_rail(&self) -> Element<'_, Message> {
-        let is_overview = self.route == SidebarRoute::ProjectDetail
-            && self.project_tab == ProjectTab::Overview
-            && self.selected_issue_id.is_none();
-        let is_board = self.route == SidebarRoute::ProjectDetail
-            && (self.project_tab == ProjectTab::Board || self.project_tab == ProjectTab::Issues);
-        let is_git = self.route == SidebarRoute::ProjectDetail
-            && self.project_tab == ProjectTab::Git;
+        let is_projects = self.route == SidebarRoute::Projects
+            || self.route == SidebarRoute::ProjectDetail;
+        let is_inbox = self.route == SidebarRoute::Inbox;
         let is_mcp = self.route == SidebarRoute::McpAgents;
         let is_guide = self.route == SidebarRoute::Guide;
         let is_settings = self.route == SidebarRoute::Settings;
 
         let rail_pill = container(
             column![
-                self.rail_btn(icons::HOME, is_overview, Message::SelectProjectTab(ProjectTab::Overview)),
-                self.rail_btn(icons::KANBAN, is_board, Message::SelectProjectTab(ProjectTab::Board)),
-                self.rail_btn(icons::GIT_BRANCH, is_git, Message::SelectProjectTab(ProjectTab::Git)),
+                self.rail_btn(icons::FOLDER, is_projects, Message::SelectRoute(SidebarRoute::Projects)),
+                self.rail_btn(icons::INBOX, is_inbox, Message::SelectRoute(SidebarRoute::Inbox)),
                 self.rail_btn(icons::PLUG, is_mcp, Message::SelectRoute(SidebarRoute::McpAgents)),
                 self.rail_btn(icons::BOOK_OPEN, is_guide, Message::SelectRoute(SidebarRoute::Guide)),
             ]
@@ -1192,29 +1230,46 @@ impl NaxiosApp {
             .into()
     }
 
-    /// Minimalist centered top navigation bar with zero hover boxes (matching reference image).
+    /// Minimalist centered top navigation bar — Project Switcher (left) + Active Project tabs ONLY (center) + Utilities (right).
     fn view_topbar(&self, s: &Strings) -> Element<'_, Message> {
         let c = self.colors();
         let project_name = self
             .active_project()
             .map(|p| p.name.as_str())
             .unwrap_or("Panier Futé");
+        let project_key = self
+            .active_project()
+            .map(|p| p.key.as_str())
+            .unwrap_or("PF");
 
-        let greeting = row![
-            text("Naxios")
-                .size(15)
-                .font(bold_font())
-                .color(c.text_primary),
-            text("·").size(15).color(c.text_muted),
-            button(text(project_name).size(15).color(c.text_secondary))
-                .padding([2, 0])
-                .style(ds::plain_button)
-                .on_press(Message::SelectRoute(SidebarRoute::Projects)),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center);
+        let project_switcher = button(
+            container(
+                row![
+                    container(
+                        text(project_key)
+                            .size(10)
+                            .font(bold_font())
+                            .color(c.text_primary)
+                    )
+                    .padding([3, 7])
+                    .style(ds::pf_badge_style),
+                    text(project_name)
+                        .size(13)
+                        .font(bold_font())
+                        .color(c.text_primary),
+                    icons::icon(icons::CHEVRON_DOWN, 13.0, c.text_muted),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            )
+            .padding([5, 12])
+            .style(ds::glass_pill_style),
+        )
+        .padding(0)
+        .style(ds::plain_button)
+        .on_press(Message::SelectRoute(SidebarRoute::Projects));
 
-        let nav_items: [(&str, bool, Message); 7] = [
+        let nav_items: [(&str, bool, Message); 5] = [
             (
                 s.nav_overview,
                 self.route == SidebarRoute::ProjectDetail
@@ -1242,16 +1297,6 @@ impl NaxiosApp {
                 s.nav_git,
                 self.route == SidebarRoute::ProjectDetail && self.project_tab == ProjectTab::Git,
                 Message::SelectProjectTab(ProjectTab::Git),
-            ),
-            (
-                s.nav_mcp,
-                self.route == SidebarRoute::McpAgents,
-                Message::SelectRoute(SidebarRoute::McpAgents),
-            ),
-            (
-                s.nav_guide,
-                self.route == SidebarRoute::Guide,
-                Message::SelectRoute(SidebarRoute::Guide),
             ),
         ];
 
@@ -1311,13 +1356,13 @@ impl NaxiosApp {
 
         column![
             row![
-                greeting,
+                project_switcher,
                 horizontal_space(),
                 center_nav,
                 horizontal_space(),
                 right_pill,
             ]
-            .padding([20, 40])
+            .padding([16, 32])
             .align_y(Alignment::Center),
             container(horizontal_space())
                 .height(1)
@@ -1400,15 +1445,13 @@ impl NaxiosApp {
         .padding(28)
         .style(ds::glass_modal_style);
 
+        // Anchor at bottom-center without a full-screen dark backdrop so the live page is clearly visible!
         container(modal)
             .width(Length::Fill)
             .height(Length::Fill)
+            .padding([24, 32])
             .align_x(Alignment::Center)
-            .align_y(Alignment::Center)
-            .style(|_| iced::widget::container::Style {
-                background: Some(iced::Background::Color(palette::MODAL_BACKDROP)),
-                ..Default::default()
-            })
+            .align_y(Alignment::End)
             .into()
     }
 
@@ -1685,15 +1728,13 @@ impl NaxiosApp {
         .padding(20)
         .style(ds::glass_modal_style);
 
+        // Anchor at bottom-center without a full-screen dark backdrop so the live page is clearly visible!
         container(modal)
             .width(Length::Fill)
             .height(Length::Fill)
+            .padding([24, 32])
             .align_x(Alignment::Center)
-            .align_y(Alignment::Center)
-            .style(|_| iced::widget::container::Style {
-                background: Some(iced::Background::Color(palette::MODAL_BACKDROP)),
-                ..Default::default()
-            })
+            .align_y(Alignment::End)
             .into()
     }
 
@@ -1746,15 +1787,13 @@ impl NaxiosApp {
         .padding(20)
         .style(ds::glass_modal_style);
 
+        // Anchor at bottom-center without a full-screen dark backdrop so the live page is clearly visible!
         container(modal)
             .width(Length::Fill)
             .height(Length::Fill)
+            .padding([24, 32])
             .align_x(Alignment::Center)
-            .align_y(Alignment::Center)
-            .style(|_| iced::widget::container::Style {
-                background: Some(iced::Background::Color(palette::MODAL_BACKDROP)),
-                ..Default::default()
-            })
+            .align_y(Alignment::End)
             .into()
     }
 }
