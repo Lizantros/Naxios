@@ -1719,7 +1719,16 @@ export default function App() {
                                   setSnap(s)
                                   notify(m)
                                 })
-                                .catch((e) => notify(String(e)))
+                                .catch((e) => {
+                                  const msg = String(e)
+                                  notify(msg)
+                                  if (msg.toLowerCase().includes('conflict')) {
+                                    void api.getState().then((s) => {
+                                      setSnap(s)
+                                      if (s.conflicts.length > 0) setGitTab('conflicts')
+                                    })
+                                  }
+                                })
                                 .finally(() => setShippingPr(false))
                             }}
                           >
@@ -2181,7 +2190,16 @@ export default function App() {
                                       setLastClickedLineIdx(null)
                                       notify(m)
                                     })
-                                    .catch((e) => notify(String(e)))
+                                    .catch((e) => {
+                                  const msg = String(e)
+                                  notify(msg)
+                                  if (msg.toLowerCase().includes('conflict')) {
+                                    void api.getState().then((s) => {
+                                      setSnap(s)
+                                      if (s.conflicts.length > 0) setGitTab('conflicts')
+                                    })
+                                  }
+                                })
                                 }
                               >
                                 Stage selected ({totalSelected})
@@ -2283,17 +2301,82 @@ export default function App() {
               })()}
 
               {gitTab === 'conflicts' && (
-                <GlassPanel className="flex flex-col gap-3 p-5">
+                <GlassPanel className="flex flex-col gap-4 p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="text-sm font-semibold">Merge Conflict Resolver</div>
+                      <div className="text-xs opacity-65">
+                        Branch: <span className="font-mono">{snap.repo_status.branch}</span> — sync with{' '}
+                        <span className="font-mono">origin/main</span> to detect and resolve conflicts locally.
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {snap.repo_status.branch !== 'main' &&
+                        snap.repo_status.branch !== 'master' && (
+                          <GlassButton
+                            size="sm"
+                            material="tinted"
+                            className={btnSky}
+                            onClick={() =>
+                              void api
+                                .mergeFromMain()
+                                .then(([s, m]) => {
+                                  setSnap(s)
+                                  notify(m)
+                                })
+                                .catch((e) => notify(String(e)))
+                            }
+                          >
+                            <GitBranch className="mr-1.5 size-3.5" />
+                            Merge main into branch
+                          </GlassButton>
+                        )}
+                      {snap.conflicts.length === 0 &&
+                        snap.repo_status.files.some((f) => f.staged) && (
+                          <GlassButton
+                            size="sm"
+                            material="tinted"
+                            className={btnEmerald}
+                            onClick={() =>
+                              void api
+                                .commitChanges(`chore: resolve merge conflicts with main`)
+                                .then(([s, m]) => {
+                                  setSnap(s)
+                                  notify(m)
+                                  setGitTab('changes')
+                                })
+                                .catch((e) => notify(String(e)))
+                            }
+                          >
+                            Commit merge resolution
+                          </GlassButton>
+                        )}
+                    </div>
+                  </div>
+
                   {snap.conflicts.length === 0 ? (
-                    <div className="text-sm opacity-65">No merge conflicts detected.</div>
+                    <div className="rounded-xl bg-black/4 px-4 py-6 text-center text-sm opacity-65 dark:bg-white/5">
+                      No local merge conflicts detected. Click{' '}
+                      <span className="font-semibold">Merge main into branch</span> if a PR has conflicts on GitHub.
+                    </div>
                   ) : (
                     snap.conflicts.map((cf) => (
-                      <div key={cf.path} className="flex flex-col gap-2 rounded-xl bg-black/5 p-4 dark:bg-white/6">
-                        <div className="flex items-center justify-between">
-                          <span className="font-mono text-sm font-semibold">{cf.path}</span>
-                          <div className="flex gap-2">
+                      <div
+                        key={cf.path}
+                        className="flex flex-col gap-3 rounded-xl bg-black/5 p-4 dark:bg-white/6"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-sm font-semibold">{cf.path}</span>
+                            <span className="rounded-md bg-rose-500/20 px-2 py-0.5 font-mono text-[11px] font-semibold text-rose-600 dark:text-rose-300">
+                              {(cf.blocks ?? []).length} conflict(s)
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
                             <GlassButton
                               size="sm"
+                              material="tinted"
+                              className={btnEmerald}
                               onClick={() =>
                                 void api
                                   .resolveConflict(cf.path, 'ours')
@@ -2301,12 +2384,15 @@ export default function App() {
                                     setSnap(s)
                                     notify(m)
                                   })
+                                  .catch((e) => notify(String(e)))
                               }
                             >
-                              Keep Ours
+                              Keep Ours ({snap.repo_status.branch})
                             </GlassButton>
                             <GlassButton
                               size="sm"
+                              material="tinted"
+                              className={btnSky}
                               onClick={() =>
                                 void api
                                   .resolveConflict(cf.path, 'theirs')
@@ -2314,12 +2400,15 @@ export default function App() {
                                     setSnap(s)
                                     notify(m)
                                   })
+                                  .catch((e) => notify(String(e)))
                               }
                             >
-                              Keep Theirs
+                              Keep Theirs (main)
                             </GlassButton>
                             <GlassButton
                               size="sm"
+                              material="tinted"
+                              className={btnPrimary}
                               onClick={() =>
                                 void api
                                   .resolveConflict(cf.path, 'both')
@@ -2327,12 +2416,34 @@ export default function App() {
                                     setSnap(s)
                                     notify(m)
                                   })
+                                  .catch((e) => notify(String(e)))
                               }
                             >
                               Keep Both
                             </GlassButton>
                           </div>
                         </div>
+
+                        {(cf.blocks ?? []).map((blk, bi) => (
+                          <div key={bi} className="grid grid-cols-2 gap-3 font-mono text-xs">
+                            <div className="flex flex-col overflow-hidden rounded-xl bg-emerald-500/10">
+                              <div className="bg-emerald-500/18 px-3 py-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                Ours ({blk.ours_label || snap.repo_status.branch})
+                              </div>
+                              <pre className="max-h-56 overflow-auto whitespace-pre-wrap p-3 text-[12px]">
+                                {blk.ours || '(empty)'}
+                              </pre>
+                            </div>
+                            <div className="flex flex-col overflow-hidden rounded-xl bg-sky-500/10">
+                              <div className="bg-sky-500/18 px-3 py-1.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300">
+                                Theirs ({blk.theirs_label || 'origin/main'})
+                              </div>
+                              <pre className="max-h-56 overflow-auto whitespace-pre-wrap p-3 text-[12px]">
+                                {blk.theirs || '(empty)'}
+                              </pre>
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     ))
                   )}
@@ -2490,7 +2601,16 @@ export default function App() {
                                   setSnap(s)
                                   notify(m)
                                 })
-                                .catch((e) => notify(String(e)))
+                                .catch((e) => {
+                                  const msg = String(e)
+                                  notify(msg)
+                                  if (msg.toLowerCase().includes('conflict')) {
+                                    void api.getState().then((s) => {
+                                      setSnap(s)
+                                      if (s.conflicts.length > 0) setGitTab('conflicts')
+                                    })
+                                  }
+                                })
                             }
                           >
                             Checkout

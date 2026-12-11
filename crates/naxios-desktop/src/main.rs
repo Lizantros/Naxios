@@ -680,6 +680,7 @@ async fn move_file_to_issue_branch(
             (repo, branch)
         };
 
+        GitService::refresh_empty_branch_to_base(&repo, &branch, "main");
         if GitService::switch_branch(&repo, &branch).is_err() {
             GitService::create_branch(&repo, &branch).map_err(|e| e.to_string())?;
         }
@@ -767,6 +768,7 @@ async fn move_blocks_to_issue_branch(
             (repo, branch)
         };
 
+        GitService::refresh_empty_branch_to_base(&repo, &branch, "main");
         if GitService::switch_branch(&repo, &branch).is_err() {
             GitService::create_branch(&repo, &branch).map_err(|e| e.to_string())?;
         }
@@ -1259,6 +1261,7 @@ async fn switch_branch(
             .unwrap()
             .active_repo_path()
             .ok_or_else(|| "No Git repository linked.".to_string())?;
+        GitService::refresh_empty_branch_to_base(&repo, &branch, "main");
         GitService::switch_branch(&repo, &branch).map_err(|e| e.to_string())?;
         let snap = shared.lock().unwrap().snapshot();
         Ok((snap, format!("Switched to {branch}")))
@@ -1282,6 +1285,34 @@ async fn create_branch(
         GitService::create_branch(&repo, name.trim()).map_err(|e| e.to_string())?;
         let snap = shared.lock().unwrap().snapshot();
         Ok((snap, format!("Created & switched to {name}")))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn merge_from_main(state: State<'_, AppState>) -> Result<(AppSnapshot, String), String> {
+    let shared = state.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (repo, base_branch) = {
+            let s = shared.lock().unwrap();
+            let repo = s
+                .active_repo_path()
+                .ok_or_else(|| "No Git repository linked.".to_string())?;
+            let base = s
+                .storage
+                .list_projects(None)
+                .unwrap_or_default()
+                .into_iter()
+                .find(|p| p.id == s.active_project_id)
+                .map(|p| p.default_branch)
+                .unwrap_or_else(|| "main".into());
+            (repo, base)
+        };
+        let (_conflicts, msg) =
+            GitService::merge_from_base(&repo, &base_branch).map_err(|e| e.to_string())?;
+        let snap = shared.lock().unwrap().snapshot();
+        Ok((snap, msg))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1466,6 +1497,7 @@ fn main() {
             git_push,
             switch_branch,
             create_branch,
+            merge_from_main,
             resolve_conflict,
             add_check,
             toggle_check,
