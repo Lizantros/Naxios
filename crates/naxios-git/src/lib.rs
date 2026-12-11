@@ -498,7 +498,24 @@ impl GitService {
     }
 
     pub fn switch_branch(repo_path: &Path, name: &str) -> CoreResult<String> {
-        Self::run_git(repo_path, &["checkout", name.trim()])
+        let target = name.trim();
+        match Self::run_git(repo_path, &["checkout", target]) {
+            Ok(out) => Ok(out),
+            Err(e) if e.to_string().contains("would be overwritten") => {
+                // Auto-stash dirty/partially-staged worktree changes so branch switch succeeds
+                let stashed = Self::run_git(
+                    repo_path,
+                    &["stash", "push", "-u", "-m", "naxios-auto-stash"],
+                )
+                .is_ok();
+                let res = Self::run_git(repo_path, &["checkout", target]);
+                if stashed {
+                    let _ = Self::run_git(repo_path, &["stash", "pop"]);
+                }
+                res
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Lists files already committed on the current branch relative to `base_branch`
@@ -632,6 +649,8 @@ impl GitService {
 
     /// Pushes a feature branch, opens a PR, squash-merges & deletes the branch,
     /// then switches back to `base_branch` and pulls.
+    /// Automatically stashes & restores any unstaged worktree changes (e.g. remaining
+    /// lines from partial staging) so `git checkout <base_branch>` never aborts.
     pub fn ship_pr_and_merge(
         repo_path: &Path,
         branch: &str,
@@ -645,7 +664,10 @@ impl GitService {
             ));
         }
         Self::run_git(repo_path, &["push", "-u", "origin", branch])?;
-        let pr = Command::new("gh")
+
+        let mut pr_cmd = Command::new("gh");
+        no_window(&mut pr_cmd);
+        let pr = pr_cmd
             .current_dir(repo_path)
             .args([
                 "pr",
@@ -661,25 +683,55 @@ impl GitService {
             ])
             .output()
             .map_err(|e| CoreError::Git(format!("Failed to run gh pr create: {e}")))?;
-        if !pr.status.success() {
-            return Err(CoreError::Git(
-                String::from_utf8_lossy(&pr.stderr).trim().to_string(),
-            ));
-        }
-        let pr_url = String::from_utf8_lossy(&pr.stdout).trim().to_string();
 
-        let merge = Command::new("gh")
+        let pr_url = if pr.status.success() {
+            String::from_utf8_lossy(&pr.stdout).trim().to_string()
+        } else {
+            let err = String::from_utf8_lossy(&pr.stderr).trim().to_string();
+            if err.contains("already exists") {
+                format!("PR for {branch}")
+            } else {
+                return Err(CoreError::Git(err));
+            }
+        };
+
+        // Auto-stash any unstaged changes (such as remaining lines after partial staging)
+        // before `gh pr merge --delete-branch` switches locally back to `base_branch`.
+        let dirty = Self::run_git(repo_path, &["status", "--porcelain"])
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
+        let stashed = if dirty {
+            Self::run_git(
+                repo_path,
+                &["stash", "push", "-u", "-m", "naxios-auto-stash"],
+            )
+            .is_ok()
+        } else {
+            false
+        };
+
+        let mut merge_cmd = Command::new("gh");
+        no_window(&mut merge_cmd);
+        let merge = merge_cmd
             .current_dir(repo_path)
             .args(["pr", "merge", branch, "--squash", "--delete-branch"])
             .output()
             .map_err(|e| CoreError::Git(format!("Failed to run gh pr merge: {e}")))?;
+
         if !merge.status.success() {
+            if stashed {
+                let _ = Self::run_git(repo_path, &["stash", "pop"]);
+            }
             return Err(CoreError::Git(
                 String::from_utf8_lossy(&merge.stderr).trim().to_string(),
             ));
         }
+
         let _ = Self::run_git(repo_path, &["checkout", base_branch]);
         let _ = Self::run_git(repo_path, &["pull", "origin", base_branch]);
+        if stashed {
+            let _ = Self::run_git(repo_path, &["stash", "pop"]);
+        }
         Ok(pr_url)
     }
 
