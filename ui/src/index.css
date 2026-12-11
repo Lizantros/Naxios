@@ -62,3 +62,59 @@ html.dark, html.dark body {
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(120, 128, 150, 0.5);
 }
+
+/* IDE Syntax Highlighting — Light Mode (VS Code Light+) */
+.naxios-code { color: #24292f; }
+.naxios-code .hljs-comment,
+.naxios-code .hljs-quote { color: #6a737d; font-style: italic; }
+.naxios-code .hljs-keyword,
+.naxios-code .hljs-selector-tag,
+.naxios-code .hljs-subst { color: #af00db; font-weight: 500; }
+.naxios-code .hljs-tag { color: #800000; }
+.naxios-code .hljs-name { color: #0550ae; font-weight: 600; }
+.naxios-code .hljs-attr,
+.naxios-code .hljs-attribute { color: #d946ef; }
+.naxios-code .hljs-string,
+.naxios-code .hljs-doctag,
+.naxios-code .hljs-regexp { color: #a31515; }
+.naxios-code .hljs-number,
+.naxios-code .hljs-literal,
+.naxios-code .hljs-boolean { color: #098658; }
+.naxios-code .hljs-title,
+.naxios-code .hljs-title\.function_,
+.naxios-code .hljs-section { color: #795e26; font-weight: 500; }
+.naxios-code .hljs-type,
+.naxios-code .hljs-title\.class_,
+.naxios-code .hljs-built_in { color: #267f99; }
+.naxios-code .hljs-variable,
+.naxios-code .hljs-params,
+.naxios-code .hljs-property { color: #001080; }
+.naxios-code .hljs-meta { color: #6f42c1; }
+
+/* IDE Syntax Highlighting — Dark Mode (VS Code Dark+) */
+.dark .naxios-code { color: #e2e8f0; }
+.dark .naxios-code .hljs-comment,
+.dark .naxios-code .hljs-quote { color: #6a9955; font-style: italic; }
+.dark .naxios-code .hljs-keyword,
+.dark .naxios-code .hljs-selector-tag,
+.dark .naxios-code .hljs-subst { color: #c586c0; font-weight: 500; }
+.dark .naxios-code .hljs-tag { color: #808080; }
+.dark .naxios-code .hljs-name { color: #569cd6; font-weight: 600; }
+.dark .naxios-code .hljs-attr,
+.dark .naxios-code .hljs-attribute { color: #9cdcfe; }
+.dark .naxios-code .hljs-string,
+.dark .naxios-code .hljs-doctag,
+.dark .naxios-code .hljs-regexp { color: #ce9178; }
+.dark .naxios-code .hljs-number,
+.dark .naxios-code .hljs-literal,
+.dark .naxios-code .hljs-boolean { color: #b5cea8; }
+.dark .naxios-code .hljs-title,
+.dark .naxios-code .hljs-title\.function_,
+.dark .naxios-code .hljs-section { color: #dcdcaa; font-weight: 500; }
+.dark .naxios-code .hljs-type,
+.dark .naxios-code .hljs-title\.class_,
+.dark .naxios-code .hljs-built_in { color: #4ec9b0; }
+.dark .naxios-code .hljs-variable,
+.dark .naxios-code .hljs-params,
+.dark .naxios-code .hljs-property { color: #9cdcfe; }
+.dark .naxios-code .hljs-meta { color: #d7ba7d; }

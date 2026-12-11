@@ -3,7 +3,6 @@ import {
   ArrowRight,
   BookOpen,
   Bug,
-  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -85,6 +84,7 @@ import { Switch } from '@/components/liquid-glass/controls/Switch'
 import { Checkbox } from '@/components/liquid-glass/controls/Checkbox'
 import { SplashScreen } from '@/components/SplashScreen'
 import { api } from '@/api'
+import { detectLanguage, highlightCodeLine } from '@/syntax'
 import {
   I18N,
   PRIORITIES,
@@ -193,9 +193,9 @@ export default function App() {
     oldLines: number[]
     label: string
   } | null>(null)
-  const [diffViewMode, setDiffViewMode] = useState<'blocks' | 'raw'>('blocks')
   const [selectedNewLines, setSelectedNewLines] = useState<number[]>([])
   const [selectedOldLines, setSelectedOldLines] = useState<number[]>([])
+  const [lastClickedLineIdx, setLastClickedLineIdx] = useState<number | null>(null)
   const [dragOverTaskId, setDragOverTaskId] = useState<string | null>(null)
   const [deleteConfirmIssue, setDeleteConfirmIssue] = useState<Issue | null>(null)
   const [shippingPr, setShippingPr] = useState(false)
@@ -237,7 +237,20 @@ export default function App() {
   useEffect(() => {
     setSelectedNewLines([])
     setSelectedOldLines([])
+    setLastClickedLineIdx(null)
   }, [snap?.current_diff.path])
+
+  const diffSyntax = useMemo(() => {
+    const diff = snap?.current_diff
+    if (!diff) {
+      return { lang: { hljsLang: null, label: 'Text' }, htmlLines: [] as string[] }
+    }
+    const lang = detectLanguage(diff.path)
+    const htmlLines = diff.lines.map((l) =>
+      l.kind === 'HunkHeader' ? '' : highlightCodeLine(l.content, lang.hljsLang),
+    )
+    return { lang, htmlLines }
+  }, [snap?.current_diff])
 
   // Non-blocking auto-refresh of local Git status every 6s while viewing Git tab.
   // Skips re-render if nothing changed so there are zero stutters!
@@ -1701,7 +1714,7 @@ export default function App() {
                     {openIssues.length > 0 && (
                       <div className="flex flex-col gap-1.5">
                         <span className="text-[11px] font-semibold opacity-60">
-                          Task branches — click to select, or drag &amp; drop a file or code block below onto a task branch:
+                          Task branches — click to select, or drag &amp; drop a file or selected code lines onto a task branch:
                         </span>
                         <div className="flex flex-wrap gap-2">
                           {openIssues.slice(0, 6).map((iss) => {
@@ -1966,7 +1979,6 @@ export default function App() {
                   <GlassPanel className="col-span-8 flex flex-col gap-3 p-4">
                     {(() => {
                       const diff = snap.current_diff
-                      const blocks = diff.blocks ?? []
                       const selNewSet = new Set(selectedNewLines)
                       const selOldSet = new Set(selectedOldLines)
                       const totalSelected = selectedNewLines.length + selectedOldLines.length
@@ -1974,104 +1986,126 @@ export default function App() {
                         snap.using_real_repo &&
                         diff.path !== 'Working tree clean' &&
                         diff.path !== 'No Git repository linked' &&
-                        blocks.length > 0
+                        diff.lines.some((l) => l.kind === 'Addition' || l.kind === 'Deletion')
 
-                      const toggleLine = (kind: string, newLine: number | null, oldLine: number | null) => {
+                      const handleLineClick = (
+                        e: React.MouseEvent,
+                        idx: number,
+                        kind: string,
+                        newLine: number | null,
+                        oldLine: number | null,
+                      ) => {
+                        if (!canSelectFile) return
+                        if (kind !== 'Addition' && kind !== 'Deletion') return
+                        const isShift = e.shiftKey && lastClickedLineIdx !== null
+                        const isCtrl = e.ctrlKey || e.metaKey
+
+                        if (isShift) {
+                          const start = Math.min(lastClickedLineIdx, idx)
+                          const end = Math.max(lastClickedLineIdx, idx)
+                          const rangeNew: number[] = []
+                          const rangeOld: number[] = []
+                          for (let i = start; i <= end; i++) {
+                            const row = diff.lines[i]
+                            if (row.kind === 'Addition' && row.new_line != null) {
+                              rangeNew.push(row.new_line)
+                            } else if (row.kind === 'Deletion' && row.old_line != null) {
+                              rangeOld.push(row.old_line)
+                            }
+                          }
+                          if (isCtrl) {
+                            setSelectedNewLines((prev) => Array.from(new Set([...prev, ...rangeNew])))
+                            setSelectedOldLines((prev) => Array.from(new Set([...prev, ...rangeOld])))
+                          } else {
+                            setSelectedNewLines(rangeNew)
+                            setSelectedOldLines(rangeOld)
+                          }
+                          return
+                        }
+
+                        if (isCtrl) {
+                          if (kind === 'Addition' && newLine != null) {
+                            setSelectedNewLines((prev) =>
+                              prev.includes(newLine)
+                                ? prev.filter((n) => n !== newLine)
+                                : [...prev, newLine],
+                            )
+                          } else if (kind === 'Deletion' && oldLine != null) {
+                            setSelectedOldLines((prev) =>
+                              prev.includes(oldLine)
+                                ? prev.filter((o) => o !== oldLine)
+                                : [...prev, oldLine],
+                            )
+                          }
+                          setLastClickedLineIdx(idx)
+                          return
+                        }
+
+                        // Plain click: select single line (or deselect if it's the only selected line)
                         if (kind === 'Addition' && newLine != null) {
-                          setSelectedNewLines((prev) =>
-                            prev.includes(newLine)
-                              ? prev.filter((n) => n !== newLine)
-                              : [...prev, newLine],
-                          )
+                          const alreadyOnly =
+                            selectedNewLines.length === 1 &&
+                            selectedOldLines.length === 0 &&
+                            selectedNewLines[0] === newLine
+                          setSelectedNewLines(alreadyOnly ? [] : [newLine])
+                          setSelectedOldLines([])
                         } else if (kind === 'Deletion' && oldLine != null) {
-                          setSelectedOldLines((prev) =>
-                            prev.includes(oldLine)
-                              ? prev.filter((n) => n !== oldLine)
-                              : [...prev, oldLine],
-                          )
+                          const alreadyOnly =
+                            selectedOldLines.length === 1 &&
+                            selectedNewLines.length === 0 &&
+                            selectedOldLines[0] === oldLine
+                          setSelectedOldLines(alreadyOnly ? [] : [oldLine])
+                          setSelectedNewLines([])
                         }
+                        setLastClickedLineIdx(idx)
                       }
 
-                      const blockLines = (blk: (typeof blocks)[number]) => {
-                        const nl = blk.lines
-                          .filter((l) => l.kind === 'Addition' && l.new_line != null)
-                          .map((l) => l.new_line as number)
-                        const ol = blk.lines
-                          .filter((l) => l.kind === 'Deletion' && l.old_line != null)
-                          .map((l) => l.old_line as number)
-                        return { nl, ol }
-                      }
-
-                      const toggleBlock = (blk: (typeof blocks)[number]) => {
-                        const { nl, ol } = blockLines(blk)
-                        const allSelected =
-                          nl.every((n) => selNewSet.has(n)) && ol.every((o) => selOldSet.has(o))
-                        if (allSelected) {
-                          setSelectedNewLines((prev) => prev.filter((n) => !nl.includes(n)))
-                          setSelectedOldLines((prev) => prev.filter((o) => !ol.includes(o)))
-                        } else {
-                          setSelectedNewLines((prev) => Array.from(new Set([...prev, ...nl])))
-                          setSelectedOldLines((prev) => Array.from(new Set([...prev, ...ol])))
-                        }
-                      }
-
-                      const selectAllBlocks = () => {
+                      const selectAllLines = () => {
                         const nl: number[] = []
                         const ol: number[] = []
-                        for (const b of blocks) {
-                          const x = blockLines(b)
-                          nl.push(...x.nl)
-                          ol.push(...x.ol)
+                        for (const l of diff.lines) {
+                          if (l.kind === 'Addition' && l.new_line != null) nl.push(l.new_line)
+                          else if (l.kind === 'Deletion' && l.old_line != null) ol.push(l.old_line)
                         }
-                        setSelectedNewLines(Array.from(new Set(nl)))
-                        setSelectedOldLines(Array.from(new Set(ol)))
+                        setSelectedNewLines(nl)
+                        setSelectedOldLines(ol)
                       }
 
                       return (
                         <>
+                          {/* IDE Editor Header */}
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-2 font-mono text-xs">
                               <Code2 className="size-3.5 opacity-65" />
                               <span className="font-semibold">{diff.path}</span>
+                              <span className="rounded-md bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-600 dark:text-indigo-300">
+                                {diffSyntax.lang.label}
+                              </span>
                               <span className="text-emerald-500">+{diff.additions}</span>
                               <span className="text-rose-500">-{diff.deletions}</span>
                             </div>
                             <div className="flex flex-wrap items-center gap-1.5">
                               {canSelectFile && (
                                 <>
+                                  <span className="hidden text-[10px] opacity-55 xl:inline">
+                                    Click · Shift+Click range · Ctrl+Click multi
+                                  </span>
                                   <button
-                                    onClick={() => setDiffViewMode('blocks')}
-                                    className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
-                                      diffViewMode === 'blocks'
-                                        ? 'bg-indigo-500/20 text-indigo-600 dark:text-indigo-300'
-                                        : 'opacity-65 hover:bg-black/6 dark:hover:bg-white/10'
-                                    }`}
-                                  >
-                                    Code blocks ({blocks.length})
-                                  </button>
-                                  <button
-                                    onClick={() => setDiffViewMode('raw')}
-                                    className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
-                                      diffViewMode === 'raw'
-                                        ? 'bg-indigo-500/20 text-indigo-600 dark:text-indigo-300'
-                                        : 'opacity-65 hover:bg-black/6 dark:hover:bg-white/10'
-                                    }`}
-                                  >
-                                    Raw diff
-                                  </button>
-                                  <button
-                                    onClick={selectAllBlocks}
-                                    className="cursor-pointer rounded-lg px-2 py-1 text-[11px] opacity-70 hover:bg-black/6 hover:opacity-100 dark:hover:bg-white/10"
+                                    type="button"
+                                    onClick={selectAllLines}
+                                    className="cursor-pointer rounded-lg px-2 py-1 text-[11px] opacity-75 hover:bg-black/6 hover:opacity-100 dark:hover:bg-white/10"
                                   >
                                     Select all
                                   </button>
                                   {totalSelected > 0 && (
                                     <button
+                                      type="button"
                                       onClick={() => {
                                         setSelectedNewLines([])
                                         setSelectedOldLines([])
+                                        setLastClickedLineIdx(null)
                                       }}
-                                      className="cursor-pointer rounded-lg px-2 py-1 text-[11px] opacity-70 hover:bg-black/6 hover:opacity-100 dark:hover:bg-white/10"
+                                      className="cursor-pointer rounded-lg px-2 py-1 text-[11px] opacity-75 hover:bg-black/6 hover:opacity-100 dark:hover:bg-white/10"
                                     >
                                       Clear
                                     </button>
@@ -2081,9 +2115,9 @@ export default function App() {
                             </div>
                           </div>
 
-                          {/* Floating selection action bar (Stage selected OR Drag selected to a Task Branch!) */}
+                          {/* Selection action bar: Drag selected lines to Task Branch OR Stage selected */}
                           {canSelectFile && totalSelected > 0 && (
-                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-indigo-500/12 px-3 py-2 text-xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-indigo-500/14 px-3 py-2 text-xs">
                               <div
                                 draggable
                                 onDragStart={(e) => {
@@ -2100,7 +2134,7 @@ export default function App() {
                                   setDragBlockPayload(null)
                                   setDragOverTaskId(null)
                                 }}
-                                className="flex cursor-grab items-center gap-1.5 rounded-lg bg-indigo-500/20 px-2.5 py-1 font-semibold text-indigo-700 active:cursor-grabbing dark:text-indigo-200"
+                                className="flex cursor-grab items-center gap-1.5 rounded-lg bg-indigo-500/22 px-2.5 py-1 font-semibold text-indigo-700 active:cursor-grabbing dark:text-indigo-200"
                               >
                                 <GripVertical className="size-3.5" />
                                 Drag {totalSelected} selected line(s) → Task Branch
@@ -2120,201 +2154,101 @@ export default function App() {
                                       setSnap(s)
                                       setSelectedNewLines([])
                                       setSelectedOldLines([])
+                                      setLastClickedLineIdx(null)
                                       notify(m)
                                     })
                                     .catch((e) => notify(String(e)))
                                 }
                               >
-                                Stage selected ({totalSelected} lines)
+                                Stage selected ({totalSelected})
                               </GlassButton>
                             </div>
                           )}
 
-                          {diffViewMode === 'blocks' && blocks.length > 0 ? (
-                            <div className="max-h-[620px] space-y-3 overflow-y-auto pr-1.5">
-                              {blocks.map((blk) => {
-                                const { nl, ol } = blockLines(blk)
-                                const blkSelectedCount =
-                                  nl.filter((n) => selNewSet.has(n)).length +
-                                  ol.filter((o) => selOldSet.has(o)).length
-                                const blkTotalChanged = nl.length + ol.length
-                                const isFullySelected =
-                                  blkTotalChanged > 0 && blkSelectedCount === blkTotalChanged
-                                const badgeClass =
-                                  blk.kind === 'function'
-                                    ? 'bg-indigo-500/20 text-indigo-600 dark:text-indigo-300'
-                                    : blk.kind === 'html'
-                                      ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
-                                      : 'bg-sky-500/20 text-sky-700 dark:text-sky-300'
-                                const badgeLabel =
-                                  blk.kind === 'function'
-                                    ? 'fn'
-                                    : blk.kind === 'html'
-                                      ? 'HTML'
-                                      : 'Block'
+                          {/* Continuous IDE-Style Code Viewer with Syntax Highlighting */}
+                          <div className="naxios-code max-h-[560px] select-none overflow-auto rounded-xl bg-[#f8f9fc] py-2 font-mono text-[12.5px] leading-[1.6] dark:bg-[#0f111a]">
+                            {diff.lines.length === 0 ? (
+                              <div className="px-4 py-8 text-center font-sans text-xs opacity-55">
+                                Select a modified or untracked file to inspect and select code lines.
+                              </div>
+                            ) : (
+                              diff.lines.map((l, idx) => {
+                                if (l.kind === 'HunkHeader') {
+                                  return (
+                                    <div
+                                      key={idx}
+                                      className="my-1 bg-sky-500/10 px-3 py-0.5 text-[11px] text-sky-600 dark:text-sky-400"
+                                    >
+                                      {l.content}
+                                    </div>
+                                  )
+                                }
+                                const isAdd = l.kind === 'Addition'
+                                const isDel = l.kind === 'Deletion'
+                                const selectable = canSelectFile && (isAdd || isDel)
+                                const isSelected =
+                                  (isAdd && l.new_line != null && selNewSet.has(l.new_line)) ||
+                                  (isDel && l.old_line != null && selOldSet.has(l.old_line))
 
                                 return (
                                   <div
-                                    key={blk.id}
-                                    draggable={canSelectFile}
+                                    key={idx}
+                                    draggable={isSelected}
                                     onDragStart={(e) => {
-                                      if (!canSelectFile) return
+                                      if (!isSelected) return
                                       e.dataTransfer.setData('text/plain', diff.path)
                                       e.dataTransfer.effectAllowed = 'move'
-                                      const useSelection =
-                                        blkSelectedCount > 0 && totalSelected > 0
                                       setDragBlockPayload({
                                         path: diff.path,
-                                        newLines: useSelection ? selectedNewLines : nl,
-                                        oldLines: useSelection ? selectedOldLines : ol,
-                                        label: blk.label,
+                                        newLines: selectedNewLines,
+                                        oldLines: selectedOldLines,
+                                        label: `${totalSelected} selected line(s)`,
                                       })
                                     }}
                                     onDragEnd={() => {
                                       setDragBlockPayload(null)
                                       setDragOverTaskId(null)
                                     }}
-                                    className={`flex shrink-0 flex-col overflow-hidden rounded-xl transition ${
-                                      isFullySelected
-                                        ? 'bg-indigo-500/10 ring-1 ring-indigo-400/60'
-                                        : 'bg-black/5 dark:bg-black/30'
+                                    onClick={(e) =>
+                                      handleLineClick(e, idx, l.kind, l.new_line, l.old_line)
+                                    }
+                                    className={`flex items-baseline border-l-2 px-2 transition-colors ${
+                                      isSelected
+                                        ? 'cursor-grab border-indigo-500 bg-indigo-500/22 active:cursor-grabbing dark:bg-indigo-500/28'
+                                        : isAdd
+                                          ? 'cursor-pointer border-emerald-500/65 bg-emerald-500/[0.06] hover:bg-indigo-500/10 dark:bg-emerald-500/[0.08] dark:hover:bg-indigo-500/14'
+                                          : isDel
+                                            ? 'cursor-pointer border-rose-500/65 bg-rose-500/[0.06] hover:bg-indigo-500/10 dark:bg-rose-500/[0.08] dark:hover:bg-indigo-500/14'
+                                            : 'border-transparent opacity-75'
                                     }`}
                                   >
-                                    <div className="flex flex-wrap items-center justify-between gap-2 bg-black/5 px-3 py-2 text-xs dark:bg-white/6">
-                                      <div className="flex min-w-0 items-center gap-2">
-                                        {canSelectFile && (
-                                          <GripVertical
-                                            className="size-3.5 shrink-0 cursor-grab opacity-55"
-                                            aria-label="Drag code block to a task branch"
-                                          />
-                                        )}
-                                        {canSelectFile && (
-                                          <button
-                                            type="button"
-                                            onClick={() => toggleBlock(blk)}
-                                            className={`flex size-4 shrink-0 cursor-pointer items-center justify-center rounded border transition ${
-                                              isFullySelected
-                                                ? 'border-indigo-500 bg-indigo-500 text-white'
-                                                : blkSelectedCount > 0
-                                                  ? 'border-indigo-400 bg-indigo-500/30 text-indigo-300'
-                                                  : 'border-black/25 dark:border-white/25'
-                                            }`}
-                                          >
-                                            {blkSelectedCount > 0 && <Check className="size-3" />}
-                                          </button>
-                                        )}
-                                        <span
-                                          className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${badgeClass}`}
-                                        >
-                                          {badgeLabel}
-                                        </span>
-                                        <span className="truncate font-mono text-[11px] font-semibold">
-                                          {blk.label}
-                                        </span>
-                                      </div>
-
-                                      <div className="flex shrink-0 items-center gap-2 font-mono text-[10px]">
-                                        <span className="opacity-55">
-                                          L{blk.start_line}–L{blk.end_line}
-                                        </span>
-                                        {blk.additions > 0 && (
-                                          <span className="text-emerald-500">+{blk.additions}</span>
-                                        )}
-                                        {blk.deletions > 0 && (
-                                          <span className="text-rose-500">-{blk.deletions}</span>
-                                        )}
-                                        {canSelectFile && (
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              void api
-                                                .stageCodeBlocks(diff.path, nl, ol)
-                                                .then(([s, m]) => {
-                                                  setSnap(s)
-                                                  setSelectedNewLines([])
-                                                  setSelectedOldLines([])
-                                                  notify(m)
-                                                })
-                                                .catch((err) => notify(String(err)))
-                                            }
-                                            className="cursor-pointer rounded-md bg-emerald-500/20 px-2 py-0.5 font-sans text-[10px] font-semibold text-emerald-700 hover:bg-emerald-500/30 dark:text-emerald-300"
-                                          >
-                                            + Stage
-                                          </button>
-                                        )}
-                                      </div>
-                                    </div>
-
-                                    <div className="flex flex-col overflow-x-auto py-1.5 font-mono text-xs">
-                                      {blk.lines.map((l, idx) => {
-                                        const isAdd = l.kind === 'Addition'
-                                        const isDel = l.kind === 'Deletion'
-                                        const selectable = canSelectFile && (isAdd || isDel)
-                                        const checked =
-                                          (isAdd && l.new_line != null && selNewSet.has(l.new_line)) ||
-                                          (isDel && l.old_line != null && selOldSet.has(l.old_line))
-                                        return (
-                                          <div
-                                            key={idx}
-                                            onClick={() =>
-                                              selectable &&
-                                              toggleLine(l.kind, l.new_line, l.old_line)
-                                            }
-                                            className={`flex items-start gap-2 px-3 py-0.5 leading-relaxed ${
-                                              selectable ? 'cursor-pointer' : ''
-                                            } ${
-                                              checked
-                                                ? 'bg-indigo-500/22 font-semibold'
-                                                : isAdd
-                                                  ? 'bg-emerald-500/12 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300'
-                                                  : isDel
-                                                    ? 'bg-rose-500/12 text-rose-700 hover:bg-rose-500/20 dark:text-rose-300'
-                                                    : 'opacity-70'
-                                            }`}
-                                          >
-                                            <span className="w-4 shrink-0 select-none text-center opacity-70">
-                                              {checked ? '✓' : isAdd ? '+' : isDel ? '-' : ' '}
-                                            </span>
-                                            <span className="w-8 shrink-0 select-none text-right text-[10px] opacity-45">
-                                              {l.new_line ?? l.old_line ?? ''}
-                                            </span>
-                                            <span className="whitespace-pre-wrap break-all">
-                                              {l.content || ' '}
-                                            </span>
-                                          </div>
-                                        )
-                                      })}
-                                    </div>
+                                    <span className="w-10 shrink-0 pr-3 text-right text-[11px] opacity-40">
+                                      {l.new_line ?? l.old_line ?? ''}
+                                    </span>
+                                    <span
+                                      className={`w-4 shrink-0 text-center text-[11px] font-bold ${
+                                        isSelected
+                                          ? 'text-indigo-500 dark:text-indigo-300'
+                                          : isAdd
+                                            ? 'text-emerald-500'
+                                            : isDel
+                                              ? 'text-rose-500'
+                                              : 'opacity-30'
+                                      }`}
+                                    >
+                                      {isAdd ? '+' : isDel ? '-' : ' '}
+                                    </span>
+                                    <span
+                                      className="whitespace-pre pr-4"
+                                      dangerouslySetInnerHTML={{
+                                        __html: diffSyntax.htmlLines[idx] ?? '',
+                                      }}
+                                    />
                                   </div>
                                 )
-                              })}
-                            </div>
-                          ) : (
-                            <div className="max-h-[480px] overflow-auto rounded-xl bg-black/5 p-3 font-mono text-xs dark:bg-black/35">
-                              {diff.lines.length === 0 ? (
-                                <div className="py-6 text-center opacity-55">
-                                  Select a modified or untracked file to inspect its code blocks.
-                                </div>
-                              ) : (
-                                diff.lines.map((l, idx) => (
-                                  <div
-                                    key={idx}
-                                    className={
-                                      l.kind === 'Addition'
-                                        ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
-                                        : l.kind === 'Deletion'
-                                          ? 'bg-rose-500/15 text-rose-600 dark:text-rose-300'
-                                          : l.kind === 'HunkHeader'
-                                            ? 'text-sky-500'
-                                            : 'opacity-75'
-                                    }
-                                  >
-                                    {l.content}
-                                  </div>
-                                ))
-                              )}
-                            </div>
-                          )}
+                              })
+                            )}
+                          </div>
                         </>
                       )
                     })()}
