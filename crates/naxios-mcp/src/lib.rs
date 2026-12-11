@@ -631,6 +631,66 @@ impl McpServer {
                     .record_audit(name, issue_id, &c.name, AuditResult::Success);
                 Ok(json!({ "deleted": issue_id }))
             }
+            "list_checks" => {
+                let project_id = args
+                    .get("project_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("proj-pf");
+                let c = self.enforce_permission(
+                    client_id,
+                    Capability::ReadProjectContext,
+                    name,
+                    project_id,
+                )?;
+                let checks = self.storage.list_checks(project_id)?;
+                let _ = self
+                    .storage
+                    .record_audit(name, project_id, &c.name, AuditResult::Success);
+                Ok(json!(checks))
+            }
+            "add_check" => {
+                let project_id = args
+                    .get("project_id")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'project_id'".into()))?;
+                let check_name = args
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'name'".into()))?;
+                let command = args
+                    .get("command")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'command'".into()))?;
+                let required_before_push = args
+                    .get("required_before_push")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                let c = self.enforce_permission(
+                    client_id,
+                    Capability::CreateAndUpdateIssues,
+                    name,
+                    check_name,
+                )?;
+                let chk = PrePushCheck {
+                    id: format!("chk-{}", &uuid::Uuid::new_v4().to_string()[..8]),
+                    project_id: project_id.to_string(),
+                    name: check_name.to_string(),
+                    command: command.to_string(),
+                    enabled: true,
+                    required_before_push,
+                    last_status: CheckStatus::Idle,
+                    last_output: String::new(),
+                };
+                self.storage.upsert_check(&chk)?;
+                let _ = self
+                    .storage
+                    .record_audit(name, &chk.name, &c.name, AuditResult::Success);
+                Ok(json!(chk))
+            }
             "get_audit_log" => {
                 let c = self.enforce_permission(
                     client_id,
@@ -663,6 +723,8 @@ impl McpServer {
             json!({ "name": "git_push", "description": "Push local commits to the remote (subject to approval policy)", "inputSchema": { "type": "object", "properties": { "repo_path": { "type": "string" }, "branch": { "type": "string" } } } }),
             json!({ "name": "add_comment", "description": "Add a comment to an issue", "inputSchema": { "type": "object", "required": ["issue_id", "body"], "properties": { "issue_id": { "type": "string" }, "body": { "type": "string" } } } }),
             json!({ "name": "delete_issue", "description": "Delete an issue and its comments", "inputSchema": { "type": "object", "required": ["issue_id"], "properties": { "issue_id": { "type": "string" } } } }),
+            json!({ "name": "list_checks", "description": "List custom pre-push verification checks for a project", "inputSchema": { "type": "object", "properties": { "project_id": { "type": "string" } } } }),
+            json!({ "name": "add_check", "description": "Add a custom pre-push verification check (e.g. cargo test, npm run build) to a project", "inputSchema": { "type": "object", "required": ["project_id", "name", "command"], "properties": { "project_id": { "type": "string" }, "name": { "type": "string" }, "command": { "type": "string" }, "required_before_push": { "type": "boolean" } } } }),
             json!({ "name": "get_audit_log", "description": "Read recent MCP audit log entries", "inputSchema": { "type": "object", "properties": {} } }),
         ]
     }
@@ -690,6 +752,29 @@ mod tests {
         // Gemini CLI is read-only and blocked from creating issues
         let denied = server.call_tool("gemini-cli", "create_issue", &json!({ "title": "Blocked" }));
         assert!(matches!(denied, Err(CoreError::PermissionDenied(_))));
+
+        // Claude Code can add and list custom pre-push verification checks
+        let chk = server
+            .call_tool(
+                "claude-code",
+                "add_check",
+                &json!({
+                    "project_id": "proj-pf",
+                    "name": "Cargo Test",
+                    "command": "cargo test --workspace",
+                    "required_before_push": true
+                }),
+            )
+            .unwrap();
+        assert_eq!(chk["name"], "Cargo Test");
+        let checks = server
+            .call_tool("claude-code", "list_checks", &json!({ "project_id": "proj-pf" }))
+            .unwrap();
+        assert!(checks
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["name"] == "Cargo Test"));
     }
 
     #[test]
