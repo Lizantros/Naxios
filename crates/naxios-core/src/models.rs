@@ -190,6 +190,51 @@ pub struct IssueComment {
     pub created_at: String,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum CheckStatus {
+    Idle,
+    Passed,
+    Failed,
+}
+
+impl CheckStatus {
+    pub fn label(&self) -> &'static str {
+        match self {
+            CheckStatus::Idle => "Not run",
+            CheckStatus::Passed => "Passed",
+            CheckStatus::Failed => "Failed",
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            CheckStatus::Idle => "idle",
+            CheckStatus::Passed => "passed",
+            CheckStatus::Failed => "failed",
+        }
+    }
+
+    pub fn from_str_loose(s: &str) -> Self {
+        match s {
+            "passed" => CheckStatus::Passed,
+            "failed" => CheckStatus::Failed,
+            _ => CheckStatus::Idle,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PrePushCheck {
+    pub id: String,
+    pub project_id: String,
+    pub name: String,
+    pub command: String,
+    pub enabled: bool,
+    pub required_before_push: bool,
+    pub last_status: CheckStatus,
+    pub last_output: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Issue {
     pub id: String,

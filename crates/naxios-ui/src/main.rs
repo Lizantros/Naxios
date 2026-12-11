@@ -12,7 +12,10 @@ use iced::widget::{
 use iced::{Alignment, Element, Font, Length, Subscription, Task, Theme};
 use naxios_core::*;
 use naxios_design::{self as ds, icons, palette};
-use naxios_git::{CommitEntry, FileDiff, GitService, PullRequestSummary, RepoStatus, RepoWatcher};
+use naxios_git::{
+    CommitEntry, ConflictFile, ConflictResolution, FileDiff, GitService, PullRequestSummary,
+    RepoStatus, RepoWatcher,
+};
 use naxios_storage::Storage;
 
 pub fn main() -> iced::Result {
@@ -69,14 +72,18 @@ impl ProjectTab {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitSubTab {
     Changes,
+    Conflicts,
+    Checks,
     History,
     Branches,
     PullRequests,
 }
 
 impl GitSubTab {
-    pub const ALL: [GitSubTab; 4] = [
+    pub const ALL: [GitSubTab; 6] = [
         GitSubTab::Changes,
+        GitSubTab::Conflicts,
+        GitSubTab::Checks,
         GitSubTab::History,
         GitSubTab::Branches,
         GitSubTab::PullRequests,
@@ -85,6 +92,8 @@ impl GitSubTab {
     pub fn label(&self) -> &'static str {
         match self {
             GitSubTab::Changes => "Changes",
+            GitSubTab::Conflicts => "Conflicts",
+            GitSubTab::Checks => "Checks",
             GitSubTab::History => "History",
             GitSubTab::Branches => "Branches",
             GitSubTab::PullRequests => "Pull Requests",
@@ -117,6 +126,10 @@ pub struct NaxiosApp {
     pub git_sub_tab: GitSubTab,
     pub recent_commits: Vec<CommitEntry>,
     pub pull_requests: Vec<PullRequestSummary>,
+    pub conflicts: Vec<ConflictFile>,
+    pub pre_push_checks: Vec<PrePushCheck>,
+    pub new_check_name: String,
+    pub new_check_cmd: String,
     pub new_branch_input: String,
     pub watcher: Option<RepoWatcher>,
 
@@ -242,6 +255,16 @@ pub enum Message {
     SwitchBranch(String),
     NewBranchChanged(String),
     CreateBranch,
+    ResolveConflict(String, ConflictResolution),
+    NewCheckNameChanged(String),
+    NewCheckCmdChanged(String),
+    AddCustomCheck,
+    AddPresetCheck(&'static str, &'static str),
+    ToggleCheckEnabled(String),
+    ToggleCheckRequired(String),
+    DeleteCheck(String),
+    RunSingleCheck(String),
+    RunAllChecks,
     LiveTick,
 
     // MCP actions
@@ -278,6 +301,7 @@ impl NaxiosApp {
             .unwrap_or_else(|| "claude-code".into());
         let approvals = storage.list_approvals().unwrap_or_default();
         let audit_log = storage.list_audit_log(30).unwrap_or_default();
+        let pre_push_checks = storage.list_checks(&active_project_id).unwrap_or_default();
 
         let (demo_status, demo_diff) = GitService::demo_status();
         let repo_path_input = projects
@@ -329,6 +353,10 @@ impl NaxiosApp {
             git_sub_tab: GitSubTab::Changes,
             recent_commits: initial_commits,
             pull_requests: vec![],
+            conflicts: vec![],
+            pre_push_checks,
+            new_check_name: String::new(),
+            new_check_cmd: String::new(),
             new_branch_input: String::new(),
             watcher: None,
             route: SidebarRoute::ProjectDetail,
@@ -440,6 +468,10 @@ impl NaxiosApp {
         self.mcp_clients = self.storage.list_mcp_clients().unwrap_or_default();
         self.approvals = self.storage.list_approvals().unwrap_or_default();
         self.audit_log = self.storage.list_audit_log(30).unwrap_or_default();
+        self.pre_push_checks = self
+            .storage
+            .list_checks(&self.active_project_id)
+            .unwrap_or_default();
     }
 
     fn refresh_real_git(&mut self) {
@@ -467,6 +499,7 @@ impl NaxiosApp {
                 self.repo_status = st;
                 self.recent_commits = GitService::recent_commits(&path, 20).unwrap_or_default();
                 self.pull_requests = GitService::list_pull_requests(&path);
+                self.conflicts = GitService::list_conflicts(&path);
                 if self.watcher.is_none() {
                     self.watcher = RepoWatcher::watch(&path).ok();
                 }
@@ -978,14 +1011,145 @@ impl NaxiosApp {
                 }
             }
             Message::GitPush => {
-                if self.using_real_repo {
-                    let repo = PathBuf::from(self.repo_path_input.trim());
+                // Pre-push gate: run all enabled required checks before pushing!
+                let repo = if !self.repo_path_input.trim().is_empty() {
+                    PathBuf::from(self.repo_path_input.trim())
+                } else {
+                    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+                };
+
+                let mut failed_names = Vec::new();
+                for chk in &mut self.pre_push_checks {
+                    if chk.enabled && chk.required_before_push {
+                        let (ok, out) = GitService::run_shell_check(&repo, &chk.command);
+                        chk.last_status = if ok {
+                            CheckStatus::Passed
+                        } else {
+                            CheckStatus::Failed
+                        };
+                        chk.last_output = out;
+                        let _ = self.storage.upsert_check(chk);
+                        if !ok {
+                            failed_names.push(chk.name.clone());
+                        }
+                    }
+                }
+
+                if !failed_names.is_empty() {
+                    self.git_toast = Some(format!(
+                        "Push blocked — required check(s) failed: {}",
+                        failed_names.join(", ")
+                    ));
+                    self.git_sub_tab = GitSubTab::Checks;
+                } else if self.using_real_repo {
                     match GitService::push(&repo) {
-                        Ok(_) => self.git_toast = Some("Pushed commits to remote.".into()),
+                        Ok(_) => self.git_toast = Some("All required checks passed. Pushed to remote!".into()),
                         Err(e) => self.git_toast = Some(e.to_string()),
                     }
                 } else {
-                    self.git_toast = Some("Pushed feature/PF-024 to origin (demo mode).".into());
+                    self.git_toast = Some("All required checks passed! Pushed (demo mode).".into());
+                }
+            }
+            Message::ResolveConflict(file_path, strategy) => {
+                if self.using_real_repo {
+                    let repo = PathBuf::from(self.repo_path_input.trim());
+                    match GitService::resolve_conflict(&repo, &file_path, strategy) {
+                        Ok(_) => {
+                            self.git_toast = Some(format!("Resolved conflict in {file_path} ({strategy:?})"));
+                            self.refresh_real_git();
+                        }
+                        Err(e) => self.git_toast = Some(e.to_string()),
+                    }
+                }
+            }
+            Message::NewCheckNameChanged(v) => self.new_check_name = v,
+            Message::NewCheckCmdChanged(v) => self.new_check_cmd = v,
+            Message::AddCustomCheck => {
+                let name = self.new_check_name.trim().to_string();
+                let cmd = self.new_check_cmd.trim().to_string();
+                if !name.is_empty() && !cmd.is_empty() {
+                    let chk = PrePushCheck {
+                        id: format!("chk-{}", uuid::Uuid::new_v4()),
+                        project_id: self.active_project_id.clone(),
+                        name,
+                        command: cmd,
+                        enabled: true,
+                        required_before_push: true,
+                        last_status: CheckStatus::Idle,
+                        last_output: String::new(),
+                    };
+                    if self.storage.upsert_check(&chk).is_ok() {
+                        self.new_check_name.clear();
+                        self.new_check_cmd.clear();
+                        self.reload_project_data();
+                    }
+                }
+            }
+            Message::AddPresetCheck(name, cmd) => {
+                let chk = PrePushCheck {
+                    id: format!("chk-{}", uuid::Uuid::new_v4()),
+                    project_id: self.active_project_id.clone(),
+                    name: name.into(),
+                    command: cmd.into(),
+                    enabled: true,
+                    required_before_push: true,
+                    last_status: CheckStatus::Idle,
+                    last_output: String::new(),
+                };
+                if self.storage.upsert_check(&chk).is_ok() {
+                    self.reload_project_data();
+                }
+            }
+            Message::ToggleCheckEnabled(id) => {
+                if let Some(chk) = self.pre_push_checks.iter_mut().find(|c| c.id == id) {
+                    chk.enabled = !chk.enabled;
+                    let _ = self.storage.upsert_check(chk);
+                }
+            }
+            Message::ToggleCheckRequired(id) => {
+                if let Some(chk) = self.pre_push_checks.iter_mut().find(|c| c.id == id) {
+                    chk.required_before_push = !chk.required_before_push;
+                    let _ = self.storage.upsert_check(chk);
+                }
+            }
+            Message::DeleteCheck(id) => {
+                let _ = self.storage.delete_check(&id);
+                self.reload_project_data();
+            }
+            Message::RunSingleCheck(id) => {
+                let repo = if !self.repo_path_input.trim().is_empty() {
+                    PathBuf::from(self.repo_path_input.trim())
+                } else {
+                    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+                };
+                if let Some(chk) = self.pre_push_checks.iter_mut().find(|c| c.id == id) {
+                    let (ok, out) = GitService::run_shell_check(&repo, &chk.command);
+                    chk.last_status = if ok {
+                        CheckStatus::Passed
+                    } else {
+                        CheckStatus::Failed
+                    };
+                    chk.last_output = out;
+                    let _ = self.storage.upsert_check(chk);
+                }
+            }
+            Message::RunAllChecks => {
+                let repo = if !self.repo_path_input.trim().is_empty() {
+                    PathBuf::from(self.repo_path_input.trim())
+                } else {
+                    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+                };
+                for chk in &mut self.pre_push_checks {
+                    if chk.enabled {
+                        let (ok, out) = GitService::run_shell_check(&repo, &chk.command);
+                        chk.last_status = if ok {
+                            CheckStatus::Passed
+                        } else {
+                            CheckStatus::Failed
+                        };
+                        chk.last_output = out;
+                        let _ = self.storage.upsert_check(chk);
+                    }
                 }
             }
             Message::RefreshGit => self.refresh_real_git(),

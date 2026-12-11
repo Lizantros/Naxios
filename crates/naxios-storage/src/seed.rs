@@ -340,5 +340,42 @@ pub fn seed_initial_data(storage: &Storage) -> CoreResult<()> {
         storage.insert_audit(a)?;
     }
 
+    // Default pre-push verification checks
+    let checks = vec![
+        PrePushCheck {
+            id: "chk-compile".into(),
+            project_id: "proj-pf".into(),
+            name: "Compile check (cargo check)".into(),
+            command: "cargo check --workspace".into(),
+            enabled: true,
+            required_before_push: true,
+            last_status: CheckStatus::Idle,
+            last_output: String::new(),
+        },
+        PrePushCheck {
+            id: "chk-tests".into(),
+            project_id: "proj-pf".into(),
+            name: "Unit tests (cargo test)".into(),
+            command: "cargo test --workspace".into(),
+            enabled: true,
+            required_before_push: true,
+            last_status: CheckStatus::Idle,
+            last_output: String::new(),
+        },
+        PrePushCheck {
+            id: "chk-boot".into(),
+            project_id: "proj-pf".into(),
+            name: "App boot smoke check".into(),
+            command: "cargo build -p naxios-ui".into(),
+            enabled: false,
+            required_before_push: false,
+            last_status: CheckStatus::Idle,
+            last_output: String::new(),
+        },
+    ];
+    for chk in &checks {
+        storage.upsert_check(chk)?;
+    }
+
     Ok(())
 }
