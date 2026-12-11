@@ -23,14 +23,27 @@
   animation: blinkCaret 0.9s steps(1) infinite;
 }
 
+/* Explicit opaque surface color so bilalgursen/liquid-glass WebGL2 detects Light vs Dark accurately! */
+html, body {
+  background-color: #d7dbf3;
+  color: #161829;
+}
+
+html.dark, html.dark body {
+  background-color: #0b0c12;
+  color: #f3f5fa;
+}
+
 /* Spatial Aurora Light & Neutral Obsidian Dark backgrounds */
 .naxios-bg-light {
-  background: linear-gradient(135deg, #d7dbf3 0%, #e4ddf4 48%, #f2dce8 100%);
+  background-color: #d7dbf3;
+  background-image: linear-gradient(135deg, #d7dbf3 0%, #e4ddf4 48%, #f2dce8 100%);
   color: #161829;
 }
 
 .naxios-bg-dark {
-  background: radial-gradient(circle at 18% 18%, #1a1f32 0%, #10121c 48%, #0b0c12 100%);
+  background-color: #0b0c12;
+  background-image: radial-gradient(circle at 18% 18%, #1a1f32 0%, #10121c 48%, #0b0c12 100%);
   color: #f3f5fa;
 }
 
