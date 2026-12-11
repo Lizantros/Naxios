@@ -142,6 +142,7 @@ pub struct NaxiosApp {
     pub language: Language,
     pub focus_mode: bool,
     pub tutorial_step: Option<usize>,
+    pub anim_t: f32,
 
     // Filters & inline issue editing
     pub issue_search: String,
@@ -268,6 +269,7 @@ pub enum Message {
     RunSingleCheck(String),
     RunAllChecks,
     LiveTick,
+    AnimTick,
 
     // MCP actions
     SelectMcpClient(String),
@@ -369,6 +371,7 @@ impl NaxiosApp {
             language: Language::Fr,
             focus_mode: false,
             tutorial_step: None,
+            anim_t: 0.0,
             issue_search: String::new(),
             issue_priority_filter: None,
             editing_issue: false,
@@ -553,7 +556,12 @@ impl NaxiosApp {
             _ => None,
         });
         let tick = time::every(Duration::from_secs(3)).map(|_| Message::LiveTick);
-        Subscription::batch([keys, tick])
+        if self.anim_t < 1.0 {
+            let anim = time::every(Duration::from_millis(16)).map(|_| Message::AnimTick);
+            Subscription::batch([keys, tick, anim])
+        } else {
+            Subscription::batch([keys, tick])
+        }
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
@@ -562,12 +570,14 @@ impl NaxiosApp {
                 self.route = r;
                 self.selected_issue_id = None;
                 self.command_palette_open = false;
+                self.anim_t = 0.0;
                 self.reload_project_data();
             }
             Message::SelectProject(id) => {
                 self.active_project_id = id;
                 self.route = SidebarRoute::ProjectDetail;
                 self.selected_issue_id = None;
+                self.anim_t = 0.0;
                 self.reload_project_data();
             }
             Message::SelectProjectTab(tab) => {
@@ -575,6 +585,7 @@ impl NaxiosApp {
                 self.project_tab = tab;
                 self.selected_issue_id = None;
                 self.command_palette_open = false;
+                self.anim_t = 0.0;
             }
             Message::OpenIssue(id) => {
                 self.route = SidebarRoute::ProjectDetail;
@@ -1045,6 +1056,9 @@ impl NaxiosApp {
                 self.approvals = self.storage.list_approvals().unwrap_or_default();
                 self.audit_log = self.storage.list_audit_log(30).unwrap_or_default();
             }
+            Message::AnimTick => {
+                self.anim_t = (self.anim_t + 0.045).min(1.0);
+            }
             Message::SelectDiffFile(path, staged) => {
                 self.selected_diff_file = Some(path.clone());
                 if self.using_real_repo {
@@ -1404,6 +1418,7 @@ impl NaxiosApp {
                         .width(Length::Fill)
                         .padding([20, 32])
                 )
+                .style(ds::modern_scrollbar)
                 .width(Length::Fill)
                 .height(Length::Fill)
             )
@@ -1417,6 +1432,7 @@ impl NaxiosApp {
             if let Some(issue_id) = &self.selected_issue_id {
                 return container(
                     scrollable(views::issue_detail::view_focus_mode(self, issue_id))
+                        .style(ds::modern_scrollbar)
                         .height(Length::Fill),
                 )
                 .width(Length::Fill)
@@ -1839,6 +1855,7 @@ impl NaxiosApp {
     }
 
     fn view_command_palette(&self) -> Element<'_, Message> {
+        let c = self.colors();
         let q = self.command_query.to_lowercase();
         let mut results = column![].spacing(4);
 
@@ -1846,8 +1863,10 @@ impl NaxiosApp {
             ("Go to Overview", "Project", Message::SelectProjectTab(ProjectTab::Overview)),
             ("Go to Kanban Board", "Project", Message::SelectProjectTab(ProjectTab::Board)),
             ("Go to Issues List", "Project", Message::SelectProjectTab(ProjectTab::Issues)),
+            ("Go to Sprints", "Project", Message::SelectProjectTab(ProjectTab::Sprints)),
             ("Go to Git Workspace", "Git", Message::SelectProjectTab(ProjectTab::Git)),
             ("Go to MCP & Agents", "Workspace", Message::SelectRoute(SidebarRoute::McpAgents)),
+            ("Go to Guide & Documentation", "Workspace", Message::SelectRoute(SidebarRoute::Guide)),
             ("Create new issue", "Action", Message::OpenNewIssue(IssueStatus::Backlog)),
             ("Toggle Light / Dark theme", "Settings", Message::ToggleTheme),
         ];
@@ -1858,9 +1877,9 @@ impl NaxiosApp {
                 results = results.push(
                     button(
                         row![
-                            text(label).size(13).color(palette::TEXT_PRIMARY),
+                            text(label).size(13).color(c.text_primary),
                             horizontal_space(),
-                            text(cat).size(12).color(palette::TEXT_MUTED),
+                            text(cat).size(12).color(c.text_muted),
                         ]
                         .align_y(Alignment::Center),
                     )
@@ -1883,12 +1902,12 @@ impl NaxiosApp {
                             text(&issue.id)
                                 .size(12)
                                 .font(Font::MONOSPACE)
-                                .color(palette::TEXT_MUTED),
-                            text(&issue.title).size(13).color(palette::TEXT_PRIMARY),
+                                .color(c.text_muted),
+                            text(&issue.title).size(13).color(c.text_primary),
                             horizontal_space(),
                             text(issue.status.label())
                                 .size(12)
-                                .color(palette::TEXT_MUTED),
+                                .color(c.text_muted),
                         ]
                         .spacing(12)
                         .align_y(Alignment::Center),
@@ -1909,14 +1928,16 @@ impl NaxiosApp {
                         .padding(10)
                         .size(14)
                         .style(ds::input_style),
-                    button(text("Esc").size(12).color(palette::TEXT_MUTED))
+                    button(text("Esc").size(12).color(c.text_muted))
                         .padding([6, 10])
                         .style(ds::secondary_button)
                         .on_press(Message::CloseModals),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center),
-                scrollable(results).height(Length::Fixed(300.0)),
+                scrollable(results)
+                    .style(ds::modern_scrollbar)
+                    .height(Length::Fixed(300.0)),
             ]
             .spacing(12),
         )
@@ -1937,6 +1958,7 @@ impl NaxiosApp {
     }
 
     fn view_new_issue_modal(&self) -> Element<'_, Message> {
+        let c = self.colors();
         let mut prio_row = row![].spacing(8);
         for p in Priority::ALL {
             let active = self.new_issue_priority == p;
@@ -1958,9 +1980,9 @@ impl NaxiosApp {
                     text("New issue")
                         .size(18)
                         .font(bold_font())
-                        .color(palette::TEXT_PRIMARY),
+                        .color(c.text_primary),
                     horizontal_space(),
-                    button(text("✕").size(13))
+                    button(text("✕").size(13).color(c.text_muted))
                         .padding([4, 8])
                         .style(ds::ghost_button)
                         .on_press(Message::CloseModals),
@@ -1978,13 +2000,13 @@ impl NaxiosApp {
                     .style(ds::input_style),
                 row![
                     column![
-                        text("Priority").size(12).color(palette::TEXT_MUTED),
+                        text("Priority").size(12).color(c.text_muted),
                         prio_row,
                     ]
                     .spacing(6),
                     horizontal_space(),
                     column![
-                        text("Estimate (h)").size(12).color(palette::TEXT_MUTED),
+                        text("Estimate (h)").size(12).color(c.text_muted),
                         text_input("4", &self.new_issue_hours)
                             .on_input(Message::NewIssueHoursChanged)
                             .width(72)
@@ -2014,26 +2036,29 @@ impl NaxiosApp {
         .padding(20)
         .style(ds::glass_modal_style);
 
-        // Anchor at bottom-center without a full-screen dark backdrop so the live page is clearly visible!
         container(modal)
             .width(Length::Fill)
             .height(Length::Fill)
-            .padding([24, 32])
             .align_x(Alignment::Center)
-            .align_y(Alignment::End)
+            .align_y(Alignment::Center)
+            .style(|_| iced::widget::container::Style {
+                background: Some(iced::Background::Color(palette::MODAL_BACKDROP)),
+                ..Default::default()
+            })
             .into()
     }
 
     fn view_new_project_modal(&self) -> Element<'_, Message> {
+        let c = self.colors();
         let modal = container(
             column![
                 row![
                     text("New project")
                         .size(18)
                         .font(bold_font())
-                        .color(palette::TEXT_PRIMARY),
+                        .color(c.text_primary),
                     horizontal_space(),
-                    button(text("✕").size(13))
+                    button(text("✕").size(13).color(c.text_muted))
                         .padding([4, 8])
                         .style(ds::ghost_button)
                         .on_press(Message::CloseModals),

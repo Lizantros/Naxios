@@ -1,17 +1,20 @@
 use iced::widget::{button, column, container, horizontal_space, row, text, text_input};
 use iced::{Alignment, Element, Font, Length};
 use naxios_core::IssueStatus;
-use naxios_design::{self as ds, icons, palette};
+use naxios_design::{self as ds, icons};
 
 use crate::views::board::priority_color;
 use crate::views::overview::status_indicator;
 use crate::{bold_font, Message, NaxiosApp, ProjectTab};
 
 pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'a, Message> {
+    let c = app.colors();
     let Some(issue) = app.issues.iter().find(|i| i.id == issue_id) else {
         return container(
             column![
-                text(format!("Issue {issue_id} not found")).size(16),
+                text(format!("Issue {issue_id} not found"))
+                    .size(16)
+                    .color(c.text_primary),
                 button(text("← Back to issues").size(13))
                     .padding([8, 14])
                     .style(ds::secondary_button)
@@ -24,16 +27,16 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
         .into();
     };
 
-    let (dot, dot_color) = status_indicator(issue.status);
-    let prio_color = priority_color(issue.priority);
+    let (dot, dot_color) = status_indicator(issue.status, c);
+    let prio_color = priority_color(issue.priority, c);
 
     let breadcrumb = button(
         row![
             text("All issues")
                 .size(13)
                 .font(bold_font())
-                .color(palette::TEXT_SECONDARY),
-            icons::icon(icons::CHEVRON_RIGHT, 13.0, palette::TEXT_MUTED),
+                .color(c.text_secondary),
+            icons::icon(icons::CHEVRON_RIGHT, 13.0, c.text_muted),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
@@ -42,45 +45,39 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
     .style(ds::ghost_button)
     .on_press(Message::CloseIssueDetail);
 
-    // Quick status switcher row
     let mut status_pills = row![].spacing(6);
     for st in IssueStatus::ALL {
         let active = issue.status == st;
         status_pills = status_pills.push(
-            button(text(st.label()).size(11).color(if active {
-                palette::LIME_TEXT
-            } else {
-                palette::TEXT_SECONDARY
-            }))
-            .padding([4, 9])
-            .style(if active {
-                ds::primary_button
-            } else {
-                ds::secondary_button
-            })
-            .on_press(Message::MoveIssue(issue.id.clone(), st)),
+            button(text(st.label()).size(11))
+                .padding([5, 11])
+                .style(if active {
+                    ds::primary_button
+                } else {
+                    ds::secondary_button
+                })
+                .on_press(Message::MoveIssue(issue.id.clone(), st)),
         );
     }
 
-    // Acceptance criteria
-    let completed = issue.criteria.iter().filter(|c| c.completed).count();
+    // Acceptance criteria with crisp Lucide SVG CHECK icons
+    let completed = issue.criteria.iter().filter(|cr| cr.completed).count();
     let total = issue.criteria.len();
     let mut criteria_col = column![
         row![
             text("Acceptance criteria")
                 .size(14)
                 .font(bold_font())
-                .color(palette::TEXT_PRIMARY),
+                .color(c.text_primary),
             horizontal_space(),
             text(format!("{completed} of {total} complete"))
                 .size(12)
-                .color(palette::TEXT_MUTED),
+                .color(c.text_muted),
         ]
         .align_y(Alignment::Center),
     ]
     .spacing(6);
 
-    let c = app.colors();
     if issue.criteria.is_empty() {
         criteria_col = criteria_col.push(
             text("No acceptance criteria defined yet.")
@@ -115,15 +112,9 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
                     .align_y(Alignment::Center),
                 )
                 .width(Length::Fill)
-                .padding([10, 4])
+                .padding([9, 8])
                 .style(ds::row_button(false))
                 .on_press(Message::ToggleCriterion(issue.id.clone(), crit.id.clone())),
-            );
-            criteria_col = criteria_col.push(
-                container(horizontal_space())
-                    .height(1)
-                    .width(Length::Fill)
-                    .style(ds::divider_style),
             );
         }
     }
@@ -141,36 +132,32 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
                 .on_press(Message::AddCriterion(issue.id.clone())),
         ]
         .spacing(8)
-        .padding([8, 0])
+        .padding([6, 0])
         .align_y(Alignment::Center),
     );
 
-    // Related code card
-    let branch_label = issue
-        .branch
-        .as_deref()
-        .unwrap_or(&app.repo_status.branch);
+    let branch_label = issue.branch.as_deref().unwrap_or(&app.repo_status.branch);
     let related_code = container(
         column![
             text("Related code")
                 .size(14)
                 .font(bold_font())
-                .color(palette::TEXT_PRIMARY),
+                .color(c.text_primary),
             row![
-                icons::icon(icons::GIT_BRANCH, 13.0, palette::TEXT_MUTED),
+                icons::icon(icons::GIT_BRANCH, 13.0, c.text_muted),
                 text(branch_label)
                     .size(12)
                     .font(Font::MONOSPACE)
-                    .color(palette::TEXT_SECONDARY),
+                    .color(c.text_secondary),
                 text(format!("{} changed files", app.repo_status.files.len()))
                     .size(12)
-                    .color(palette::TEXT_MUTED),
+                    .color(c.text_muted),
                 horizontal_space(),
                 button(
                     text("View diff  →")
                         .size(13)
                         .font(bold_font())
-                        .color(palette::LIME)
+                        .color(c.info_purple)
                 )
                 .padding([2, 0])
                 .style(ds::link_lime_button)
@@ -179,7 +166,7 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
             .spacing(14)
             .align_y(Alignment::Center),
         ]
-        .spacing(12),
+        .spacing(10),
     )
     .padding(16)
     .width(Length::Fill)
@@ -188,7 +175,10 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
     let title_and_desc: Element<'_, Message> = if app.editing_issue {
         container(
             column![
-                text("Edit issue").size(13).font(bold_font()).color(palette::LIME),
+                text("Edit issue")
+                    .size(13)
+                    .font(bold_font())
+                    .color(c.info_purple),
                 text_input("Title", &app.edit_title)
                     .on_input(Message::EditTitleChanged)
                     .padding(10)
@@ -200,7 +190,7 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
                     .size(13)
                     .style(ds::input_style),
                 row![
-                    text("Estimate (h):").size(12).color(palette::TEXT_MUTED),
+                    text("Estimate (h):").size(12).color(c.text_muted),
                     text_input("4", &app.edit_hours)
                         .on_input(Message::EditHoursChanged)
                         .width(64)
@@ -232,17 +222,17 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
                 text(&issue.id)
                     .size(12)
                     .font(Font::MONOSPACE)
-                    .color(palette::TEXT_MUTED),
+                    .color(c.text_muted),
                 text(&issue.title)
                     .size(28)
                     .font(bold_font())
-                    .color(palette::TEXT_PRIMARY),
+                    .color(c.text_primary),
                 row![
                     row![
                         text(dot).size(12).color(dot_color),
                         text(issue.status.label())
                             .size(13)
-                            .color(palette::TEXT_SECONDARY),
+                            .color(c.text_secondary),
                     ]
                     .spacing(6)
                     .align_y(Alignment::Center),
@@ -259,33 +249,28 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
             ]
             .spacing(6),
             status_pills,
-            container(horizontal_space())
-                .height(1)
-                .width(Length::Fill)
-                .style(ds::divider_style),
             column![
                 text("Description")
                     .size(14)
                     .font(bold_font())
-                    .color(palette::TEXT_PRIMARY),
+                    .color(c.text_primary),
                 text(&issue.description)
                     .size(13)
-                    .color(palette::TEXT_SECONDARY),
+                    .color(c.text_secondary),
             ]
             .spacing(8),
         ]
-        .spacing(18)
+        .spacing(16)
         .into()
     };
 
-    // Labels row + inline add
     let mut labels_row = row![].spacing(6).align_y(Alignment::Center);
     for lbl in &issue.labels {
         labels_row = labels_row.push(
             button(
                 row![
-                    text(lbl).size(11).color(palette::INFO_PURPLE),
-                    text("×").size(11).color(palette::TEXT_MUTED),
+                    text(lbl).size(11).color(c.info_purple),
+                    text("×").size(11).color(c.text_muted),
                 ]
                 .spacing(4)
                 .align_y(Alignment::Center),
@@ -300,7 +285,7 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
         text("Labels")
             .size(13)
             .font(bold_font())
-            .color(palette::TEXT_PRIMARY),
+            .color(c.text_primary),
         labels_row,
         row![
             text_input("Add label (e.g. api, bug, ux)...", &app.new_label_input)
@@ -318,12 +303,11 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
     ]
     .spacing(8);
 
-    // Comments thread + composer
     let mut comments_col = column![
         text(format!("Comments ({})", app.issue_comments.len()))
             .size(14)
             .font(bold_font())
-            .color(palette::TEXT_PRIMARY),
+            .color(c.text_primary),
     ]
     .spacing(8);
 
@@ -335,14 +319,14 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
                         text(&cm.author)
                             .size(12)
                             .font(bold_font())
-                            .color(palette::TEXT_PRIMARY),
+                            .color(c.text_primary),
                         horizontal_space(),
                         text(&cm.created_at)
                             .size(11)
                             .font(Font::MONOSPACE)
-                            .color(palette::TEXT_MUTED),
+                            .color(c.text_muted),
                     ],
-                    text(&cm.body).size(13).color(palette::TEXT_SECONDARY),
+                    text(&cm.body).size(13).color(c.text_secondary),
                 ]
                 .spacing(4),
             )
@@ -379,7 +363,6 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
     .spacing(20)
     .width(Length::FillPortion(7));
 
-    // Right column: Properties card matching Figma 05 · Issue detail
     let repo_slug = app
         .active_project()
         .map(|p| p.slug.as_str())
@@ -394,29 +377,14 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
             text("Properties")
                 .size(15)
                 .font(bold_font())
-                .color(palette::TEXT_PRIMARY),
-            prop_row("Assignee", &issue.assignee, palette::TEXT_PRIMARY, false),
-            prop_row("Priority", issue.priority.label(), prio_color, false),
-            prop_row(
-                "Estimate",
-                &format!("{} hours", issue.estimate_hours),
-                palette::TEXT_PRIMARY,
-                false
-            ),
-            prop_row(
-                "Difficulty",
-                issue.difficulty.label(),
-                palette::TEXT_PRIMARY,
-                false
-            ),
-            prop_row("Sprint", sprint_name, palette::TEXT_PRIMARY, false),
-            prop_row(
-                "Epic",
-                issue.epic.as_deref().unwrap_or("None"),
-                palette::TEXT_PRIMARY,
-                false
-            ),
-            prop_row("Repository", repo_slug, palette::TEXT_SECONDARY, true),
+                .color(c.text_primary),
+            prop_row("Assignee", &issue.assignee, c.text_primary, c.text_muted, false),
+            prop_row("Priority", issue.priority.label(), prio_color, c.text_muted, false),
+            prop_row("Estimate", &format!("{} hours", issue.estimate_hours), c.text_primary, c.text_muted, false),
+            prop_row("Difficulty", issue.difficulty.label(), c.text_primary, c.text_muted, false),
+            prop_row("Sprint", sprint_name, c.text_primary, c.text_muted, false),
+            prop_row("Epic", issue.epic.as_deref().unwrap_or("None"), c.text_primary, c.text_muted, false),
+            prop_row("Repository", repo_slug, c.text_secondary, c.text_muted, true),
             prop_row(
                 "GitHub",
                 &issue
@@ -428,20 +396,12 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
                 } else {
                     c.text_muted
                 },
+                c.text_muted,
                 true
             ),
-            prop_row(
-                "Agent",
-                issue.agent.as_deref().unwrap_or("Unassigned"),
-                palette::TEXT_PRIMARY,
-                false
-            ),
-            container(horizontal_space())
-                .height(1)
-                .width(Length::Fill)
-                .style(ds::divider_style),
+            prop_row("Agent", issue.agent.as_deref().unwrap_or("Unassigned"), c.text_primary, c.text_muted, false),
             container(
-                button(text("Delete issue").size(12).color(palette::DANGER))
+                button(text("Delete issue").size(12).color(c.danger))
                     .padding([8, 14])
                     .width(Length::Fill)
                     .style(ds::secondary_button)
@@ -449,30 +409,30 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
             )
             .padding([12, 0]),
         ]
-        .spacing(2),
+        .spacing(6),
     )
-    .padding(18)
+    .padding(20)
     .width(Length::FillPortion(3))
     .style(ds::card_style);
 
     row![left_col, props_card]
-        .spacing(32)
+        .spacing(28)
         .align_y(Alignment::Start)
         .into()
 }
 
 /// Distraction-free Focus Mode for the active issue.
 pub fn view_focus_mode<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'a, Message> {
+    let c = app.colors();
     let Some(issue) = app.issues.iter().find(|i| i.id == issue_id) else {
         return button(text("Exit Focus Mode"))
             .on_press(Message::ToggleFocusMode)
             .into();
     };
 
-    let completed = issue.criteria.iter().filter(|c| c.completed).count();
+    let completed = issue.criteria.iter().filter(|cr| cr.completed).count();
     let total = issue.criteria.len();
 
-    let c = app.colors();
     let mut criteria_list = column![].spacing(6);
     for crit in &issue.criteria {
         let check_box: Element<'_, Message> = if crit.completed {
@@ -513,11 +473,11 @@ pub fn view_focus_mode<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'a,
         column![
             row![
                 row![
-                    icons::icon(icons::TARGET, 16.0, palette::LIME),
+                    icons::icon(icons::TARGET, 16.0, c.info_purple),
                     text("FOCUS MODE")
                         .size(11)
                         .font(Font::MONOSPACE)
-                        .color(palette::LIME),
+                        .color(c.info_purple),
                 ]
                 .spacing(8)
                 .align_y(Alignment::Center),
@@ -532,14 +492,14 @@ pub fn view_focus_mode<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'a,
                 text(&issue.id)
                     .size(13)
                     .font(Font::MONOSPACE)
-                    .color(palette::TEXT_MUTED),
+                    .color(c.text_muted),
                 text(&issue.title)
-                    .size(32)
+                    .size(30)
                     .font(bold_font())
-                    .color(palette::TEXT_PRIMARY),
+                    .color(c.text_primary),
                 text(&issue.description)
                     .size(14)
-                    .color(palette::TEXT_SECONDARY),
+                    .color(c.text_secondary),
             ]
             .spacing(8),
             container(
@@ -548,12 +508,12 @@ pub fn view_focus_mode<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'a,
                         text("Acceptance criteria")
                             .size(14)
                             .font(bold_font())
-                            .color(palette::TEXT_PRIMARY),
+                            .color(c.text_primary),
                         horizontal_space(),
                         text(format!("{completed} / {total}"))
                             .size(12)
                             .font(Font::MONOSPACE)
-                            .color(palette::LIME),
+                            .color(c.info_purple),
                     ],
                     criteria_list,
                 ]
@@ -564,14 +524,14 @@ pub fn view_focus_mode<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'a,
             .style(ds::card_style),
             container(
                 row![
-                    icons::icon(icons::GIT_BRANCH, 14.0, palette::LIME),
+                    icons::icon(icons::GIT_BRANCH, 14.0, c.info_purple),
                     text(branch_label)
                         .size(13)
                         .font(Font::MONOSPACE)
-                        .color(palette::TEXT_PRIMARY),
+                        .color(c.text_primary),
                     text(format!("· {} changed files", app.repo_status.files.len()))
                         .size(12)
-                        .color(palette::TEXT_MUTED),
+                        .color(c.text_muted),
                     horizontal_space(),
                     button(text("Mark Done").size(12).font(bold_font()))
                         .padding([8, 16])
@@ -597,6 +557,7 @@ fn prop_row<'a>(
     label: &'a str,
     value: &str,
     value_color: iced::Color,
+    label_color: iced::Color,
     mono: bool,
 ) -> Element<'a, Message> {
     let val_text = text(value.to_string())
@@ -604,17 +565,11 @@ fn prop_row<'a>(
         .font(if mono { Font::MONOSPACE } else { bold_font() })
         .color(value_color);
 
-    column![
-        container(horizontal_space())
-            .height(1)
-            .width(Length::Fill)
-            .style(ds::divider_style),
-        row![
-            container(text(label).size(12).color(palette::TEXT_MUTED)).width(104),
-            val_text,
-        ]
-        .padding([10, 0])
-        .align_y(Alignment::Center),
+    row![
+        container(text(label).size(12).color(label_color)).width(96),
+        val_text,
     ]
+    .padding([6, 0])
+    .align_y(Alignment::Center)
     .into()
 }

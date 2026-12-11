@@ -1,7 +1,7 @@
 use iced::widget::{button, column, container, horizontal_space, row, scrollable, text, text_input};
 use iced::{Alignment, Element, Font, Length};
 use naxios_core::CheckStatus;
-use naxios_design::{self as ds, icons, palette};
+use naxios_design::{self as ds, icons};
 use naxios_git::{ConflictResolution, DiffLineKind, FileChangeKind};
 
 use crate::{bold_font, GitSubTab, Message, NaxiosApp};
@@ -60,23 +60,22 @@ pub fn view_git_workspace(app: &NaxiosApp) -> Element<'_, Message> {
 }
 
 fn view_changes_tab(app: &NaxiosApp) -> Element<'_, Message> {
+    let c = app.colors();
     let unstaged = app.repo_status.unstaged_files();
     let staged = app.repo_status.staged_files();
 
-    // Header row: Changes | branch pill | local changes indicator | remote
     let header = row![
         text("Changes")
-            .size(22)
+            .size(20)
             .font(bold_font())
-            .color(palette::TEXT_PRIMARY),
+            .color(c.text_primary),
         container(
             row![
-                icons::icon(icons::GIT_BRANCH, 13.0, palette::TEXT_MUTED),
+                icons::icon(icons::GIT_BRANCH, 13.0, c.text_muted),
                 text(&app.repo_status.branch)
                     .size(12)
                     .font(Font::MONOSPACE)
-                    .color(palette::TEXT_PRIMARY),
-                icons::icon(icons::CHEVRON_DOWN, 13.0, palette::TEXT_MUTED),
+                    .color(c.text_primary),
             ]
             .spacing(8)
             .align_y(Alignment::Center)
@@ -84,10 +83,10 @@ fn view_changes_tab(app: &NaxiosApp) -> Element<'_, Message> {
         .padding([7, 12])
         .style(ds::elevated_box_style),
         row![
-            text("●").size(9).color(palette::WARNING),
+            text("●").size(9).color(c.warning),
             text(format!("{} local changes", app.repo_status.files.len()))
                 .size(12)
-                .color(palette::WARNING),
+                .color(c.warning),
         ]
         .spacing(6)
         .align_y(Alignment::Center),
@@ -95,57 +94,52 @@ fn view_changes_tab(app: &NaxiosApp) -> Element<'_, Message> {
         text(&app.repo_status.remote)
             .size(12)
             .font(Font::MONOSPACE)
-            .color(palette::TEXT_MUTED),
+            .color(c.text_muted),
     ]
     .spacing(16)
     .align_y(Alignment::Center);
 
-    // Left panel: Changed files & Staged
     let mut changed_col = column![
         row![
             text("Changed files")
                 .size(13)
                 .font(bold_font())
-                .color(palette::TEXT_PRIMARY),
+                .color(c.text_primary),
             horizontal_space(),
             text(unstaged.len().to_string())
                 .size(12)
                 .font(Font::MONOSPACE)
-                .color(palette::TEXT_MUTED),
+                .color(c.text_muted),
         ]
         .padding([4, 4])
         .align_y(Alignment::Center),
-        container(horizontal_space())
-            .height(1)
-            .width(Length::Fill)
-            .style(ds::divider_style),
     ]
     .spacing(4);
 
     if unstaged.is_empty() {
         changed_col = changed_col.push(
-            container(text("No unstaged changes").size(12).color(palette::TEXT_MUTED))
+            container(text("No unstaged changes").size(12).color(c.text_muted))
                 .padding([8, 6]),
         );
     } else {
         for f in unstaged {
             let selected = app.selected_diff_file.as_deref() == Some(f.path.as_str());
             let code_color = match f.kind {
-                FileChangeKind::Added | FileChangeKind::Untracked => palette::SUCCESS,
-                FileChangeKind::Deleted => palette::DANGER,
-                _ => palette::WARNING,
+                FileChangeKind::Added | FileChangeKind::Untracked => c.success,
+                FileChangeKind::Deleted => c.danger,
+                _ => c.warning,
             };
             changed_col = changed_col.push(
                 row![
                     button(
                         row![
-                            icons::icon(icons::FILE, 13.0, palette::TEXT_MUTED),
+                            icons::icon(icons::FILE, 13.0, c.text_muted),
                             column![
                                 text(&f.file_name)
                                     .size(13)
                                     .font(bold_font())
-                                    .color(palette::TEXT_PRIMARY),
-                                text(&f.dir_name).size(11).color(palette::TEXT_MUTED),
+                                    .color(c.text_primary),
+                                text(&f.dir_name).size(11).color(c.text_muted),
                             ]
                             .spacing(2),
                             horizontal_space(),
@@ -161,7 +155,7 @@ fn view_changes_tab(app: &NaxiosApp) -> Element<'_, Message> {
                     .padding([8, 10])
                     .style(ds::row_button(selected))
                     .on_press(Message::SelectDiffFile(f.path.clone(), false)),
-                    button(text("+").size(12).color(palette::TEXT_MUTED))
+                    button(text("+").size(12).color(c.text_muted))
                         .padding([4, 7])
                         .style(ds::ghost_button)
                         .on_press(Message::StageFile(f.path.clone())),
@@ -173,19 +167,15 @@ fn view_changes_tab(app: &NaxiosApp) -> Element<'_, Message> {
     }
 
     let mut staged_col = column![
-        container(horizontal_space())
-            .height(1)
-            .width(Length::Fill)
-            .style(ds::divider_style),
         row![
             text("Staged")
                 .size(13)
                 .font(bold_font())
-                .color(palette::TEXT_SECONDARY),
+                .color(c.text_secondary),
             horizontal_space(),
             text(format!("{} files", staged.len()))
                 .size(12)
-                .color(palette::TEXT_MUTED),
+                .color(c.text_muted),
         ]
         .padding([8, 4])
         .align_y(Alignment::Center),
@@ -197,11 +187,11 @@ fn view_changes_tab(app: &NaxiosApp) -> Element<'_, Message> {
             row![
                 button(
                     row![
-                        icons::icon(icons::FILE, 13.0, palette::SUCCESS),
+                        icons::icon(icons::FILE, 13.0, c.success),
                         text(&f.file_name)
                             .size(12)
                             .font(Font::MONOSPACE)
-                            .color(palette::TEXT_PRIMARY),
+                            .color(c.text_primary),
                     ]
                     .spacing(8)
                 )
@@ -209,7 +199,7 @@ fn view_changes_tab(app: &NaxiosApp) -> Element<'_, Message> {
                 .padding([6, 8])
                 .style(ds::row_button(false))
                 .on_press(Message::SelectDiffFile(f.path.clone(), true)),
-                button(text("−").size(12).color(palette::TEXT_MUTED))
+                button(text("−").size(12).color(c.text_muted))
                     .padding([4, 7])
                     .style(ds::ghost_button)
                     .on_press(Message::UnstageFile(f.path.clone())),
@@ -219,19 +209,18 @@ fn view_changes_tab(app: &NaxiosApp) -> Element<'_, Message> {
         );
     }
 
-    let files_card = container(column![changed_col, staged_col].spacing(12))
-        .padding(14)
+    let files_card = container(column![changed_col, staged_col].spacing(14))
+        .padding(16)
         .width(Length::FillPortion(3))
         .style(ds::card_style);
 
-    // Right panel: Unified diff viewer matching Figma 03 · Git workspace
     let mut diff_lines = column![].spacing(0);
     if app.current_diff.lines.is_empty() {
         diff_lines = diff_lines.push(
             container(
                 text("No diff lines to display for the selected file.")
                     .size(13)
-                    .color(palette::TEXT_MUTED),
+                    .color(c.text_muted),
             )
             .padding(20),
         );
@@ -242,7 +231,7 @@ fn view_changes_tab(app: &NaxiosApp) -> Element<'_, Message> {
                     text(&line.content)
                         .size(12)
                         .font(Font::MONOSPACE)
-                        .color(palette::INFO_BLUE),
+                        .color(c.info_blue),
                 )
                 .width(Length::Fill)
                 .padding([7, 14])
@@ -252,24 +241,17 @@ fn view_changes_tab(app: &NaxiosApp) -> Element<'_, Message> {
                     row![
                         container(text("").size(12).font(Font::MONOSPACE)).width(32),
                         container(
-                            text(
-                                line.new_line
-                                    .map(|n| n.to_string())
-                                    .unwrap_or_default()
-                            )
-                            .size(12)
-                            .font(Font::MONOSPACE)
-                            .color(palette::TEXT_MUTED)
+                            text(line.new_line.map(|n| n.to_string()).unwrap_or_default())
+                                .size(12)
+                                .font(Font::MONOSPACE)
+                                .color(c.text_muted)
                         )
                         .width(36),
-                        text("+")
-                            .size(12)
-                            .font(Font::MONOSPACE)
-                            .color(palette::SUCCESS),
+                        text("+").size(12).font(Font::MONOSPACE).color(c.success),
                         text(&line.content)
                             .size(12)
                             .font(Font::MONOSPACE)
-                            .color(palette::TEXT_PRIMARY),
+                            .color(c.text_primary),
                     ]
                     .spacing(10),
                 )
@@ -280,25 +262,18 @@ fn view_changes_tab(app: &NaxiosApp) -> Element<'_, Message> {
                 DiffLineKind::Deletion => container(
                     row![
                         container(
-                            text(
-                                line.old_line
-                                    .map(|n| n.to_string())
-                                    .unwrap_or_default()
-                            )
-                            .size(12)
-                            .font(Font::MONOSPACE)
-                            .color(palette::TEXT_MUTED)
+                            text(line.old_line.map(|n| n.to_string()).unwrap_or_default())
+                                .size(12)
+                                .font(Font::MONOSPACE)
+                                .color(c.text_muted)
                         )
                         .width(32),
                         container(text("").size(12).font(Font::MONOSPACE)).width(36),
-                        text("-")
-                            .size(12)
-                            .font(Font::MONOSPACE)
-                            .color(palette::DANGER),
+                        text("-").size(12).font(Font::MONOSPACE).color(c.danger),
                         text(&line.content)
                             .size(12)
                             .font(Font::MONOSPACE)
-                            .color(palette::TEXT_PRIMARY),
+                            .color(c.text_primary),
                     ]
                     .spacing(10),
                 )
@@ -309,32 +284,24 @@ fn view_changes_tab(app: &NaxiosApp) -> Element<'_, Message> {
                 DiffLineKind::Context => container(
                     row![
                         container(
-                            text(
-                                line.old_line
-                                    .map(|n| n.to_string())
-                                    .unwrap_or_default()
-                            )
-                            .size(12)
-                            .font(Font::MONOSPACE)
-                            .color(palette::TEXT_MUTED)
+                            text(line.old_line.map(|n| n.to_string()).unwrap_or_default())
+                                .size(12)
+                                .font(Font::MONOSPACE)
+                                .color(c.text_muted)
                         )
                         .width(32),
                         container(
-                            text(
-                                line.new_line
-                                    .map(|n| n.to_string())
-                                    .unwrap_or_default()
-                            )
-                            .size(12)
-                            .font(Font::MONOSPACE)
-                            .color(palette::TEXT_MUTED)
+                            text(line.new_line.map(|n| n.to_string()).unwrap_or_default())
+                                .size(12)
+                                .font(Font::MONOSPACE)
+                                .color(c.text_muted)
                         )
                         .width(36),
                         text(" ").size(12).font(Font::MONOSPACE),
                         text(&line.content)
                             .size(12)
                             .font(Font::MONOSPACE)
-                            .color(palette::TEXT_SECONDARY),
+                            .color(c.text_secondary),
                     ]
                     .spacing(10),
                 )
@@ -352,26 +319,23 @@ fn view_changes_tab(app: &NaxiosApp) -> Element<'_, Message> {
                 text(&app.current_diff.path)
                     .size(13)
                     .font(bold_font())
-                    .color(palette::TEXT_PRIMARY),
+                    .color(c.text_primary),
                 horizontal_space(),
                 text(format!("+{} additions", app.current_diff.additions))
                     .size(12)
                     .font(Font::MONOSPACE)
-                    .color(palette::SUCCESS),
+                    .color(c.success),
             ]
             .padding([12, 16])
             .align_y(Alignment::Center),
-            container(horizontal_space())
-                .height(1)
-                .width(Length::Fill)
-                .style(ds::divider_style),
-            scrollable(diff_lines).height(Length::Fixed(310.0)),
+            scrollable(diff_lines)
+                .style(ds::modern_scrollbar)
+                .height(Length::Fixed(310.0)),
         ],
     )
     .width(Length::FillPortion(7))
     .style(ds::card_style);
 
-    // Suggested commit banner matching Figma 03 · Git workspace
     let suggested_msg = app
         .repo_status
         .suggestion
@@ -391,19 +355,19 @@ fn view_changes_tab(app: &NaxiosApp) -> Element<'_, Message> {
             row![
                 column![
                     row![
-                        icons::icon(icons::GIT_COMMIT, 14.0, palette::LIME),
+                        icons::icon(icons::GIT_COMMIT, 14.0, c.info_purple),
                         text("Suggested commit")
                             .size(13)
                             .font(bold_font())
-                            .color(palette::TEXT_PRIMARY),
+                            .color(c.text_primary),
                     ]
                     .spacing(8)
                     .align_y(Alignment::Center),
                     text(suggested_msg)
                         .size(13)
                         .font(Font::MONOSPACE)
-                        .color(palette::TEXT_SECONDARY),
-                    text(suggested_meta).size(12).color(palette::TEXT_MUTED),
+                        .color(c.text_secondary),
+                    text(suggested_meta).size(12).color(c.text_muted),
                 ]
                 .spacing(6),
                 horizontal_space(),
@@ -433,7 +397,6 @@ fn view_changes_tab(app: &NaxiosApp) -> Element<'_, Message> {
     .width(Length::Fill)
     .style(ds::card_style);
 
-    // Local repo connector bar
     let repo_bar = container(
         row![
             text(if app.using_real_repo {
@@ -442,15 +405,12 @@ fn view_changes_tab(app: &NaxiosApp) -> Element<'_, Message> {
                 "Attach local Git repo:"
             })
             .size(12)
-            .color(palette::TEXT_MUTED),
-            text_input(
-                "C:\\path\\to\\local\\git\\repo",
-                &app.repo_path_input
-            )
-            .on_input(Message::RepoPathChanged)
-            .padding(7)
-            .size(12)
-            .style(ds::input_style),
+            .color(c.text_muted),
+            text_input("C:\\path\\to\\local\\git\\repo", &app.repo_path_input)
+                .on_input(Message::RepoPathChanged)
+                .padding(7)
+                .size(12)
+                .style(ds::input_style),
             button(text("Connect").size(12).font(bold_font()))
                 .padding([7, 14])
                 .style(ds::secondary_button)
@@ -463,7 +423,7 @@ fn view_changes_tab(app: &NaxiosApp) -> Element<'_, Message> {
         .spacing(10)
         .align_y(Alignment::Center),
     )
-    .padding([10, 14])
+    .padding([12, 16])
     .width(Length::Fill)
     .style(ds::card_style);
 
@@ -477,7 +437,7 @@ fn view_changes_tab(app: &NaxiosApp) -> Element<'_, Message> {
 
     if let Some(toast) = &app.git_toast {
         content = content.push(
-            container(text(toast).size(12).color(palette::LIME))
+            container(text(toast).size(12).color(c.text_primary))
                 .padding([8, 12])
                 .style(ds::elevated_box_style),
         );

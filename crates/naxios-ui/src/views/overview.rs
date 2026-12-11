@@ -1,9 +1,10 @@
-use iced::widget::{button, column, container, horizontal_space, row, text, vertical_space};
+use iced::widget::{button, column, container, horizontal_space, row, stack, text, vertical_space};
 use iced::{Alignment, Element, Font, Length};
 use naxios_core::{IssueStatus, Strings};
 use naxios_design::{self as ds, icons};
 use naxios_git::FileChangeKind;
 
+use crate::views::ring::view_sprint_ring;
 use crate::{bold_font, Message, NaxiosApp, ProjectTab, SidebarRoute};
 
 /// Balanced, high-contrast Spatial Liquid Glass Overview (8px grid):
@@ -38,11 +39,20 @@ pub fn view_overview<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message
         .filter(|i| i.status == IssueStatus::InProgress)
         .collect();
 
-    // ---- Left Column: Hero Frosted Circular Medallion ----
-    let medallion_inner = container(
+    // ---- Left Column: Animated 60fps Canvas Sprint Progress Ring ----
+    let target_ratio = if total_issues == 0 {
+        0.0
+    } else {
+        done_issues as f32 / total_issues as f32
+    };
+    let eased = 1.0 - (1.0 - app.anim_t).powi(3);
+    let animated_ratio = target_ratio * eased;
+    let animated_pct = (pct as f32 * eased).round() as usize;
+
+    let ring_overlay = container(
         column![
-            text(format!("{pct}%"))
-                .size(54)
+            text(format!("{animated_pct}%"))
+                .size(50)
                 .font(bold_font())
                 .color(c.text_primary),
             text(s.sprint_health)
@@ -56,21 +66,15 @@ pub fn view_overview<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message
         .spacing(4)
         .align_x(Alignment::Center),
     )
-    .width(208)
-    .height(208)
+    .width(248)
+    .height(248)
     .align_x(Alignment::Center)
-    .align_y(Alignment::Center)
-    .style(ds::hero_medallion_inner_style);
+    .align_y(Alignment::Center);
 
-    let medallion_outer = container(medallion_inner)
-        .width(264)
-        .height(264)
-        .align_x(Alignment::Center)
-        .align_y(Alignment::Center)
-        .style(ds::hero_medallion_outer_style);
+    let animated_medallion = stack![view_sprint_ring(animated_ratio, app.dark_glass), ring_overlay];
 
     let left_hero = column![
-        container(medallion_outer)
+        container(animated_medallion)
             .width(Length::Fill)
             .align_x(Alignment::Center),
         vertical_space().height(24),
@@ -357,8 +361,7 @@ pub fn view_overview<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message
     .into()
 }
 
-pub fn status_indicator(status: IssueStatus) -> (&'static str, iced::Color) {
-    let c = ds::Colors::aurora();
+pub fn status_indicator(status: IssueStatus, c: ds::Colors) -> (&'static str, iced::Color) {
     match status {
         IssueStatus::Backlog => ("•", c.text_muted),
         IssueStatus::Todo => ("•", c.text_secondary),
