@@ -110,6 +110,7 @@ struct AppSnapshot {
     recent_commits: Vec<CommitEntry>,
     pull_requests: Vec<PullRequestSummary>,
     conflicts: Vec<ConflictFile>,
+    branch_committed_files: Vec<String>,
     docs_fr: Vec<DocChapterDto>,
     docs_en: Vec<DocChapterDto>,
     docs_de: Vec<DocChapterDto>,
@@ -219,60 +220,71 @@ impl BackendState {
             .list_checks(&self.active_project_id)
             .unwrap_or_default();
 
-        let (using_real_repo, repo_status, current_diff, recent_commits, pull_requests, conflicts) =
-            if let Some(path) = self.active_repo_path() {
-                if let Ok(st) = GitService::status(&path) {
-                    let chosen = self
-                        .selected_diff_file
-                        .clone()
-                        .filter(|sel| st.files.iter().any(|f| &f.path == sel))
-                        .or_else(|| st.files.first().map(|f| f.path.clone()));
-                    self.selected_diff_file = chosen.clone();
-                    let diff = if let Some(sel) = &chosen {
-                        let staged = st
-                            .files
-                            .iter()
-                            .find(|f| &f.path == sel)
-                            .map(|f| f.staged)
-                            .unwrap_or(false);
-                        GitService::diff_file(&path, sel, staged).unwrap_or(FileDiff {
-                            path: sel.clone(),
-                            additions: 0,
-                            deletions: 0,
-                            lines: vec![],
-                        })
-                    } else {
-                        FileDiff {
-                            path: "Working tree clean".into(),
-                            additions: 0,
-                            deletions: 0,
-                            lines: vec![],
-                        }
-                    };
-                    let commits = GitService::recent_commits(&path, 20).unwrap_or_default();
-                    // Never block every UI click with a network `gh pr list` call;
-                    // use cached_prs (refreshed on demand when opening Git -> Pull Requests).
-                    let prs = self.cached_prs.clone();
-                    let confs = GitService::list_conflicts(&path);
-                    (true, st, diff, commits, prs, confs)
+        let (
+            using_real_repo,
+            repo_status,
+            current_diff,
+            recent_commits,
+            pull_requests,
+            conflicts,
+            branch_committed_files,
+        ) = if let Some(path) = self.active_repo_path() {
+            if let Ok(st) = GitService::status(&path) {
+                let chosen = self
+                    .selected_diff_file
+                    .clone()
+                    .filter(|sel| st.files.iter().any(|f| &f.path == sel))
+                    .or_else(|| st.files.first().map(|f| f.path.clone()));
+                self.selected_diff_file = chosen.clone();
+                let diff = if let Some(sel) = &chosen {
+                    let staged = st
+                        .files
+                        .iter()
+                        .find(|f| &f.path == sel)
+                        .map(|f| f.staged)
+                        .unwrap_or(false);
+                    GitService::diff_file(&path, sel, staged).unwrap_or(FileDiff {
+                        path: sel.clone(),
+                        additions: 0,
+                        deletions: 0,
+                        lines: vec![],
+                    })
                 } else {
-                    empty_git()
-                }
-            } else if self.active_project_id == "proj-pf" {
-                let (st, diff) = GitService::demo_status();
-                self.selected_diff_file = st.files.first().map(|f| f.path.clone());
-                (
-                    false,
-                    st,
-                    diff,
-                    GitService::demo_commits(),
-                    vec![],
-                    vec![],
-                )
+                    FileDiff {
+                        path: "Working tree clean".into(),
+                        additions: 0,
+                        deletions: 0,
+                        lines: vec![],
+                    }
+                };
+                let commits = GitService::recent_commits(&path, 20).unwrap_or_default();
+                let prs = self.cached_prs.clone();
+                let confs = GitService::list_conflicts(&path);
+                let committed = if st.branch != "main" && st.branch != "master" {
+                    GitService::committed_files_on_branch(&path, "main")
+                } else {
+                    vec![]
+                };
+                (true, st, diff, commits, prs, confs, committed)
             } else {
-                self.selected_diff_file = None;
                 empty_git()
-            };
+            }
+        } else if self.active_project_id == "proj-pf" {
+            let (st, diff) = GitService::demo_status();
+            self.selected_diff_file = st.files.first().map(|f| f.path.clone());
+            (
+                false,
+                st,
+                diff,
+                GitService::demo_commits(),
+                vec![],
+                vec![],
+                vec![],
+            )
+        } else {
+            self.selected_diff_file = None;
+            empty_git()
+        };
 
         AppSnapshot {
             projects,
@@ -292,6 +304,7 @@ impl BackendState {
             recent_commits,
             pull_requests,
             conflicts,
+            branch_committed_files,
             docs_fr: map_docs(Language::Fr),
             docs_en: map_docs(Language::En),
             docs_de: map_docs(Language::De),
@@ -309,6 +322,7 @@ fn empty_git() -> (
     Vec<CommitEntry>,
     Vec<PullRequestSummary>,
     Vec<ConflictFile>,
+    Vec<String>,
 ) {
     (
         false,
@@ -327,6 +341,7 @@ fn empty_git() -> (
             deletions: 0,
             lines: vec![],
         },
+        vec![],
         vec![],
         vec![],
         vec![],
@@ -593,6 +608,51 @@ fn delete_issue(
     }
     let snap = state.0.lock().unwrap().snapshot();
     Ok((snap, msg))
+}
+
+#[tauri::command]
+fn move_file_to_issue_branch(
+    state: State<'_, AppState>,
+    file_path: String,
+    issue_id: String,
+) -> Result<(AppSnapshot, String), String> {
+    let mut s = state.0.lock().unwrap();
+    let Some(repo) = s.active_repo_path() else {
+        return Err("No Git repository linked to this project.".into());
+    };
+    let mut issue = s
+        .storage
+        .list_issues(&s.active_project_id)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|i| i.id == issue_id)
+        .ok_or_else(|| format!("Issue {issue_id} not found"))?;
+
+    let branch = match issue.branch.clone() {
+        Some(b) if !b.trim().is_empty() => b,
+        _ => {
+            let key = issue
+                .github_issue_number
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| issue.id.clone());
+            let b = slugify_branch(&key, &issue.title);
+            issue.branch = Some(b.clone());
+            let _ = s.storage.upsert_issue(&issue);
+            b
+        }
+    };
+
+    // Switch to the issue's branch (creating it if needed) while keeping uncommitted changes
+    if GitService::switch_branch(&repo, &branch).is_err() {
+        GitService::create_branch(&repo, &branch).map_err(|e| e.to_string())?;
+    }
+    GitService::stage_file(&repo, &file_path).map_err(|e| e.to_string())?;
+    s.selected_diff_file = Some(file_path.clone());
+    let snap = s.snapshot();
+    Ok((
+        snap,
+        format!("Moved {file_path} onto {branch} and staged it"),
+    ))
 }
 
 #[tauri::command]
@@ -1137,6 +1197,7 @@ fn main() {
             move_issue,
             update_issue,
             delete_issue,
+            move_file_to_issue_branch,
             ship_issue_pr,
             assign_issue_sprint,
             toggle_criterion,

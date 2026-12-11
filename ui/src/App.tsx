@@ -183,6 +183,8 @@ export default function App() {
   const [repoInput, setRepoInput] = useState('')
   const [commitMsg, setCommitMsg] = useState('')
   const [gitLinkedIssueId, setGitLinkedIssueId] = useState<string>('')
+  const [dragGitFile, setDragGitFile] = useState<string | null>(null)
+  const [dragOverTaskId, setDragOverTaskId] = useState<string | null>(null)
   const [deleteConfirmIssue, setDeleteConfirmIssue] = useState<Issue | null>(null)
   const [shippingPr, setShippingPr] = useState(false)
   const [newBranch, setNewBranch] = useState('')
@@ -1557,7 +1559,14 @@ export default function App() {
               </GlassPanel>
 
               {gitTab === 'changes' && (() => {
-                const openIssues = snap.issues.filter((i) => i.status !== 'Done')
+                const openIssues = [
+                  ...sprintIssues.filter((i) => i.status !== 'Done'),
+                  ...snap.issues.filter(
+                    (i) =>
+                      i.status !== 'Done' &&
+                      (!activeSprint || i.sprint_id !== activeSprint.id),
+                  ),
+                ]
                 const linkedIssue =
                   openIssues.find((i) => i.id === gitLinkedIssueId) ?? openIssues[0] ?? null
                 const targetBranch = linkedIssue?.branch ?? null
@@ -1565,46 +1574,22 @@ export default function App() {
                   targetBranch != null && snap.repo_status.branch === targetBranch
                 const onFeatureBranch =
                   snap.repo_status.branch !== 'main' && snap.repo_status.branch !== 'master'
+                const stagedFiles = snap.repo_status.files.filter((f) => f.staged)
+                const unstagedFiles = snap.repo_status.files.filter((f) => !f.staged)
 
                 return (
                 <div className="flex flex-col gap-4">
-                  {/* Link Git Changes to a Task + Checkout Issue Branch + Acceptance Criteria + Ship PR */}
+                  {/* Active Branch + Task Branches Drop Zone (drag any changed file onto a task branch!) */}
                   <GlassPanel className="flex flex-col gap-3 p-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-semibold opacity-65">Working on task:</span>
-                        <select
-                          value={linkedIssue?.id ?? ''}
-                          onChange={(e) => {
-                            const id = e.target.value
-                            setGitLinkedIssueId(id)
-                            const found = openIssues.find((i) => i.id === id)
-                            if (found) {
-                              const ref = found.github_issue_number
-                                ? ` (#${found.github_issue_number})`
-                                : ` (${found.id})`
-                              setCommitMsg(`feat: ${found.title}${ref}`)
-                            }
-                          }}
-                          className={`rounded-xl px-3 py-1.5 text-xs font-medium outline-none ${
-                            dark
-                              ? 'bg-[#1c1f2e] text-slate-100'
-                              : 'bg-white/75 text-slate-900'
-                          }`}
-                        >
-                          {openIssues.length === 0 && (
-                            <option value="">No open tasks</option>
-                          )}
-                          {openIssues.map((i) => (
-                            <option key={i.id} value={i.id}>
-                              {i.id} · {i.title}
-                            </option>
-                          ))}
-                        </select>
-                        {targetBranch && (
-                          <span className="flex items-center gap-1 rounded-lg bg-black/6 px-2.5 py-1 font-mono text-[11px] dark:bg-white/10">
-                            <GitBranch className="size-3" />
-                            {targetBranch}
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <span className="flex items-center gap-1.5 rounded-xl bg-indigo-500/15 px-3 py-1 font-mono text-xs font-semibold text-indigo-600 dark:text-indigo-300">
+                          <GitBranch className="size-3.5" />
+                          Current branch: {snap.repo_status.branch}
+                        </span>
+                        {snap.repo_status.ahead > 0 && (
+                          <span className="font-mono text-xs text-emerald-600 dark:text-emerald-400">
+                            ↑ {snap.repo_status.ahead} ahead
                           </span>
                         )}
                       </div>
@@ -1633,7 +1618,7 @@ export default function App() {
                                 )
                             }
                           >
-                            <GitBranch className="mr-1.5 size-3.5" /> Checkout issue branch
+                            <GitBranch className="mr-1.5 size-3.5" /> Checkout {targetBranch}
                           </GlassButton>
                         )}
                         {linkedIssue && (
@@ -1659,11 +1644,92 @@ export default function App() {
                               ? 'Shipping PR...'
                               : onFeatureBranch
                                 ? 'Ship PR & Close Issue'
-                                : 'Checkout branch to Ship PR'}
+                                : 'Checkout task branch to Ship PR'}
                           </GlassButton>
                         )}
                       </div>
                     </div>
+
+                    {/* Droppable Task Branch Cards */}
+                    {openIssues.length > 0 && (
+                      <div className="flex flex-col gap-1.5">
+                        <span className="text-[11px] font-semibold opacity-60">
+                          Task branches — click to select or drag &amp; drop a file below onto a task branch:
+                        </span>
+                        <div className="flex flex-wrap gap-2">
+                          {openIssues.slice(0, 6).map((iss) => {
+                            const isSelected = linkedIssue?.id === iss.id
+                            const isOver = dragOverTaskId === iss.id
+                            const br =
+                              iss.branch ??
+                              `feat/${iss.github_issue_number ?? iss.id.toLowerCase()}`
+                            const isCheckedOut = snap.repo_status.branch === br
+                            return (
+                              <div
+                                key={iss.id}
+                                onDragOver={(e) => {
+                                  e.preventDefault()
+                                  setDragOverTaskId(iss.id)
+                                }}
+                                onDragLeave={() =>
+                                  setDragOverTaskId((cur) => (cur === iss.id ? null : cur))
+                                }
+                                onDrop={(e) => {
+                                  e.preventDefault()
+                                  setDragOverTaskId(null)
+                                  const droppedPath =
+                                    e.dataTransfer.getData('text/plain') || dragGitFile
+                                  if (!droppedPath) return
+                                  setDragGitFile(null)
+                                  setGitLinkedIssueId(iss.id)
+                                  const ref = iss.github_issue_number
+                                    ? ` (#${iss.github_issue_number})`
+                                    : ` (${iss.id})`
+                                  setCommitMsg(`feat: ${iss.title}${ref}`)
+                                  void api
+                                    .moveFileToIssueBranch(droppedPath, iss.id)
+                                    .then(([s, m]) => {
+                                      setSnap(s)
+                                      notify(m)
+                                    })
+                                    .catch((err) => notify(String(err)))
+                                }}
+                                onClick={() => {
+                                  setGitLinkedIssueId(iss.id)
+                                  const ref = iss.github_issue_number
+                                    ? ` (#${iss.github_issue_number})`
+                                    : ` (${iss.id})`
+                                  setCommitMsg(`feat: ${iss.title}${ref}`)
+                                }}
+                                className={`flex cursor-pointer flex-col gap-0.5 rounded-xl px-3 py-2 text-xs transition-all ${
+                                  isOver
+                                    ? 'bg-emerald-500/20 ring-2 ring-emerald-400'
+                                    : isSelected
+                                      ? 'bg-indigo-500/15 ring-1 ring-indigo-400/60'
+                                      : 'bg-black/5 hover:bg-black/8 dark:bg-white/6 dark:hover:bg-white/10'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2">
+                                  <span className="font-mono text-[10px] opacity-65">{iss.id}</span>
+                                  <span className="max-w-[180px] truncate font-semibold">
+                                    {iss.title}
+                                  </span>
+                                  {isCheckedOut && (
+                                    <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[9px] text-emerald-600 dark:text-emerald-300">
+                                      ACTIVE
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="flex items-center gap-1 font-mono text-[10px] opacity-60">
+                                  <GitBranch className="size-2.5" />
+                                  {br}
+                                </span>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )}
 
                     {linkedIssue && linkedIssue.criteria.length > 0 && (
                       <div className="flex flex-col gap-1.5 border-t border-black/8 pt-2.5 dark:border-white/10">
@@ -1699,45 +1765,110 @@ export default function App() {
                   </GlassPanel>
 
                 <div className="grid grid-cols-12 gap-4">
-                  <GlassPanel className="col-span-4 flex flex-col gap-2 p-4">
-                    <div className="flex items-center justify-between text-xs font-semibold opacity-65">
-                      <span>Changed files ({snap.repo_status.files.length})</span>
-                      <span className="font-mono text-[10px] opacity-75">Auto-refresh 4s</span>
-                    </div>
-                    {snap.repo_status.files.length === 0 ? (
-                      <div className="py-6 text-center text-xs opacity-55">
-                        Working tree clean (no changes).
+                  <GlassPanel className="col-span-4 flex flex-col gap-3 p-4">
+                    {/* STAGED FOR COMMIT */}
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between text-xs font-semibold">
+                        <span className="text-emerald-600 dark:text-emerald-400">
+                          Staged for Commit ({stagedFiles.length})
+                        </span>
+                        <span className="font-mono text-[10px] opacity-55">Auto 4s</span>
                       </div>
-                    ) : (
-                      snap.repo_status.files.map((f) => (
-                        <div
-                          key={f.path}
-                          className={`flex items-center justify-between rounded-xl px-2.5 py-2 text-xs ${
-                            snap.selected_diff_file === f.path
-                              ? 'bg-black/8 dark:bg-white/12'
-                              : 'hover:bg-black/4 dark:hover:bg-white/6'
-                          }`}
-                        >
-                          <button
-                            onClick={() => void api.selectDiffFile(f.path).then(setSnap)}
-                            className="flex-1 cursor-pointer truncate text-left font-mono"
-                          >
-                            {f.file_name}
-                          </button>
-                          <button
-                            onClick={() =>
-                              void (f.staged ? api.unstageFile(f.path) : api.stageFile(f.path)).then(
-                                setSnap,
-                              )
-                            }
-                            className="ml-2 cursor-pointer rounded-md px-1.5 py-0.5 font-mono hover:bg-black/10 dark:hover:bg-white/15"
-                          >
-                            {f.staged ? '−' : '+'}
-                          </button>
+                      {stagedFiles.length === 0 ? (
+                        <div className="rounded-xl bg-black/4 px-3 py-2 text-[11px] opacity-55 dark:bg-white/5">
+                          No staged files yet — click + or drop a file on a task branch.
                         </div>
-                      ))
+                      ) : (
+                        stagedFiles.map((f) => (
+                          <div
+                            key={`st-${f.path}`}
+                            className={`flex items-center justify-between rounded-xl px-2.5 py-2 text-xs ${
+                              snap.selected_diff_file === f.path
+                                ? 'bg-emerald-500/18'
+                                : 'bg-emerald-500/8 hover:bg-emerald-500/14'
+                            }`}
+                          >
+                            <button
+                              onClick={() => void api.selectDiffFile(f.path).then(setSnap)}
+                              className="flex-1 cursor-pointer truncate text-left font-mono"
+                            >
+                              {f.file_name}
+                            </button>
+                            <button
+                              title="Unstage"
+                              onClick={() => void api.unstageFile(f.path).then(setSnap)}
+                              className="ml-2 cursor-pointer rounded-md px-1.5 py-0.5 font-mono hover:bg-black/10 dark:hover:bg-white/15"
+                            >
+                              −
+                            </button>
+                          </div>
+                        ))
+                      )}
+                    </div>
+
+                    {/* UNSTAGED CHANGES (DRAGGABLE!) */}
+                    <div className="flex flex-col gap-1.5">
+                      <div className="text-xs font-semibold opacity-70">
+                        Unstaged Changes ({unstagedFiles.length})
+                      </div>
+                      {unstagedFiles.length === 0 ? (
+                        <div className="py-2 text-[11px] opacity-50">No unstaged files.</div>
+                      ) : (
+                        unstagedFiles.map((f) => (
+                          <div
+                            key={`un-${f.path}`}
+                            draggable
+                            onDragStart={(e) => {
+                              e.dataTransfer.setData('text/plain', f.path)
+                              e.dataTransfer.effectAllowed = 'move'
+                              setDragGitFile(f.path)
+                            }}
+                            onDragEnd={() => {
+                              setDragGitFile(null)
+                              setDragOverTaskId(null)
+                            }}
+                            className={`flex cursor-grab items-center justify-between rounded-xl px-2.5 py-2 text-xs active:cursor-grabbing ${
+                              snap.selected_diff_file === f.path
+                                ? 'bg-black/8 dark:bg-white/12'
+                                : 'hover:bg-black/4 dark:hover:bg-white/6'
+                            }`}
+                          >
+                            <button
+                              onClick={() => void api.selectDiffFile(f.path).then(setSnap)}
+                              className="flex-1 cursor-pointer truncate text-left font-mono"
+                            >
+                              {f.file_name}
+                            </button>
+                            <button
+                              title="Stage file"
+                              onClick={() => void api.stageFile(f.path).then(setSnap)}
+                              className="ml-2 cursor-pointer rounded-md px-1.5 py-0.5 font-mono hover:bg-black/10 dark:hover:bg-white/15"
+                            >
+                              +
+                            </button>
+                          </div>
+                        ))
+                      )}
+                    </div>
+
+                    {/* COMMITTED ON THIS BRANCH (visible after Commit, ready for Push / Ship PR!) */}
+                    {snap.branch_committed_files.length > 0 && (
+                      <div className="flex flex-col gap-1 border-t border-black/10 pt-2.5 dark:border-white/10">
+                        <div className="text-xs font-semibold text-sky-600 dark:text-sky-400">
+                          Committed on {snap.repo_status.branch} ({snap.branch_committed_files.length})
+                        </div>
+                        {snap.branch_committed_files.map((line, i) => (
+                          <div
+                            key={i}
+                            className="truncate rounded-lg bg-sky-500/10 px-2.5 py-1 font-mono text-[11px]"
+                          >
+                            {line}
+                          </div>
+                        ))}
+                      </div>
                     )}
-                    <div className="mt-2 flex flex-col gap-2 border-t border-black/10 pt-3 dark:border-white/10">
+
+                    <div className="mt-1 flex flex-col gap-2 border-t border-black/10 pt-3 dark:border-white/10">
                       <GlassInput
                         {...inputDarkProps}
                         value={commitMsg}
@@ -1759,7 +1890,7 @@ export default function App() {
                             .catch((e) => notify(String(e)))
                         }
                       >
-                        Commit staged
+                        Commit staged ({stagedFiles.length})
                       </GlassButton>
                     </div>
                   </GlassPanel>

@@ -28,6 +28,8 @@ export const api = {
     invoke<AppSnapshot>('update_issue', { issueId, title, description, estimateHours }),
   deleteIssue: (issueId: string, deleteOnGithub = true) =>
     invoke<[AppSnapshot, string]>('delete_issue', { issueId, deleteOnGithub }),
+  moveFileToIssueBranch: (filePath: string, issueId: string) =>
+    invoke<[AppSnapshot, string]>('move_file_to_issue_branch', { filePath, issueId }),
   shipIssuePr: (issueId: string) => invoke<[AppSnapshot, string]>('ship_issue_pr', { issueId }),
   assignIssueSprint: (issueId: string, sprintId: string | null) =>
     invoke<AppSnapshot>('assign_issue_sprint', { issueId, sprintId }),

@@ -308,6 +308,20 @@ impl GitService {
         Self::run_git(repo_path, &["checkout", name.trim()])
     }
 
+    /// Lists files already committed on the current branch relative to `base_branch`
+    /// (`git diff --name-status <base>..HEAD`), so users see what is ready to push/PR.
+    pub fn committed_files_on_branch(repo_path: &Path, base_branch: &str) -> Vec<String> {
+        let range = format!("{base_branch}..HEAD");
+        match Self::run_git(repo_path, &["diff", "--name-status", &range]) {
+            Ok(out) => out
+                .lines()
+                .map(|l| l.trim().replace('\t', "  "))
+                .filter(|l| !l.is_empty())
+                .collect(),
+            Err(_) => vec![],
+        }
+    }
+
     pub fn recent_commits(repo_path: &Path, limit: usize) -> CoreResult<Vec<CommitEntry>> {
         let fmt = "--pretty=format:%h%x1f%s%x1f%an%x1f%ar";
         let n = format!("-n{limit}");
