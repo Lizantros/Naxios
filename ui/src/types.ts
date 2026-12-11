@@ -194,6 +194,7 @@ export interface AppSnapshot {
   recent_commits: CommitEntry[]
   pull_requests: PullRequestSummary[]
   conflicts: ConflictFile[]
+  branch_committed_files: string[]
   docs_fr: DocChapterDto[]
   docs_en: DocChapterDto[]
   docs_de: DocChapterDto[]
