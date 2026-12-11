@@ -2131,7 +2131,7 @@ export default function App() {
                           )}
 
                           {diffViewMode === 'blocks' && blocks.length > 0 ? (
-                            <div className="flex max-h-[480px] flex-col gap-3 overflow-auto pr-1">
+                            <div className="max-h-[620px] space-y-3 overflow-y-auto pr-1.5">
                               {blocks.map((blk) => {
                                 const { nl, ol } = blockLines(blk)
                                 const blkSelectedCount =
@@ -2174,7 +2174,7 @@ export default function App() {
                                       setDragBlockPayload(null)
                                       setDragOverTaskId(null)
                                     }}
-                                    className={`flex flex-col overflow-hidden rounded-xl transition ${
+                                    className={`flex shrink-0 flex-col overflow-hidden rounded-xl transition ${
                                       isFullySelected
                                         ? 'bg-indigo-500/10 ring-1 ring-indigo-400/60'
                                         : 'bg-black/5 dark:bg-black/30'
@@ -2245,7 +2245,7 @@ export default function App() {
                                       </div>
                                     </div>
 
-                                    <div className="flex flex-col py-1 font-mono text-xs">
+                                    <div className="flex flex-col overflow-x-auto py-1.5 font-mono text-xs">
                                       {blk.lines.map((l, idx) => {
                                         const isAdd = l.kind === 'Addition'
                                         const isDel = l.kind === 'Deletion'
