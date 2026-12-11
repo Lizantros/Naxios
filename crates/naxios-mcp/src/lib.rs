@@ -486,6 +486,44 @@ impl McpServer {
                     .record_audit(name, branch, &c.name, AuditResult::Success);
                 Ok(json!({ "output": out }))
             }
+            "add_comment" => {
+                let issue_id = args
+                    .get("issue_id")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'issue_id'".into()))?;
+                let body = args
+                    .get("body")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'body'".into()))?;
+                let c = self.enforce_permission(
+                    client_id,
+                    Capability::CreateAndUpdateIssues,
+                    name,
+                    issue_id,
+                )?;
+                let comment = self.storage.add_comment(issue_id, &c.name, body)?;
+                let _ = self
+                    .storage
+                    .record_audit(name, issue_id, &c.name, AuditResult::Success);
+                Ok(json!(comment))
+            }
+            "delete_issue" => {
+                let issue_id = args
+                    .get("issue_id")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'issue_id'".into()))?;
+                let c = self.enforce_permission(
+                    client_id,
+                    Capability::CreateAndUpdateIssues,
+                    name,
+                    issue_id,
+                )?;
+                self.storage.delete_issue(issue_id)?;
+                let _ = self
+                    .storage
+                    .record_audit(name, issue_id, &c.name, AuditResult::Success);
+                Ok(json!({ "deleted": issue_id }))
+            }
             "get_audit_log" => {
                 let c = self.enforce_permission(
                     client_id,
@@ -515,6 +553,8 @@ impl McpServer {
             json!({ "name": "git_status", "description": "Inspect local Git repository status and changed files", "inputSchema": { "type": "object", "properties": { "repo_path": { "type": "string" } } } }),
             json!({ "name": "git_commit", "description": "Create a Git commit in the repository", "inputSchema": { "type": "object", "required": ["message"], "properties": { "repo_path": { "type": "string" }, "message": { "type": "string" } } } }),
             json!({ "name": "git_push", "description": "Push local commits to the remote (subject to approval policy)", "inputSchema": { "type": "object", "properties": { "repo_path": { "type": "string" }, "branch": { "type": "string" } } } }),
+            json!({ "name": "add_comment", "description": "Add a comment to an issue", "inputSchema": { "type": "object", "required": ["issue_id", "body"], "properties": { "issue_id": { "type": "string" }, "body": { "type": "string" } } } }),
+            json!({ "name": "delete_issue", "description": "Delete an issue and its comments", "inputSchema": { "type": "object", "required": ["issue_id"], "properties": { "issue_id": { "type": "string" } } } }),
             json!({ "name": "get_audit_log", "description": "Read recent MCP audit log entries", "inputSchema": { "type": "object", "properties": {} } }),
         ]
     }

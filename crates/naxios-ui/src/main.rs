@@ -138,6 +138,11 @@ pub struct NaxiosApp {
     pub edit_desc: String,
     pub edit_hours: String,
     pub new_criterion_input: String,
+    pub issue_comments: Vec<IssueComment>,
+    pub new_comment_input: String,
+    pub new_label_input: String,
+    pub new_sprint_name: String,
+    pub new_sprint_goal: String,
 
     // New project modal
     pub new_project_open: bool,
@@ -203,6 +208,16 @@ pub enum Message {
     SaveEditIssue,
     NewCriterionChanged(String),
     AddCriterion(String),
+    NewCommentChanged(String),
+    AddComment(String),
+    NewLabelChanged(String),
+    AddLabel(String),
+    RemoveLabel(String, String),
+    DeleteIssue(String),
+    NewSprintNameChanged(String),
+    NewSprintGoalChanged(String),
+    CreateSprint,
+    ActivateSprint(String),
 
     // New project modal
     OpenNewProject,
@@ -331,6 +346,11 @@ impl NaxiosApp {
             edit_desc: String::new(),
             edit_hours: String::new(),
             new_criterion_input: String::new(),
+            issue_comments: vec![],
+            new_comment_input: String::new(),
+            new_label_input: String::new(),
+            new_sprint_name: String::new(),
+            new_sprint_goal: String::new(),
             new_project_open: false,
             new_project_name: String::new(),
             new_project_key: String::new(),
@@ -468,9 +488,12 @@ impl NaxiosApp {
             Message::OpenIssue(id) => {
                 self.route = SidebarRoute::ProjectDetail;
                 self.project_tab = ProjectTab::Issues;
+                self.issue_comments = self.storage.list_comments(&id).unwrap_or_default();
                 self.selected_issue_id = Some(id);
                 self.editing_issue = false;
                 self.new_criterion_input.clear();
+                self.new_comment_input.clear();
+                self.new_label_input.clear();
                 self.command_palette_open = false;
             }
             Message::CloseIssueDetail => {
@@ -646,6 +669,72 @@ impl NaxiosApp {
                             self.reload_project_data();
                         }
                     }
+                }
+            }
+            Message::NewCommentChanged(v) => self.new_comment_input = v,
+            Message::AddComment(issue_id) => {
+                let body = self.new_comment_input.trim().to_string();
+                if !body.is_empty() && self.storage.add_comment(&issue_id, "You", body).is_ok() {
+                    self.new_comment_input.clear();
+                    self.issue_comments = self.storage.list_comments(&issue_id).unwrap_or_default();
+                }
+            }
+            Message::NewLabelChanged(v) => self.new_label_input = v,
+            Message::AddLabel(issue_id) => {
+                let lbl = self.new_label_input.trim().to_lowercase();
+                if !lbl.is_empty() {
+                    if let Ok(mut issue) = self.storage.get_issue(&issue_id) {
+                        if !issue.labels.contains(&lbl) {
+                            issue.labels.push(lbl);
+                            let _ = self.storage.upsert_issue(&issue);
+                            self.reload_project_data();
+                        }
+                        self.new_label_input.clear();
+                    }
+                }
+            }
+            Message::RemoveLabel(issue_id, label) => {
+                if let Ok(mut issue) = self.storage.get_issue(&issue_id) {
+                    issue.labels.retain(|l| l != &label);
+                    let _ = self.storage.upsert_issue(&issue);
+                    self.reload_project_data();
+                }
+            }
+            Message::DeleteIssue(issue_id) => {
+                if self.storage.delete_issue(&issue_id).is_ok() {
+                    self.selected_issue_id = None;
+                    self.focus_mode = false;
+                    self.editing_issue = false;
+                    self.reload_project_data();
+                }
+            }
+            Message::NewSprintNameChanged(v) => self.new_sprint_name = v,
+            Message::NewSprintGoalChanged(v) => self.new_sprint_goal = v,
+            Message::CreateSprint => {
+                let name = self.new_sprint_name.trim().to_string();
+                if !name.is_empty() {
+                    let sprint = Sprint {
+                        id: format!("sprint-{}", uuid::Uuid::new_v4()),
+                        project_id: self.active_project_id.clone(),
+                        name,
+                        date_range: "2 weeks".into(),
+                        goal: self.new_sprint_goal.trim().to_string(),
+                        active: false,
+                    };
+                    if self.storage.upsert_sprint(&sprint).is_ok() {
+                        self.new_sprint_name.clear();
+                        self.new_sprint_goal.clear();
+                        self.reload_project_data();
+                    }
+                }
+            }
+            Message::ActivateSprint(sprint_id) => {
+                if self
+                    .storage
+                    .set_active_sprint(&self.active_project_id, &sprint_id)
+                    .is_ok()
+                {
+                    self.reload_project_data();
                 }
             }
             Message::OpenNewProject => {
@@ -1125,7 +1214,7 @@ impl NaxiosApp {
         .spacing(8)
         .align_y(Alignment::Center);
 
-        let nav_items: [(&str, bool, Message); 6] = [
+        let nav_items: [(&str, bool, Message); 7] = [
             (
                 s.nav_overview,
                 self.route == SidebarRoute::ProjectDetail
@@ -1143,6 +1232,11 @@ impl NaxiosApp {
                 self.route == SidebarRoute::ProjectDetail
                     && (self.project_tab == ProjectTab::Issues || self.selected_issue_id.is_some()),
                 Message::SelectProjectTab(ProjectTab::Issues),
+            ),
+            (
+                s.nav_sprints,
+                self.route == SidebarRoute::ProjectDetail && self.project_tab == ProjectTab::Sprints,
+                Message::SelectProjectTab(ProjectTab::Sprints),
             ),
             (
                 s.nav_git,

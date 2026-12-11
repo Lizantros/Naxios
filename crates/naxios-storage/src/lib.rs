@@ -139,6 +139,15 @@ impl Storage {
                     client_name TEXT NOT NULL,
                     result TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS issue_comments (
+                    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                    id TEXT UNIQUE NOT NULL,
+                    issue_id TEXT NOT NULL,
+                    author TEXT NOT NULL,
+                    body TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
                 ",
             )
             .map_err(|e| CoreError::Storage(e.to_string()))
@@ -300,8 +309,30 @@ impl Storage {
     pub fn upsert_sprint(&self, s: &Sprint) -> CoreResult<()> {
         self.conn
             .execute(
-                "INSERT OR REPLACE INTO sprints (id, project_id, name, date_range, goal, active) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO sprints (id, project_id, name, date_range, goal, active)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    date_range = excluded.date_range,
+                    goal = excluded.goal,
+                    active = excluded.active",
                 params![s.id, s.project_id, s.name, s.date_range, s.goal, if s.active { 1 } else { 0 }],
+            )
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn set_active_sprint(&self, project_id: &str, sprint_id: &str) -> CoreResult<()> {
+        self.conn
+            .execute(
+                "UPDATE sprints SET active = CASE WHEN id = ?1 THEN 1 ELSE 0 END WHERE project_id = ?2",
+                params![sprint_id, project_id],
+            )
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        self.conn
+            .execute(
+                "UPDATE projects SET active_sprint_id = ?1 WHERE id = ?2",
+                params![sprint_id, project_id],
             )
             .map_err(|e| CoreError::Storage(e.to_string()))?;
         Ok(())
@@ -444,6 +475,64 @@ impl Storage {
         }
         self.upsert_issue(&issue)?;
         Ok(issue)
+    }
+
+    pub fn delete_issue(&self, issue_id: &str) -> CoreResult<()> {
+        self.conn
+            .execute("DELETE FROM issue_comments WHERE issue_id = ?1", params![issue_id])
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        self.conn
+            .execute("DELETE FROM issues WHERE id = ?1", params![issue_id])
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn list_comments(&self, issue_id: &str) -> CoreResult<Vec<IssueComment>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, issue_id, author, body, created_at FROM issue_comments WHERE issue_id = ?1 ORDER BY seq ASC")
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![issue_id], |row| {
+                Ok(IssueComment {
+                    id: row.get(0)?,
+                    issue_id: row.get(1)?,
+                    author: row.get(2)?,
+                    body: row.get(3)?,
+                    created_at: row.get(4)?,
+                })
+            })
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| CoreError::Storage(e.to_string()))
+    }
+
+    pub fn add_comment(
+        &self,
+        issue_id: &str,
+        author: impl Into<String>,
+        body: impl Into<String>,
+    ) -> CoreResult<IssueComment> {
+        let comment = IssueComment {
+            id: uuid::Uuid::new_v4().to_string(),
+            issue_id: issue_id.to_string(),
+            author: author.into(),
+            body: body.into(),
+            created_at: Local::now().format("%H:%M").to_string(),
+        };
+        self.conn
+            .execute(
+                "INSERT INTO issue_comments (id, issue_id, author, body, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    comment.id,
+                    comment.issue_id,
+                    comment.author,
+                    comment.body,
+                    comment.created_at,
+                ],
+            )
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        Ok(comment)
     }
 
     pub fn next_issue_id(&self, project_id: &str, prefix: &str) -> CoreResult<String> {

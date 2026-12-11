@@ -1,4 +1,4 @@
-use iced::widget::{button, column, container, horizontal_space, row, text};
+use iced::widget::{button, column, container, horizontal_space, row, text, text_input};
 use iced::{Alignment, Element, Font, Length};
 use naxios_core::{IssueStatus, Language, Strings};
 use naxios_design::{self as ds, icons, palette};
@@ -192,14 +192,27 @@ pub fn view_roadmap(_app: &NaxiosApp) -> Element<'_, Message> {
 }
 
 pub fn view_sprints(app: &NaxiosApp) -> Element<'_, Message> {
-    let mut col = column![
-        text("Sprints")
-            .size(24)
-            .font(bold_font())
-            .color(palette::TEXT_PRIMARY),
+    let c = app.colors();
+    let create_bar = row![
+        text_input("New sprint name (e.g. Sprint 04)", &app.new_sprint_name)
+            .on_input(Message::NewSprintNameChanged)
+            .padding(9)
+            .size(13)
+            .style(ds::input_style),
+        text_input("Sprint goal (optional)", &app.new_sprint_goal)
+            .on_input(Message::NewSprintGoalChanged)
+            .padding(9)
+            .size(13)
+            .style(ds::input_style),
+        button(text("+ Create sprint").size(12).font(bold_font()))
+            .padding([9, 18])
+            .style(ds::primary_button)
+            .on_press(Message::CreateSprint),
     ]
-    .spacing(14);
+    .spacing(10)
+    .align_y(Alignment::Center);
 
+    let mut rows = column![create_bar].spacing(14);
     for sprint in &app.sprints {
         let total = app.issues.len();
         let done = app
@@ -207,39 +220,69 @@ pub fn view_sprints(app: &NaxiosApp) -> Element<'_, Message> {
             .iter()
             .filter(|i| i.status == IssueStatus::Done)
             .count();
-        col = col.push(
-            container(
-                row![
-                    column![
+        rows = rows.push(
+            container(horizontal_space())
+                .height(1)
+                .width(Length::Fill)
+                .style(ds::divider_style),
+        );
+        rows = rows.push(
+            row![
+                column![
+                    row![
                         text(&sprint.name)
-                            .size(16)
+                            .size(15)
                             .font(bold_font())
-                            .color(palette::TEXT_PRIMARY),
-                        text(format!("{} · {}", sprint.date_range, sprint.goal))
-                            .size(12)
-                            .color(palette::TEXT_MUTED),
+                            .color(c.text_primary),
+                        if sprint.active {
+                            Element::from(
+                                container(text("Active").size(10).font(bold_font()).color(c.success))
+                                    .padding([2, 8])
+                                    .style(ds::pf_badge_style),
+                            )
+                        } else {
+                            Element::from(horizontal_space().width(0))
+                        },
                     ]
-                    .spacing(4),
-                    horizontal_space(),
-                    text(format!("{done}/{total} done"))
-                        .size(13)
-                        .font(Font::MONOSPACE)
-                        .color(palette::LIME),
-                    button(text("Open board →").size(12).font(bold_font()))
-                        .padding([7, 14])
-                        .style(ds::secondary_button)
-                        .on_press(Message::SelectProjectTab(ProjectTab::Board)),
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                    text(format!("{} · {}", sprint.date_range, sprint.goal))
+                        .size(12)
+                        .color(c.text_muted),
                 ]
-                .spacing(16)
-                .align_y(Alignment::Center),
-            )
-            .padding(18)
-            .width(Length::Fill)
-            .style(ds::card_style),
+                .spacing(4),
+                horizontal_space(),
+                text(format!("{done}/{total} done"))
+                    .size(12)
+                    .font(Font::MONOSPACE)
+                    .color(c.text_secondary),
+                if !sprint.active {
+                    Element::from(
+                        button(text("Set active").size(12))
+                            .padding([7, 14])
+                            .style(ds::secondary_button)
+                            .on_press(Message::ActivateSprint(sprint.id.clone())),
+                    )
+                } else {
+                    Element::from(
+                        button(text("Open board →").size(12).font(bold_font()))
+                            .padding([7, 14])
+                            .style(ds::secondary_button)
+                            .on_press(Message::SelectProjectTab(ProjectTab::Board)),
+                    )
+                },
+            ]
+            .spacing(14)
+            .padding([8, 4])
+            .align_y(Alignment::Center),
         );
     }
 
-    col.into()
+    container(rows)
+        .padding(22)
+        .width(Length::Fill)
+        .style(ds::card_style)
+        .into()
 }
 
 pub fn view_docs(app: &NaxiosApp) -> Element<'_, Message> {
