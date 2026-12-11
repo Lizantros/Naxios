@@ -2717,6 +2717,22 @@ export default function App() {
           {/* ---------- MCP & AGENTS ---------- */}
           {route === 'mcp' && (
             <div className="grid grid-cols-12 gap-5">
+              {snap.approvals.filter((req) => req.status === 'Pending').map((req) => (
+                <GlassPanel key={req.id} className="col-span-12 flex items-center gap-4 p-4 text-sm">
+                  <div className="min-w-0 flex-1">
+                    <h2 className="font-semibold">{req.client_name} · {req.action}</h2>
+                    <pre className="my-2 whitespace-pre-wrap break-all text-xs">{req.target}</pre>
+                    <p className="text-xs opacity-70">Approval permits one matching retry by this client.</p>
+                  </div>
+                  {[false, true].map((approved) => (
+                    <button key={String(approved)} type="button"
+                      className="cursor-pointer rounded-full border border-current/20 px-4 py-2 hover:bg-black/5 dark:hover:bg-white/10"
+                      onClick={() => void api.resolveApproval(req.id, approved).then(setSnap).catch((e) => notify(String(e)))}>
+                      {approved ? 'Approve once' : 'Reject'}
+                    </button>
+                  ))}
+                </GlassPanel>
+              ))}
               <GlassPanel className="col-span-4 flex flex-col gap-2 p-4">
                 <h2 className="text-sm font-semibold">Connected Clients</h2>
                 {snap.mcp_clients.map((cl) => (

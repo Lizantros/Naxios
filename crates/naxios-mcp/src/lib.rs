@@ -69,6 +69,13 @@ impl McpServer {
     }
 
     pub fn dispatch(&self, id: Value, method: &str, params: &Value) -> JsonRpcResponse {
+        if matches!(method, "resources/list" | "resources/read") {
+            if let Err(e) = self.enforce_permission(&self.default_client_id,
+                Capability::ReadProjectContext, method, &params.to_string()) {
+                return JsonRpcResponse { jsonrpc: "2.0", id, result: None,
+                    error: Some(JsonRpcError { code: -32001, message: e.to_string() }) };
+            }
+        }
         match method {
             "initialize" => JsonRpcResponse {
                 jsonrpc: "2.0",
@@ -99,10 +106,8 @@ impl McpServer {
                     .and_then(|v| v.as_str())
                     .unwrap_or_default();
                 let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-                let client_id = args
-                    .get("client_id")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(&self.default_client_id);
+                // Only the process configuration identifies the connected client.
+                let client_id = &self.default_client_id;
 
                 match self.call_tool(client_id, name, &args) {
                     Ok(value) => JsonRpcResponse {
@@ -223,7 +228,14 @@ impl McpServer {
         match client.check(capability) {
             Ok(()) => Ok(client),
             Err(CoreError::ApprovalRequired(msg)) => {
-                let _ = self.storage.upsert_approval(&ApprovalRequest {
+                if self.storage.take_approval(client_id, action, target)? {
+                    return Ok(client);
+                }
+                if self.storage.list_approvals()?.iter().any(|r| r.client_id == client_id &&
+                    r.action == action && r.target == target && r.status == ApprovalStatus::Pending) {
+                    return Err(CoreError::ApprovalRequired(msg));
+                }
+                self.storage.upsert_approval(&ApprovalRequest {
                     id: uuid::Uuid::new_v4().to_string(),
                     client_id: client.id.clone(),
                     client_name: client.name.clone(),
@@ -232,7 +244,7 @@ impl McpServer {
                     reason: msg.clone(),
                     created_at: Local::now().format("%H:%M:%S").to_string(),
                     status: ApprovalStatus::Pending,
-                });
+                })?;
                 let _ = self
                     .storage
                     .record_audit(action, target, &client.name, AuditResult::Pending);
@@ -249,13 +261,14 @@ impl McpServer {
     }
 
     pub fn call_tool(&self, client_id: &str, name: &str, args: &Value) -> CoreResult<Value> {
+        let request = args.to_string();
         match name {
             "list_workspaces" => {
                 let c = self.enforce_permission(
                     client_id,
                     Capability::ReadProjectContext,
                     name,
-                    "workspaces",
+                    &request,
                 )?;
                 let ws = self.storage.list_workspaces()?;
                 let _ = self
@@ -268,7 +281,7 @@ impl McpServer {
                     client_id,
                     Capability::ReadProjectContext,
                     name,
-                    "projects",
+                    &request,
                 )?;
                 let projects = self.storage.list_projects(None)?;
                 let _ = self
@@ -285,7 +298,7 @@ impl McpServer {
                     client_id,
                     Capability::ReadProjectContext,
                     name,
-                    project_id,
+                    &request,
                 )?;
                 let projects = self.storage.list_projects(None)?;
                 let project = projects
@@ -314,7 +327,7 @@ impl McpServer {
                     client_id,
                     Capability::ReadProjectContext,
                     name,
-                    project_id,
+                    &request,
                 )?;
                 let issues = self.storage.list_issues(project_id)?;
                 let _ = self
@@ -333,7 +346,7 @@ impl McpServer {
                     client_id,
                     Capability::CreateAndUpdateIssues,
                     name,
-                    proj_name,
+                    &request,
                 )?;
                 let slug = proj_name
                     .to_lowercase()
@@ -424,7 +437,7 @@ impl McpServer {
                     client_id,
                     Capability::CreateAndUpdateIssues,
                     name,
-                    title,
+                    &request,
                 )?;
                 let prefix = self
                     .storage
@@ -507,7 +520,7 @@ impl McpServer {
                     client_id,
                     Capability::CreateAndUpdateIssues,
                     name,
-                    issue_id,
+                    &request,
                 )?;
                 let updated = self
                     .storage
@@ -526,7 +539,7 @@ impl McpServer {
                     client_id,
                     Capability::PlanSprints,
                     name,
-                    "feature_plan",
+                    &request,
                 )?;
                 let plan = generate_feature_plan(prompt);
                 let _ = self
@@ -543,7 +556,7 @@ impl McpServer {
                     client_id,
                     Capability::ReadProjectContext,
                     name,
-                    repo_path,
+                    &request,
                 )?;
                 let st = GitService::status(Path::new(repo_path))?;
                 let _ = self
@@ -564,7 +577,7 @@ impl McpServer {
                     client_id,
                     Capability::CommitChanges,
                     name,
-                    message,
+                    &request,
                 )?;
                 let out = GitService::commit(Path::new(repo_path), message)?;
                 let _ = self
@@ -585,12 +598,17 @@ impl McpServer {
                     client_id,
                     Capability::PushToRemote,
                     name,
-                    branch,
+                    &request,
                 )?;
-                let out = GitService::push(Path::new(repo_path))?;
+                let repo = Path::new(repo_path);
+                let current = GitService::status(repo)?.branch;
+                if branch != "HEAD" && branch != current {
+                    return Err(CoreError::InvalidInput(format!("Expected branch {branch}, currently on {current}")));
+                }
+                let out = GitService::push(repo)?;
                 let _ = self
                     .storage
-                    .record_audit(name, branch, &c.name, AuditResult::Success);
+                    .record_audit(name, &current, &c.name, AuditResult::Success);
                 Ok(json!({ "output": out }))
             }
             "add_comment" => {
@@ -606,7 +624,7 @@ impl McpServer {
                     client_id,
                     Capability::CreateAndUpdateIssues,
                     name,
-                    issue_id,
+                    &request,
                 )?;
                 let comment = self.storage.add_comment(issue_id, &c.name, body)?;
                 let _ = self
@@ -623,7 +641,7 @@ impl McpServer {
                     client_id,
                     Capability::CreateAndUpdateIssues,
                     name,
-                    issue_id,
+                    &request,
                 )?;
                 self.storage.delete_issue(issue_id)?;
                 let _ = self
@@ -640,7 +658,7 @@ impl McpServer {
                     client_id,
                     Capability::ReadProjectContext,
                     name,
-                    project_id,
+                    &request,
                 )?;
                 let checks = self.storage.list_checks(project_id)?;
                 let _ = self
@@ -673,7 +691,7 @@ impl McpServer {
                     client_id,
                     Capability::CreateAndUpdateIssues,
                     name,
-                    check_name,
+                    &request,
                 )?;
                 let chk = PrePushCheck {
                     id: format!("chk-{}", &uuid::Uuid::new_v4().to_string()[..8]),
@@ -696,7 +714,7 @@ impl McpServer {
                     client_id,
                     Capability::ReadProjectContext,
                     name,
-                    "audit_log",
+                    &request,
                 )?;
                 let entries = self.storage.list_audit_log(50)?;
                 let _ = self
@@ -704,8 +722,187 @@ impl McpServer {
                     .record_audit(name, "audit_log", &c.name, AuditResult::Success);
                 Ok(json!(entries))
             }
-            _ => Err(CoreError::NotFound(format!("Tool '{name}'"))),
+            _ => self.extended_tool(client_id, name, args),
         }
+    }
+
+    fn extended_tool(&self, client_id: &str, name: &str, args: &Value) -> CoreResult<Value> {
+        let capability = match name {
+            "git_diff" | "git_branches" | "git_log" | "git_conflicts" | "git_list_prs" | "git_list_issues" | "list_comments" | "get_issue" | "list_sprints" | "list_activity" => Capability::ReadProjectContext,
+            "git_stage" | "git_unstage" | "git_stage_lines" => Capability::CommitChanges,
+            "git_fetch" | "git_create_branch" | "git_switch_branch" => Capability::CreateBranches,
+            "git_merge_from_base" | "git_resolve_conflict" => Capability::MergeBranches,
+            "update_issue" | "add_criterion" | "toggle_criterion" => Capability::CreateAndUpdateIssues,
+            "create_sprint" | "activate_sprint" | "assign_issue_sprint" | "delete_sprint" => Capability::PlanSprints,
+            "delete_project" => Capability::DeleteProject,
+            _ => return Err(CoreError::NotFound(format!("Tool '{name}'"))),
+        };
+        let target = args.to_string();
+        let client = self.enforce_permission(client_id, capability, name, &target)?;
+        let required = |key: &str| args[key].as_str().filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| CoreError::InvalidInput(format!("Missing '{key}'")));
+        let repo = Path::new(args["repo_path"].as_str().unwrap_or("."));
+        let changed_path = || -> CoreResult<&str> {
+            let file = required("file_path")?;
+            if !GitService::status(repo)?.files.iter().any(|entry| entry.path == file) {
+                return Err(CoreError::InvalidInput("Use a changed path from git_status".into()));
+            }
+            if std::fs::symlink_metadata(repo.join(file)).is_ok_and(|m| m.is_symlink()) {
+                return Err(CoreError::InvalidInput("Symbolic links require manual review".into()));
+            }
+            Ok(file)
+        };
+        let validate_sprint = |project: &str, sprint: &str| -> CoreResult<()> {
+            if !self.storage.list_sprints(project)?.iter().any(|s| s.id == sprint) {
+                return Err(CoreError::NotFound(sprint.into()));
+            }
+            Ok(())
+        };
+        let result = match name {
+            "git_diff" => {
+                let file = changed_path()?;
+                json!(GitService::diff_file(repo, file, args["staged"].as_bool().unwrap_or(false))?)
+            }
+            "git_stage" => {
+                GitService::stage_file(repo, changed_path()?)?;
+                json!({"staged": true})
+            }
+            "git_unstage" => {
+                GitService::unstage_file(repo, changed_path()?)?;
+                json!({"staged": false})
+            }
+            "git_stage_lines" => {
+                let file = changed_path()?;
+                let lines = |key: &str| -> CoreResult<Vec<u32>> {
+                    serde_json::from_value(args.get(key).cloned().unwrap_or(json!([])))
+                        .map_err(|_| CoreError::InvalidInput(format!("Invalid {key} lines")))
+                };
+                json!({"count": GitService::stage_selected_lines(repo, file, &lines("added")?, &lines("removed")?)?})
+            }
+            "git_fetch" => {
+                json!(GitService::fetch(repo)?)
+            }
+            "git_branches" => {
+                json!(GitService::list_branches(repo)?)
+            }
+            "git_create_branch" => {
+                json!(GitService::create_branch(repo, required("branch")?)?)
+            }
+            "git_switch_branch" => {
+                json!(GitService::switch_branch(repo, required("branch")?)?)
+            }
+            "git_log" => {
+                json!(GitService::recent_commits(repo, 50)?)
+            }
+            "git_merge_from_base" => {
+                let (conflicts, message) = GitService::merge_from_base(repo, required("base_branch")?)?;
+                json!({"conflicts": conflicts, "message": message})
+            }
+            "git_conflicts" => {
+                json!(GitService::list_conflicts(repo))
+            }
+            "git_resolve_conflict" => {
+                let file = changed_path()?;
+                if !GitService::list_conflicts(repo).iter().any(|c| c.path == file) {
+                    return Err(CoreError::InvalidInput("File is not conflicted".into()));
+                }
+                let strategy = match required("strategy")? {
+                    "ours" => naxios_git::ConflictResolution::Ours,
+                    "theirs" => naxios_git::ConflictResolution::Theirs,
+                    "both" => naxios_git::ConflictResolution::Both,
+                    _ => return Err(CoreError::InvalidInput("Expected ours, theirs or both".into())),
+                };
+                GitService::resolve_conflict(repo, file, strategy)?;
+                json!({"resolved": file})
+            }
+            "git_list_prs" => {
+                json!(GitService::list_pull_requests(repo))
+            }
+            "git_list_issues" => {
+                json!(GitService::list_github_issues(repo)?)
+            }
+            "list_comments" => {
+                json!(self.storage.list_comments(required("issue_id")?)?)
+            }
+            "get_issue" => {
+                json!(self.storage.get_issue(required("issue_id")?)?)
+            }
+            "update_issue" => {
+                let mut issue = self.storage.get_issue(required("issue_id")?)?;
+                if args.get("title").is_some() { issue.title = required("title")?.into(); }
+                if let Some(v) = args["description"].as_str() { issue.description = v.into(); }
+                if let Some(v) = args["assignee"].as_str() { issue.assignee = v.into(); }
+                if let Some(v) = args["priority"].as_str() { issue.priority = Priority::from_str_loose(v); }
+                if let Some(v) = args.get("estimate_hours") {
+                    issue.estimate_hours = serde_json::from_value(v.clone()).map_err(|_| CoreError::InvalidInput("Invalid estimate".into()))?;
+                }
+                if let Some(v) = args.get("labels") {
+                    issue.labels = serde_json::from_value(v.clone()).map_err(|_| CoreError::InvalidInput("Invalid labels".into()))?;
+                }
+                self.storage.upsert_issue(&issue)?;
+                json!(issue)
+            }
+            "add_criterion" => {
+                let mut issue = self.storage.get_issue(required("issue_id")?)?;
+                issue.criteria.push(AcceptanceCriterion { id: uuid::Uuid::new_v4().to_string(), text: required("text")?.into(), completed: false });
+                self.storage.upsert_issue(&issue)?;
+                json!(issue)
+            }
+            "toggle_criterion" => {
+                json!(self.storage.toggle_criterion(required("issue_id")?, required("criterion_id")?)?)
+            }
+            "list_sprints" => {
+                json!(self.storage.list_sprints(required("project_id")?)?)
+            }
+            "create_sprint" => {
+                let project_id = required("project_id")?;
+                if !self.storage.list_projects(None)?.iter().any(|p| p.id == project_id) {
+                    return Err(CoreError::NotFound(project_id.into()));
+                }
+                let sprint = Sprint {
+                    id: uuid::Uuid::new_v4().to_string(), project_id: project_id.into(),
+                    name: required("name")?.into(), active: false,
+                    goal: args["goal"].as_str().unwrap_or_default().into(),
+                    date_range: args["date_range"].as_str().unwrap_or_default().into(),
+                };
+                self.storage.upsert_sprint(&sprint)?;
+                json!(sprint)
+            }
+            "activate_sprint" => {
+                let project = required("project_id")?;
+                let sprint = required("sprint_id")?;
+                validate_sprint(project, sprint)?;
+                self.storage.set_active_sprint(project, sprint)?;
+                json!({"active": sprint})
+            }
+            "assign_issue_sprint" => {
+                let mut issue = self.storage.get_issue(required("issue_id")?)?;
+                issue.sprint_id = if args.get("sprint_id").is_some() {
+                    let sprint = required("sprint_id")?;
+                    validate_sprint(&issue.project_id, sprint)?;
+                    Some(sprint.into())
+                } else { None };
+                self.storage.upsert_issue(&issue)?;
+                json!(issue)
+            }
+            "delete_sprint" => {
+                let sprint = required("sprint_id")?;
+                validate_sprint(required("project_id")?, sprint)?;
+                self.storage.delete_sprint(sprint)?;
+                json!({"deleted": sprint})
+            }
+            "delete_project" => {
+                let id = required("project_id")?;
+                self.storage.delete_project(id)?;
+                json!({"deleted": id})
+            }
+            "list_activity" => {
+                json!(self.storage.list_activity(required("project_id")?, 100)?)
+            }
+            _ => return Err(CoreError::NotFound(name.into())),
+        };
+        self.storage.record_audit(name, &target, &client.name, AuditResult::Success)?;
+        Ok(result)
     }
 
     pub fn tool_definitions() -> Vec<Value> {
@@ -726,6 +923,32 @@ impl McpServer {
             json!({ "name": "list_checks", "description": "List custom pre-push verification checks for a project", "inputSchema": { "type": "object", "properties": { "project_id": { "type": "string" } } } }),
             json!({ "name": "add_check", "description": "Add a custom pre-push verification check (e.g. cargo test, npm run build) to a project", "inputSchema": { "type": "object", "required": ["project_id", "name", "command"], "properties": { "project_id": { "type": "string" }, "name": { "type": "string" }, "command": { "type": "string" }, "required_before_push": { "type": "boolean" } } } }),
             json!({ "name": "get_audit_log", "description": "Read recent MCP audit log entries", "inputSchema": { "type": "object", "properties": {} } }),
+            json!({"name":"git_diff","description":"Read a changed file diff","inputSchema":{"type":"object","required":["file_path"],"properties":{"file_path":{"type":"string"},"staged":{"type":"boolean"},"repo_path":{"type":"string"}}}}),
+            json!({"name":"git_stage","description":"Stage a changed file","inputSchema":{"type":"object","required":["file_path"],"properties":{"file_path":{"type":"string"},"repo_path":{"type":"string"}}}}),
+            json!({"name":"git_unstage","description":"Unstage a file without changing the working copy","inputSchema":{"type":"object","required":["file_path"],"properties":{"file_path":{"type":"string"},"repo_path":{"type":"string"}}}}),
+            json!({"name":"git_stage_lines","description":"Stage selected added and removed line numbers","inputSchema":{"type":"object","required":["file_path"],"properties":{"file_path":{"type":"string"},"added":{"type":"array","items":{"type":"integer"}},"removed":{"type":"array","items":{"type":"integer"}},"repo_path":{"type":"string"}}}}),
+            json!({"name":"git_fetch","description":"Fetch and prune remotes","inputSchema":{"type":"object","required":[],"properties":{"repo_path":{"type":"string"}}}}),
+            json!({"name":"git_branches","description":"List local branches","inputSchema":{"type":"object","required":[],"properties":{"repo_path":{"type":"string"}}}}),
+            json!({"name":"git_create_branch","description":"Create and switch to a branch","inputSchema":{"type":"object","required":["branch"],"properties":{"branch":{"type":"string"},"repo_path":{"type":"string"}}}}),
+            json!({"name":"git_switch_branch","description":"Switch branches without auto-stashing","inputSchema":{"type":"object","required":["branch"],"properties":{"branch":{"type":"string"},"repo_path":{"type":"string"}}}}),
+            json!({"name":"git_log","description":"Read the latest 50 commits","inputSchema":{"type":"object","required":[],"properties":{"repo_path":{"type":"string"}}}}),
+            json!({"name":"git_merge_from_base","description":"Fetch and merge a base branch from origin","inputSchema":{"type":"object","required":["base_branch"],"properties":{"base_branch":{"type":"string"},"repo_path":{"type":"string"}}}}),
+            json!({"name":"git_conflicts","description":"List unresolved files and conflict blocks","inputSchema":{"type":"object","required":[],"properties":{"repo_path":{"type":"string"}}}}),
+            json!({"name":"git_resolve_conflict","description":"Resolve and stage one conflicted file using ours, theirs or both","inputSchema":{"type":"object","required":["file_path","strategy"],"properties":{"file_path":{"type":"string"},"strategy":{"type":"string"},"repo_path":{"type":"string"}}}}),
+            json!({"name":"git_list_prs","description":"List pull requests","inputSchema":{"type":"object","required":[],"properties":{"repo_path":{"type":"string"}}}}),
+            json!({"name":"git_list_issues","description":"List GitHub issues","inputSchema":{"type":"object","required":[],"properties":{"repo_path":{"type":"string"}}}}),
+            json!({"name":"list_comments","description":"List issue comments","inputSchema":{"type":"object","required":["issue_id"],"properties":{"issue_id":{"type":"string"}}}}),
+            json!({"name":"get_issue","description":"Read a single issue","inputSchema":{"type":"object","required":["issue_id"],"properties":{"issue_id":{"type":"string"}}}}),
+            json!({"name":"update_issue","description":"Update issue content, estimate, assignee or labels","inputSchema":{"type":"object","required":["issue_id"],"properties":{"issue_id":{"type":"string"},"title":{"type":"string"},"description":{"type":"string"},"assignee":{"type":"string"},"estimate_hours":{"type":"integer"},"labels":{"type":"array","items":{"type":"string"}},"priority":{"type":"string"}}}}),
+            json!({"name":"add_criterion","description":"Add acceptance criterion","inputSchema":{"type":"object","required":["issue_id","text"],"properties":{"issue_id":{"type":"string"},"text":{"type":"string"}}}}),
+            json!({"name":"toggle_criterion","description":"Toggle an acceptance criterion","inputSchema":{"type":"object","required":["issue_id","criterion_id"],"properties":{"issue_id":{"type":"string"},"criterion_id":{"type":"string"}}}}),
+            json!({"name":"list_sprints","description":"List project sprints","inputSchema":{"type":"object","required":["project_id"],"properties":{"project_id":{"type":"string"}}}}),
+            json!({"name":"create_sprint","description":"Create an inactive sprint","inputSchema":{"type":"object","required":["project_id","name"],"properties":{"project_id":{"type":"string"},"name":{"type":"string"},"goal":{"type":"string"},"date_range":{"type":"string"}}}}),
+            json!({"name":"activate_sprint","description":"Activate a project sprint","inputSchema":{"type":"object","required":["project_id","sprint_id"],"properties":{"project_id":{"type":"string"},"sprint_id":{"type":"string"}}}}),
+            json!({"name":"assign_issue_sprint","description":"Assign an issue to a sprint, omit sprint_id to unassign","inputSchema":{"type":"object","required":["issue_id"],"properties":{"issue_id":{"type":"string"},"sprint_id":{"type":"string"}}}}),
+            json!({"name":"delete_sprint","description":"Delete a sprint and return its issues to backlog","inputSchema":{"type":"object","required":["project_id","sprint_id"],"properties":{"project_id":{"type":"string"},"sprint_id":{"type":"string"}}}}),
+            json!({"name":"delete_project","description":"Delete a local project and its records","inputSchema":{"type":"object","required":["project_id"],"properties":{"project_id":{"type":"string"}}}}),
+            json!({"name":"list_activity","description":"List recent project activity","inputSchema":{"type":"object","required":["project_id"],"properties":{"project_id":{"type":"string"}}}}),
         ]
     }
 }
@@ -733,6 +956,36 @@ impl McpServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn approval_is_bound_to_one_matching_retry() {
+        let server = McpServer::new(Storage::open_in_memory().unwrap(), "claude-code");
+        let request = || server.enforce_permission("claude-code", Capability::PushToRemote, "git_push", "a");
+        assert!(request().is_err());
+        assert!(request().is_err());
+        let pending = server.storage.list_approvals().unwrap().into_iter()
+            .filter(|r| r.target == "a").collect::<Vec<_>>();
+        assert_eq!(pending.len(), 1);
+        server.storage.resolve_approval(&pending[0].id, true).unwrap();
+        assert!(server.enforce_permission("claude-code", Capability::PushToRemote, "git_push", "b").is_err());
+        assert!(request().is_ok());
+        assert!(request().is_err());
+    }
+
+    #[test]
+    fn stdio_client_cannot_override_identity() {
+        let server = McpServer::new(Storage::open_in_memory().unwrap(), "gemini-cli");
+        let reply = server.dispatch(json!(1), "tools/call", &json!({
+            "name":"create_issue", "arguments":{"client_id":"claude-code", "title":"Denied"}
+        }));
+        assert_eq!(reply.result.unwrap()["isError"], true);
+        assert!(server.call_tool("gemini-cli", "git_stage", &json!({})).is_err());
+        let names = McpServer::tool_definitions();
+        for tool in &names {
+            let name = tool["name"].as_str().unwrap();
+            assert_eq!(names.iter().filter(|t| t["name"] == name).count(), 1);
+        }
+    }
 
     #[test]
     fn mcp_enforces_permissions_and_logs_audit() {

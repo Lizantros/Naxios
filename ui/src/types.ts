@@ -77,8 +77,9 @@ export interface ApprovalRequest {
   id: string
   client_id: string
   client_name: string
-  capability: string
-  summary: string
+  action: string
+  target: string
+  reason: string
   created_at: string
   status: 'Pending' | 'Approved' | 'Rejected'
 }

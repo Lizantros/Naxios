@@ -859,6 +859,18 @@ impl Storage {
         Ok(())
     }
 
+    /// Atomically claim one approved retry. The audit table retains the decision.
+    pub fn take_approval(&self, client: &str, action: &str, target: &str) -> CoreResult<bool> {
+        self.conn.execute(
+            "DELETE FROM approval_requests WHERE id = (
+                SELECT id FROM approval_requests
+                WHERE client_id = ?1 AND action = ?2 AND target = ?3 AND status = 'approved'
+                ORDER BY rowid DESC LIMIT 1
+            )",
+            params![client, action, target],
+        ).map(|n| n == 1).map_err(|e| CoreError::Storage(e.to_string()))
+    }
+
     pub fn resolve_approval(&self, approval_id: &str, approved: bool) -> CoreResult<()> {
         let new_status = if approved {
             ApprovalStatus::Approved
@@ -867,7 +879,7 @@ impl Storage {
         };
         self.conn
             .execute(
-                "UPDATE approval_requests SET status = ?1 WHERE id = ?2",
+                "UPDATE approval_requests SET status = ?1 WHERE id = ?2 AND status = 'pending'",
                 params![new_status.as_str(), approval_id],
             )
             .map_err(|e| CoreError::Storage(e.to_string()))?;

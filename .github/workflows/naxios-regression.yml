@@ -19,7 +19,13 @@ jobs:
         working-directory: ui
       - run: npm run build
         working-directory: ui
-      - run: cargo test -p naxios-git -p naxios-mcp
+      - shell: pwsh
+        run: |
+          cargo test -p naxios-git -p naxios-mcp 2>&1 | Tee-Object -FilePath tests.log
+          if ($LASTEXITCODE -ne 0) {
+            Get-Content tests.log -Tail 70 | ForEach-Object { Write-Output "::error::$_" }
+            exit 1
+          }
         if: always()
       - run: cargo check -p naxios-desktop
         if: always()
