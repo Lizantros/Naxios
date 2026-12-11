@@ -42,7 +42,7 @@ const FLICK = { speed: 0.11, window: 80 }
 export function Switch({
   checked = false,
   onChange,
-  label = 'Notifications',
+  label = '',
   description,
   theme,
   color,

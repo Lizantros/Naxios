@@ -115,7 +115,7 @@ export function useGlassCap({
 export function Checkbox({
   checked = true,
   onChange,
-  label = 'Remember this device',
+  label = '',
   description,
   theme,
   color,
