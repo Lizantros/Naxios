@@ -1,0 +1,2084 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  ArrowRight,
+  BookOpen,
+  Bug,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Circle,
+  CircleDashed,
+  CircleDot,
+  Eye,
+  Folder,
+  GitBranch,
+  HelpCircle,
+  Inbox,
+  LayoutGrid,
+  List,
+  Minus,
+  Palette,
+  Play,
+  Plug,
+  Plus,
+  RefreshCw,
+  Rocket,
+  Search,
+  Settings,
+  Shield,
+  Tag,
+  Target,
+  Trash2,
+  X,
+  Zap,
+} from 'lucide-react'
+
+import {
+  GlassBadge,
+  GlassButton,
+  GlassButtonGroup,
+  GlassButtonGroupItem,
+  GlassCard,
+  GlassStyles,
+  GlassTabs,
+} from '@/components/liquid-glass'
+import {
+  GlassDropdownMenu,
+  GlassDropdownMenuContent,
+  GlassDropdownMenuItem,
+  GlassDropdownMenuSeparator,
+  GlassDropdownMenuTrigger,
+} from '@/components/liquid-glass/glass-dropdown-menu'
+import { GlassInput } from '@/components/liquid-glass/glass-input'
+import {
+  GlassDialog,
+  GlassDialogContent,
+  GlassDialogDescription,
+  GlassDialogFooter,
+  GlassDialogTitle,
+} from '@/components/liquid-glass/glass-dialog'
+import { Switch } from '@/components/liquid-glass/controls/Switch'
+import { Checkbox } from '@/components/liquid-glass/controls/Checkbox'
+import { SplashScreen } from '@/components/SplashScreen'
+import { api } from '@/api'
+import {
+  I18N,
+  PRIORITIES,
+  STATUSES,
+  type AppSnapshot,
+  type Issue,
+  type IssueComment,
+  type IssueStatus,
+  type Language,
+  type Priority,
+} from '@/types'
+
+type SidebarRoute = 'project' | 'projects' | 'inbox' | 'mcp' | 'guide' | 'settings'
+type ProjectTab = 'overview' | 'board' | 'issues' | 'sprints' | 'git'
+type GitSubTab = 'changes' | 'conflicts' | 'checks' | 'history' | 'branches' | 'prs'
+
+function StatusIcon({ status }: { status: IssueStatus }) {
+  switch (status) {
+    case 'Backlog':
+      return <CircleDashed className="size-3.5 text-slate-400" />
+    case 'Todo':
+      return <Circle className="size-3.5 text-slate-500 dark:text-slate-300" />
+    case 'InProgress':
+      return <CircleDot className="size-3.5 text-violet-500" />
+    case 'InReview':
+      return <Eye className="size-3.5 text-sky-500" />
+    case 'Done':
+      return <CheckCircle2 className="size-3.5 text-emerald-500" />
+  }
+}
+
+function TagIcon({ label }: { label: string }) {
+  const l = label.toLowerCase()
+  if (l.includes('bug')) return <Bug className="size-3 text-rose-500" />
+  if (l.includes('feat')) return <Rocket className="size-3 text-violet-500" />
+  if (l.includes('ui') || l.includes('ux')) return <Palette className="size-3 text-sky-500" />
+  if (l.includes('perf')) return <Zap className="size-3 text-amber-500" />
+  if (l.includes('sec')) return <Shield className="size-3 text-emerald-500" />
+  return <Tag className="size-3 text-indigo-400" />
+}
+
+const PRIO_COLOR: Record<Priority, string> = {
+  Urgent: 'text-rose-500',
+  High: 'text-amber-500',
+  Medium: 'text-indigo-500 dark:text-indigo-300',
+  Low: 'text-slate-400',
+}
+
+export default function App() {
+  const [dark, setDark] = useState<boolean>(() => localStorage.getItem('naxios_theme') === 'dark')
+  const [lang, setLang] = useState<Language>(
+    () => (localStorage.getItem('naxios_lang') as Language) || 'Fr',
+  )
+  const [showSplash, setShowSplash] = useState(true)
+  const [snap, setSnap] = useState<AppSnapshot | null>(null)
+  const [toast, setToast] = useState<string | null>(null)
+
+  // Navigation
+  const [route, setRoute] = useState<SidebarRoute>('project')
+  const [tab, setTab] = useState<ProjectTab>('overview')
+  const [gitTab, setGitTab] = useState<GitSubTab>('changes')
+  const [selectedIssueId, setSelectedIssueId] = useState<string | null>(null)
+  const [focusMode, setFocusMode] = useState(false)
+  const [boardListMode, setBoardListMode] = useState(false)
+
+  // Filters & drag-and-drop
+  const [search, setSearch] = useState('')
+  const [prioFilter, setPrioFilter] = useState<Priority | 'All'>('All')
+  const [dragIssueId, setDragIssueId] = useState<string | null>(null)
+  const [dragOverCol, setDragOverCol] = useState<IssueStatus | null>(null)
+
+  // Issue detail state
+  const [editing, setEditing] = useState(false)
+  const [editTitle, setEditTitle] = useState('')
+  const [editDesc, setEditDesc] = useState('')
+  const [editHours, setEditHours] = useState(4)
+  const [newCrit, setNewCrit] = useState('')
+  const [newLabel, setNewLabel] = useState('')
+  const [comments, setComments] = useState<IssueComment[]>([])
+  const [newComment, setNewComment] = useState('')
+
+  // Modals
+  const [cmdOpen, setCmdOpen] = useState(false)
+  const [cmdQuery, setCmdQuery] = useState('')
+  const [newIssueOpen, setNewIssueOpen] = useState(false)
+  const [newIssueStatus, setNewIssueStatus] = useState<IssueStatus>('Todo')
+  const [niTitle, setNiTitle] = useState('')
+  const [niDesc, setNiDesc] = useState('')
+  const [niPrio, setNiPrio] = useState<Priority>('Medium')
+  const [niHours, setNiHours] = useState(4)
+
+  const [newProjOpen, setNewProjOpen] = useState(false)
+  const [npName, setNpName] = useState('')
+  const [npKey, setNpKey] = useState('')
+  const [npRepo, setNpRepo] = useState('')
+
+  // Git & Sprints & MCP & Guide
+  const [repoInput, setRepoInput] = useState('')
+  const [commitMsg, setCommitMsg] = useState('')
+  const [newBranch, setNewBranch] = useState('')
+  const [chkName, setChkName] = useState('')
+  const [chkCmd, setChkCmd] = useState('')
+  const [spName, setSpName] = useState('')
+  const [spGoal, setSpGoal] = useState('')
+  const [selectedClientId, setSelectedClientId] = useState('claude-code')
+  const [guideIdx, setGuideIdx] = useState(0)
+  const [tourStep, setTourStep] = useState<number | null>(null)
+
+  const t = I18N[lang]
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', dark)
+    localStorage.setItem('naxios_theme', dark ? 'dark' : 'light')
+  }, [dark])
+
+  useEffect(() => {
+    localStorage.setItem('naxios_lang', lang)
+  }, [lang])
+
+  const loadState = useCallback(async () => {
+    const s = await api.getState()
+    setSnap(s)
+    setRepoInput(s.repo_path)
+    if (s.repo_status.suggestion && !commitMsg) {
+      setCommitMsg(s.repo_status.suggestion.message)
+    }
+  }, [commitMsg])
+
+  useEffect(() => {
+    void loadState()
+    const id = window.setInterval(() => {
+      void api.getState().then(setSnap)
+    }, 5000)
+    return () => clearInterval(id)
+  }, [loadState])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setCmdOpen((v) => !v)
+      } else if (e.key === 'Escape') {
+        setFocusMode(false)
+        setTourStep(null)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  useEffect(() => {
+    if (selectedIssueId) {
+      void api.listComments(selectedIssueId).then(setComments)
+    }
+  }, [selectedIssueId])
+
+  const activeProject = useMemo(
+    () => snap?.projects.find((p) => p.id === snap.active_project_id) ?? snap?.projects[0],
+    [snap],
+  )
+  const activeSprint = useMemo(
+    () => snap?.sprints.find((s) => s.active) ?? snap?.sprints[0],
+    [snap],
+  )
+  const selectedIssue = useMemo(
+    () => snap?.issues.find((i) => i.id === selectedIssueId) ?? null,
+    [snap, selectedIssueId],
+  )
+
+  const filteredIssues = useMemo(() => {
+    if (!snap) return []
+    const q = search.trim().toLowerCase()
+    return snap.issues.filter((i) => {
+      const okQ = !q || i.title.toLowerCase().includes(q) || i.id.toLowerCase().includes(q)
+      const okP = prioFilter === 'All' || i.priority === prioFilter
+      return okQ && okP
+    })
+  }, [snap, search, prioFilter])
+
+  const docs = useMemo(() => {
+    if (!snap) return []
+    return lang === 'Fr' ? snap.docs_fr : lang === 'De' ? snap.docs_de : snap.docs_en
+  }, [snap, lang])
+
+  const tutorialSteps = useMemo(() => {
+    if (!snap) return []
+    return lang === 'Fr' ? snap.tutorial_fr : lang === 'De' ? snap.tutorial_de : snap.tutorial_en
+  }, [snap, lang])
+
+  const notify = (msg: string) => {
+    setToast(msg)
+    window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 4500)
+  }
+
+  const syncTourRoute = (step: number) => {
+    switch (step) {
+      case 0:
+      case 2:
+        setRoute('project')
+        setTab('overview')
+        setSelectedIssueId(null)
+        break
+      case 1:
+        setRoute('projects')
+        break
+      case 3:
+        setRoute('project')
+        setTab('sprints')
+        setSelectedIssueId(null)
+        break
+      case 4:
+        setRoute('project')
+        setTab('board')
+        setSelectedIssueId(null)
+        break
+      case 5:
+      case 6:
+        setRoute('project')
+        setTab('issues')
+        if (snap?.issues[0]) setSelectedIssueId(snap.issues[0].id)
+        break
+      case 7:
+        setRoute('project')
+        setTab('git')
+        setGitTab('changes')
+        setSelectedIssueId(null)
+        break
+      case 8:
+        setRoute('project')
+        setTab('git')
+        setGitTab('checks')
+        setSelectedIssueId(null)
+        break
+      case 9:
+        setRoute('mcp')
+        break
+    }
+  }
+
+  const openIssue = (iss: Issue) => {
+    setRoute('project')
+    setSelectedIssueId(iss.id)
+    setEditing(false)
+    setEditTitle(iss.title)
+    setEditDesc(iss.description)
+    setEditHours(iss.estimate_hours)
+  }
+
+  if (showSplash) {
+    return (
+      <>
+        <GlassStyles />
+        <SplashScreen dark={dark} onDone={() => setShowSplash(false)} />
+      </>
+    )
+  }
+
+  if (!snap) {
+    return (
+      <div
+        className={`flex h-screen items-center justify-center ${
+          dark ? 'naxios-bg-dark' : 'naxios-bg-light'
+        }`}
+      >
+        <GlassStyles />
+        <span className="text-sm opacity-70">Loading Naxios…</span>
+      </div>
+    )
+  }
+
+  const totalIssues = snap.issues.length
+  const doneIssues = snap.issues.filter((i) => i.status === 'Done').length
+  const pct = totalIssues === 0 ? 0 : Math.round((doneIssues / totalIssues) * 100)
+  const remainingHours = snap.issues
+    .filter((i) => i.status !== 'Done')
+    .reduce((acc, i) => acc + i.estimate_hours, 0)
+  const inProgressIssues = snap.issues.filter((i) => i.status === 'InProgress')
+  const pendingApprovals = snap.approvals.filter((a) => a.status === 'Pending').length
+
+  const nextLang: Language = lang === 'Fr' ? 'De' : lang === 'De' ? 'En' : 'Fr'
+
+  // Distraction-free Focus Mode
+  if (focusMode && selectedIssue) {
+    return (
+      <div
+        className={`h-screen w-screen overflow-y-auto px-10 py-12 ${
+          dark ? 'naxios-bg-dark' : 'naxios-bg-light'
+        }`}
+      >
+        <GlassStyles />
+        <div className="mx-auto flex max-w-2xl flex-col gap-6">
+          <div className="flex items-center justify-between">
+            <GlassBadge>FOCUS MODE</GlassBadge>
+            <GlassButton size="sm" onClick={() => setFocusMode(false)}>
+              Exit Focus Mode
+            </GlassButton>
+          </div>
+          <div>
+            <div className="font-mono text-xs opacity-60">{selectedIssue.id}</div>
+            <h1 className="mt-1 text-3xl font-bold">{selectedIssue.title}</h1>
+            <p className="mt-2 text-sm opacity-80">{selectedIssue.description}</p>
+          </div>
+          <GlassCard className="p-5">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-sm font-semibold">Acceptance criteria</h2>
+              <span className="font-mono text-xs opacity-70">
+                {selectedIssue.criteria.filter((c) => c.completed).length} /{' '}
+                {selectedIssue.criteria.length}
+              </span>
+            </div>
+            <div className="flex flex-col gap-2.5">
+              {selectedIssue.criteria.map((cr) => (
+                <label key={cr.id} className="flex cursor-pointer items-center gap-3 text-sm">
+                  <Checkbox
+                    checked={cr.completed}
+                    theme={dark ? 'dark' : 'light'}
+                    onChange={() =>
+                      void api.toggleCriterion(selectedIssue.id, cr.id).then(setSnap)
+                    }
+                  />
+                  <span className={cr.completed ? 'line-through opacity-55' : ''}>{cr.text}</span>
+                </label>
+              ))}
+            </div>
+          </GlassCard>
+          <div className="flex items-center justify-between">
+            <span className="flex items-center gap-2 font-mono text-xs opacity-70">
+              <GitBranch className="size-3.5" />
+              {selectedIssue.branch ?? snap.repo_status.branch}
+            </span>
+            <GlassButton
+              material="tinted"
+              className="bg-emerald-500 text-white"
+              onClick={() =>
+                void api.moveIssue(selectedIssue.id, 'Done').then((s) => {
+                  setSnap(s)
+                  setFocusMode(false)
+                })
+              }
+            >
+              Mark Done
+            </GlassButton>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div
+      className={`flex h-screen w-screen flex-col overflow-hidden ${
+        dark ? 'naxios-bg-dark' : 'naxios-bg-light'
+      }`}
+    >
+      <GlassStyles />
+
+      {/* ===== FULL-WIDTH TOP HEADER (logo + dropdown + sliding GlassTabs + GlassButtonGroup) ===== */}
+      <header className="relative z-20 flex h-16 shrink-0 items-center border-b border-black/10 dark:border-white/10">
+        {/* Left 86px slot aligned with sidebar rail */}
+        <div className="flex w-[86px] shrink-0 items-center justify-center">
+          <button
+            onClick={() => {
+              setRoute('project')
+              setTab('overview')
+              setSelectedIssueId(null)
+            }}
+            className="cursor-pointer rounded-full p-1 transition-transform hover:scale-105"
+            title="Naxios"
+          >
+            <img
+              src={dark ? '/logo_cube_dark.png' : '/logo_cube_light.png'}
+              alt="Naxios"
+              className="animate-float-cube size-10 object-contain"
+            />
+          </button>
+        </div>
+
+        {/* Main topbar content */}
+        <div className="flex flex-1 items-center justify-between px-6">
+          {/* Project Switcher using VERBATIM GlassDropdownMenu */}
+          <GlassDropdownMenu>
+            <GlassDropdownMenuTrigger className="gap-2 font-semibold">
+              <span>{activeProject?.name ?? 'Panier Futé'}</span>
+              <ChevronDown className="size-3.5 opacity-60" />
+            </GlassDropdownMenuTrigger>
+            <GlassDropdownMenuContent align="start" className="min-w-[230px]">
+              {snap.projects.map((p) => (
+                <GlassDropdownMenuItem
+                  key={p.id}
+                  onSelect={() =>
+                    void api.selectProject(p.id).then((s) => {
+                      setSnap(s)
+                      setRepoInput(s.repo_path)
+                      setRoute('project')
+                      setSelectedIssueId(null)
+                    })
+                  }
+                >
+                  <span className="flex w-full items-center justify-between gap-4">
+                    <span className={p.id === snap.active_project_id ? 'font-semibold' : ''}>
+                      {p.name}
+                    </span>
+                    <span className="font-mono text-[11px] opacity-60">{p.key}</span>
+                  </span>
+                </GlassDropdownMenuItem>
+              ))}
+              <GlassDropdownMenuSeparator />
+              <GlassDropdownMenuItem
+                onSelect={() => {
+                  setRoute('projects')
+                  setSelectedIssueId(null)
+                }}
+              >
+                <Folder className="mr-2 inline size-3.5 opacity-70" />
+                {t.manageProjects}
+              </GlassDropdownMenuItem>
+              <GlassDropdownMenuItem onSelect={() => setNewProjOpen(true)}>
+                <Plus className="mr-2 inline size-3.5" />
+                {t.newProject}
+              </GlassDropdownMenuItem>
+            </GlassDropdownMenuContent>
+          </GlassDropdownMenu>
+
+          {/* Center Navigation using VERBATIM GlassTabs (sliding liquid-glass lens!) */}
+          <GlassTabs
+            aria-label="Project views"
+            value={route === 'project' ? tab : null}
+            onValueChange={(v) => {
+              setRoute('project')
+              setTab(v)
+              setSelectedIssueId(null)
+            }}
+            size="md"
+            options={[
+              { value: 'overview', label: t.overview },
+              { value: 'board', label: t.board },
+              { value: 'issues', label: t.issues },
+              { value: 'sprints', label: t.sprints },
+              { value: 'git', label: t.git },
+            ]}
+          />
+
+          {/* Right Utility Group using VERBATIM GlassButtonGroup */}
+          <GlassButtonGroup size="sm">
+            <GlassButtonGroupItem onClick={() => setCmdOpen(true)}>
+              <Search className="size-3.5" />
+              <span className="ml-1 text-[11px] opacity-75">Ctrl K</span>
+            </GlassButtonGroupItem>
+            <GlassButtonGroupItem
+              aria-label="Tutorial"
+              onClick={() => {
+                setTourStep(0)
+                syncTourRoute(0)
+              }}
+            >
+              <HelpCircle className="size-3.5" />
+            </GlassButtonGroupItem>
+            <GlassButtonGroupItem onClick={() => setLang(nextLang)}>
+              <span className="text-[11px] font-bold">{lang.toUpperCase()}</span>
+            </GlassButtonGroupItem>
+          </GlassButtonGroup>
+        </div>
+      </header>
+
+      {/* ===== BODY: CIRCULAR FLOATING LEFT RAIL + SCROLLABLE MAIN WORKSPACE ===== */}
+      <div className="flex min-h-0 flex-1">
+        {/* Left Floating Rail — strict fixed 86px width, circular buttons, NEVER widens on hover */}
+        <aside className="flex w-[86px] shrink-0 flex-col items-center justify-between py-6">
+          <div />
+          <GlassCard className="flex flex-col items-center gap-2 rounded-full! p-2">
+            {(
+              [
+                { id: 'projects', icon: Folder, label: t.projects, active: route === 'projects' || route === 'project' },
+                { id: 'inbox', icon: Inbox, label: t.inbox, active: route === 'inbox' },
+                { id: 'mcp', icon: Plug, label: t.mcp, active: route === 'mcp' },
+                { id: 'guide', icon: BookOpen, label: t.guide, active: route === 'guide' },
+              ] as const
+            ).map((item) => {
+              const Icon = item.icon
+              return (
+                <button
+                  key={item.id}
+                  title={item.label}
+                  onClick={() => {
+                    setRoute(item.id)
+                    setSelectedIssueId(null)
+                  }}
+                  className={`flex size-10 cursor-pointer items-center justify-center rounded-full transition-colors ${
+                    item.active
+                      ? dark
+                        ? 'bg-white text-slate-950 shadow-sm'
+                        : 'bg-slate-900 text-white shadow-sm'
+                      : dark
+                        ? 'text-slate-300 hover:bg-white/12'
+                        : 'text-slate-700 hover:bg-black/8'
+                  }`}
+                >
+                  <Icon className="size-[18px]" />
+                </button>
+              )
+            })}
+          </GlassCard>
+
+          <button
+            title={t.settings}
+            onClick={() => {
+              setRoute('settings')
+              setSelectedIssueId(null)
+            }}
+            className={`flex size-10 cursor-pointer items-center justify-center rounded-full transition-colors ${
+              route === 'settings'
+                ? dark
+                  ? 'bg-white text-slate-950 shadow-sm'
+                  : 'bg-slate-900 text-white shadow-sm'
+                : dark
+                  ? 'bg-white/10 text-slate-200 hover:bg-white/18'
+                  : 'bg-white/60 text-slate-800 hover:bg-white/90'
+            }`}
+          >
+            <Settings className="size-[18px]" />
+          </button>
+        </aside>
+
+        {/* Main Scrollable Content */}
+        <main className="min-w-0 flex-1 overflow-y-auto px-8 py-6">
+          {toast && (
+            <GlassCard className="mb-4 flex items-center justify-between px-4 py-2.5 text-xs">
+              <span>{toast}</span>
+              <button onClick={() => setToast(null)} className="cursor-pointer opacity-70 hover:opacity-100">
+                <X className="size-3.5" />
+              </button>
+            </GlassCard>
+          )}
+
+          {/* ---------- ISSUE DETAIL ---------- */}
+          {route === 'project' && selectedIssue ? (
+            <div className="grid grid-cols-12 gap-6">
+              <div className="col-span-8 flex flex-col gap-5">
+                <div className="flex items-center justify-between">
+                  <button
+                    onClick={() => setSelectedIssueId(null)}
+                    className="flex cursor-pointer items-center gap-1.5 text-xs font-semibold opacity-70 hover:opacity-100"
+                  >
+                    <span>All issues</span>
+                    <ChevronRight className="size-3.5" />
+                    <span className="font-mono">{selectedIssue.id}</span>
+                  </button>
+                  <div className="flex items-center gap-2">
+                    <GlassButton size="sm" onClick={() => setFocusMode(true)}>
+                      <Target className="mr-1.5 size-3.5" /> Focus
+                    </GlassButton>
+                    <GlassButton size="sm" onClick={() => setEditing((v) => !v)}>
+                      {editing ? 'Cancel' : 'Edit issue'}
+                    </GlassButton>
+                  </div>
+                </div>
+
+                {editing ? (
+                  <GlassCard className="flex flex-col gap-3 p-5">
+                    <GlassInput
+                      value={editTitle}
+                      onValueChange={setEditTitle}
+                      placeholder="Issue title"
+                    />
+                    <GlassInput
+                      value={editDesc}
+                      onValueChange={setEditDesc}
+                      placeholder="Description"
+                    />
+                    <div className="flex items-center justify-between pt-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs opacity-70">Estimate (h):</span>
+                        <GlassButton
+                          size="sm"
+                          onClick={() => setEditHours((h) => Math.max(1, h - 1))}
+                        >
+                          <Minus className="size-3.5" />
+                        </GlassButton>
+                        <span className="w-8 text-center font-mono text-sm font-semibold">
+                          {editHours}
+                        </span>
+                        <GlassButton
+                          size="sm"
+                          onClick={() => setEditHours((h) => Math.min(999, h + 1))}
+                        >
+                          <Plus className="size-3.5" />
+                        </GlassButton>
+                      </div>
+                      <GlassButton
+                        material="tinted"
+                        className="bg-indigo-600 text-white"
+                        size="sm"
+                        onClick={() =>
+                          void api
+                            .updateIssue(selectedIssue.id, editTitle, editDesc, editHours)
+                            .then((s) => {
+                              setSnap(s)
+                              setEditing(false)
+                            })
+                        }
+                      >
+                        Save changes
+                      </GlassButton>
+                    </div>
+                  </GlassCard>
+                ) : (
+                  <div className="flex flex-col gap-3">
+                    <h1 className="text-2xl font-bold">{selectedIssue.title}</h1>
+                    <GlassTabs
+                      aria-label="Issue status"
+                      size="sm"
+                      value={selectedIssue.status}
+                      onValueChange={(st) =>
+                        void api.moveIssue(selectedIssue.id, st).then(setSnap)
+                      }
+                      options={STATUSES.map((st) => ({
+                        value: st.id,
+                        label: st.label,
+                        icon: <StatusIcon status={st.id} />,
+                      }))}
+                    />
+                    <p className="text-sm leading-relaxed opacity-80">
+                      {selectedIssue.description || 'No description yet.'}
+                    </p>
+                  </div>
+                )}
+
+                {/* Labels */}
+                <GlassCard className="flex flex-col gap-3 p-4">
+                  <div className="text-xs font-semibold opacity-75">Labels</div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {selectedIssue.labels.map((lbl) => (
+                      <GlassButton
+                        key={lbl}
+                        size="sm"
+                        onClick={() =>
+                          void api.removeLabel(selectedIssue.id, lbl).then(setSnap)
+                        }
+                      >
+                        <TagIcon label={lbl} />
+                        <span className="mx-1.5 text-xs">{lbl}</span>
+                        <X className="size-3 opacity-60" />
+                      </GlassButton>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="mr-1 text-xs opacity-60">Quick tags:</span>
+                    {['bug', 'feat', 'ui', 'perf', 'security'].map((tag) => (
+                      <GlassButton
+                        key={tag}
+                        size="sm"
+                        onClick={() => void api.addLabel(selectedIssue.id, tag).then(setSnap)}
+                      >
+                        <TagIcon label={tag} />
+                        <span className="ml-1.5 text-xs">{tag}</span>
+                      </GlassButton>
+                    ))}
+                  </div>
+                  <form
+                    className="flex items-center gap-2"
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      if (!newLabel.trim()) return
+                      void api.addLabel(selectedIssue.id, newLabel).then((s) => {
+                        setSnap(s)
+                        setNewLabel('')
+                      })
+                    }}
+                  >
+                    <div className="flex-1">
+                      <GlassInput
+                        value={newLabel}
+                        onValueChange={setNewLabel}
+                        placeholder="Add custom tag (e.g. hotfix, backend)..."
+                      />
+                    </div>
+                    <GlassButton type="submit" size="sm" aria-label="Add label">
+                      <ArrowRight className="size-4" />
+                    </GlassButton>
+                  </form>
+                </GlassCard>
+
+                {/* Acceptance Criteria */}
+                <GlassCard className="flex flex-col gap-3 p-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold opacity-75">Acceptance criteria</span>
+                    <span className="font-mono text-xs opacity-60">
+                      {selectedIssue.criteria.filter((c) => c.completed).length} /{' '}
+                      {selectedIssue.criteria.length}
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    {selectedIssue.criteria.map((cr) => (
+                      <label key={cr.id} className="flex cursor-pointer items-center gap-3 text-sm">
+                        <Checkbox
+                          checked={cr.completed}
+                          theme={dark ? 'dark' : 'light'}
+                          onChange={() =>
+                            void api.toggleCriterion(selectedIssue.id, cr.id).then(setSnap)
+                          }
+                        />
+                        <span className={cr.completed ? 'line-through opacity-55' : ''}>
+                          {cr.text}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                  <form
+                    className="flex items-center gap-2 pt-1"
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      if (!newCrit.trim()) return
+                      void api.addCriterion(selectedIssue.id, newCrit).then((s) => {
+                        setSnap(s)
+                        setNewCrit('')
+                      })
+                    }}
+                  >
+                    <div className="flex-1">
+                      <GlassInput
+                        value={newCrit}
+                        onValueChange={setNewCrit}
+                        placeholder="Add acceptance criterion..."
+                      />
+                    </div>
+                    <GlassButton type="submit" size="sm" aria-label="Add criterion">
+                      <ArrowRight className="size-4" />
+                    </GlassButton>
+                  </form>
+                </GlassCard>
+
+                {/* Comments */}
+                <GlassCard className="flex flex-col gap-3 p-4">
+                  <span className="text-xs font-semibold opacity-75">
+                    Comments ({comments.length})
+                  </span>
+                  {comments.map((cm) => (
+                    <div
+                      key={cm.id}
+                      className="rounded-xl bg-black/5 px-3.5 py-2.5 text-sm dark:bg-white/6"
+                    >
+                      <div className="mb-1 flex justify-between text-xs opacity-60">
+                        <span className="font-semibold">{cm.author}</span>
+                        <span className="font-mono">{cm.created_at}</span>
+                      </div>
+                      <p>{cm.body}</p>
+                    </div>
+                  ))}
+                  <form
+                    className="flex items-center gap-2"
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      if (!newComment.trim()) return
+                      void api.addComment(selectedIssue.id, newComment).then((list) => {
+                        setComments(list)
+                        setNewComment('')
+                      })
+                    }}
+                  >
+                    <div className="flex-1">
+                      <GlassInput
+                        value={newComment}
+                        onValueChange={setNewComment}
+                        placeholder="Write a comment..."
+                      />
+                    </div>
+                    <GlassButton type="submit" size="sm" aria-label="Post comment">
+                      <ArrowRight className="size-4" />
+                    </GlassButton>
+                  </form>
+                </GlassCard>
+              </div>
+
+              {/* Properties Card */}
+              <div className="col-span-4">
+                <GlassCard className="flex flex-col gap-3 p-5 text-sm">
+                  <h2 className="font-semibold">Properties</h2>
+                  <div className="flex justify-between">
+                    <span className="opacity-60">Priority</span>
+                    <span className={`font-semibold ${PRIO_COLOR[selectedIssue.priority]}`}>
+                      {selectedIssue.priority}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="opacity-60">Estimate</span>
+                    <span className="font-mono">{selectedIssue.estimate_hours} h</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="opacity-60">Sprint</span>
+                    <span>{activeSprint?.name ?? '—'}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="opacity-60">GitHub</span>
+                    <span className="font-mono text-xs text-emerald-500">
+                      {selectedIssue.github_issue_number
+                        ? `GH #${selectedIssue.github_issue_number}`
+                        : 'Local only'}
+                    </span>
+                  </div>
+                  <div className="pt-3">
+                    <GlassButton
+                      size="sm"
+                      material="tinted"
+                      className="bg-rose-500/85 text-white"
+                      onClick={() =>
+                        void api.deleteIssue(selectedIssue.id).then((s) => {
+                          setSnap(s)
+                          setSelectedIssueId(null)
+                        })
+                      }
+                    >
+                      <Trash2 className="mr-1.5 size-3.5" /> Delete issue
+                    </GlassButton>
+                  </div>
+                </GlassCard>
+              </div>
+            </div>
+          ) : null}
+
+          {/* ---------- OVERVIEW ---------- */}
+          {route === 'project' && !selectedIssue && tab === 'overview' && (
+            <div className="flex flex-col gap-6">
+              <div className="grid grid-cols-12 items-center gap-6">
+                {/* Animated SVG Progress Ring */}
+                <div className="col-span-5 flex flex-col items-center justify-center gap-4">
+                  <div className="relative flex size-56 items-center justify-center">
+                    <svg className="size-full -rotate-90" viewBox="0 0 120 120">
+                      <circle
+                        cx="60"
+                        cy="60"
+                        r="50"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="8"
+                        className="opacity-10"
+                      />
+                      <circle
+                        cx="60"
+                        cy="60"
+                        r="50"
+                        fill="none"
+                        stroke="url(#naxGrad)"
+                        strokeWidth="8"
+                        strokeLinecap="round"
+                        strokeDasharray={314.16}
+                        strokeDashoffset={314.16 * (1 - pct / 100)}
+                        className="transition-all duration-700"
+                      />
+                      <defs>
+                        <linearGradient id="naxGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                          <stop offset="0%" stopColor="#6366f1" />
+                          <stop offset="100%" stopColor="#38bdf8" />
+                        </linearGradient>
+                      </defs>
+                    </svg>
+                    <div className="absolute flex flex-col items-center">
+                      <span className="text-4xl font-bold">{pct}%</span>
+                      <span className="text-xs font-medium opacity-70">{t.sprintHealth}</span>
+                      <span className="font-mono text-[11px] opacity-55">
+                        {doneIssues} / {totalIssues} done
+                      </span>
+                    </div>
+                  </div>
+                  <div className="text-center">
+                    <div className="font-mono text-xs opacity-60">
+                      {activeSprint?.name ?? 'Sprint 01'} · {activeSprint?.date_range ?? 'Active'}
+                    </div>
+                    <div className="mt-1 text-lg font-bold">
+                      {activeProject?.name ?? 'Naxios'}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 2x2 Liquid Glass Bento Grid */}
+                <div className="col-span-7 grid grid-cols-2 gap-4">
+                  <GlassCard className="flex h-44 flex-col justify-between p-5">
+                    <div className="flex justify-between text-xs font-semibold opacity-70">
+                      <span>{t.sprintHealth}</span>
+                      <span className="font-mono">{activeSprint?.date_range}</span>
+                    </div>
+                    <div className="flex items-baseline gap-2">
+                      <span className="text-3xl font-bold">{remainingHours} h</span>
+                      <span className="text-xs opacity-60">{t.remaining}</span>
+                    </div>
+                    <GlassButton size="sm" onClick={() => setTab('board')}>
+                      {t.board} <ArrowRight className="ml-1.5 size-3.5" />
+                    </GlassButton>
+                  </GlassCard>
+
+                  <GlassCard className="flex h-44 flex-col justify-between p-5">
+                    <div className="flex justify-between text-xs font-semibold opacity-70">
+                      <span>{t.activeIssues}</span>
+                      <span className="font-mono">{inProgressIssues.length}</span>
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      {inProgressIssues.slice(0, 2).map((iss) => (
+                        <button
+                          key={iss.id}
+                          onClick={() => openIssue(iss)}
+                          className="flex cursor-pointer items-center justify-between truncate rounded-lg px-2 py-1 text-left text-xs hover:bg-black/5 dark:hover:bg-white/8"
+                        >
+                          <span className="truncate">{iss.title}</span>
+                          <ChevronRight className="size-3 shrink-0 opacity-50" />
+                        </button>
+                      ))}
+                    </div>
+                    <GlassButton size="sm" onClick={() => setTab('issues')}>
+                      {t.issues} <ArrowRight className="ml-1.5 size-3.5" />
+                    </GlassButton>
+                  </GlassCard>
+
+                  <GlassCard className="flex h-44 flex-col justify-between p-5">
+                    <div className="flex justify-between text-xs font-semibold opacity-70">
+                      <span>{t.workingTree}</span>
+                      <span className="font-mono">{snap.repo_status.branch}</span>
+                    </div>
+                    <div className="text-3xl font-bold">{snap.repo_status.files.length}</div>
+                    <GlassButton size="sm" onClick={() => setTab('git')}>
+                      {t.git} <ArrowRight className="ml-1.5 size-3.5" />
+                    </GlassButton>
+                  </GlassCard>
+
+                  <GlassCard className="flex h-44 flex-col justify-between p-5">
+                    <div className="flex justify-between text-xs font-semibold opacity-70">
+                      <span>{t.localMcp}</span>
+                      <span className="font-semibold text-emerald-500">● {t.online}</span>
+                    </div>
+                    <div>
+                      <div className="text-lg font-bold">
+                        {snap.mcp_clients.length} connected clients
+                      </div>
+                      <div className="text-xs opacity-65">{pendingApprovals} pending approvals</div>
+                    </div>
+                    <GlassButton size="sm" onClick={() => setRoute('mcp')}>
+                      {t.mcp} <ArrowRight className="ml-1.5 size-3.5" />
+                    </GlassButton>
+                  </GlassCard>
+                </div>
+              </div>
+
+              {/* Bottom Full-Width Row: Sprint Issues + Recent Activity */}
+              <div className="grid grid-cols-12 gap-5">
+                <GlassCard className="col-span-7 flex flex-col gap-3 p-5">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-semibold">
+                      {activeSprint?.name ?? 'Sprint'} · {t.issues}
+                    </h2>
+                    <GlassButton
+                      size="sm"
+                      onClick={() => {
+                        setNewIssueStatus('Todo')
+                        setNewIssueOpen(true)
+                      }}
+                    >
+                      <Plus className="mr-1 size-3.5" /> {t.newIssue}
+                    </GlassButton>
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    {snap.issues.slice(0, 6).map((iss) => (
+                      <button
+                        key={iss.id}
+                        onClick={() => openIssue(iss)}
+                        className="flex cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-left text-sm hover:bg-black/5 dark:hover:bg-white/8"
+                      >
+                        <StatusIcon status={iss.status} />
+                        <span className="font-mono text-xs opacity-55">{iss.id}</span>
+                        <span className="flex-1 truncate font-medium">{iss.title}</span>
+                        <span className={`text-xs font-medium ${PRIO_COLOR[iss.priority]}`}>
+                          {iss.priority}
+                        </span>
+                        <span className="font-mono text-xs opacity-60">{iss.estimate_hours} h</span>
+                      </button>
+                    ))}
+                  </div>
+                </GlassCard>
+
+                <GlassCard className="col-span-5 flex flex-col gap-3 p-5">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-semibold">Recent activity</h2>
+                    <GlassButton size="sm" onClick={() => setRoute('guide')}>
+                      <BookOpen className="mr-1.5 size-3.5" /> {t.guide}
+                    </GlassButton>
+                  </div>
+                  <div className="flex flex-col gap-2.5 text-xs">
+                    {snap.activity.slice(0, 6).map((ev) => (
+                      <div key={ev.id} className="flex items-start gap-2.5">
+                        <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-indigo-500" />
+                        <div>
+                          <div className="font-medium">{ev.summary}</div>
+                          <div className="opacity-55">
+                            {ev.source} · {ev.time_label}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </GlassCard>
+              </div>
+            </div>
+          )}
+
+          {/* ---------- BOARD (HTML5 Drag & Drop + GlassInput search + GlassTabs filter) ---------- */}
+          {route === 'project' && !selectedIssue && (tab === 'board' || tab === 'issues') && (
+            <div className="flex flex-col gap-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <h1 className="text-xl font-bold">{activeSprint?.name ?? 'Sprint'}</h1>
+                  <span className="text-xs opacity-60">{filteredIssues.length} issues</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <GlassButton
+                    size="sm"
+                    onClick={() =>
+                      void api
+                        .syncGitHubIssues()
+                        .then(([s, msg]) => {
+                          setSnap(s)
+                          notify(msg)
+                        })
+                        .catch((e) => notify(String(e)))
+                    }
+                  >
+                    <RefreshCw className="mr-1.5 size-3.5" /> Sync GitHub
+                  </GlassButton>
+                  <GlassButton
+                    size="sm"
+                    onClick={() => {
+                      setNewIssueStatus('Todo')
+                      setNewIssueOpen(true)
+                    }}
+                  >
+                    <Plus className="mr-1 size-3.5" /> {t.newIssue}
+                  </GlassButton>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="w-64">
+                  <GlassInput
+                    value={search}
+                    onValueChange={setSearch}
+                    placeholder="Filter issues..."
+                    start={<Search className="size-3.5 opacity-60" />}
+                  />
+                </div>
+                <GlassTabs
+                  aria-label="Priority filter"
+                  size="sm"
+                  value={prioFilter}
+                  onValueChange={(v) => setPrioFilter(v as Priority | 'All')}
+                  options={[
+                    { value: 'All', label: 'All' },
+                    ...PRIORITIES.map((p) => ({ value: p, label: p })),
+                  ]}
+                />
+                {tab === 'board' && (
+                  <GlassButtonGroup size="sm">
+                    <GlassButtonGroupItem onClick={() => setBoardListMode(false)}>
+                      <LayoutGrid className="size-3.5" />
+                    </GlassButtonGroupItem>
+                    <GlassButtonGroupItem onClick={() => setBoardListMode(true)}>
+                      <List className="size-3.5" />
+                    </GlassButtonGroupItem>
+                  </GlassButtonGroup>
+                )}
+              </div>
+
+              {tab === 'issues' || boardListMode ? (
+                <GlassCard className="flex flex-col divide-y divide-black/5 p-3 dark:divide-white/8">
+                  {filteredIssues.map((iss) => (
+                    <button
+                      key={iss.id}
+                      onClick={() => openIssue(iss)}
+                      className="flex cursor-pointer items-center gap-4 px-3 py-2.5 text-left text-sm hover:bg-black/4 dark:hover:bg-white/6"
+                    >
+                      <span className="w-20 font-mono text-xs opacity-60">{iss.id}</span>
+                      <span className="flex-1 font-medium">{iss.title}</span>
+                      <span className="flex w-28 items-center gap-1.5 text-xs">
+                        <StatusIcon status={iss.status} />
+                        {iss.status}
+                      </span>
+                      <span className={`w-16 text-xs font-medium ${PRIO_COLOR[iss.priority]}`}>
+                        {iss.priority}
+                      </span>
+                      <span className="w-12 text-right font-mono text-xs opacity-60">
+                        {iss.estimate_hours} h
+                      </span>
+                    </button>
+                  ))}
+                </GlassCard>
+              ) : (
+                <div className="grid grid-cols-5 gap-3.5">
+                  {STATUSES.map((col) => {
+                    const items = filteredIssues.filter((i) => i.status === col.id)
+                    const isOver = dragOverCol === col.id
+                    return (
+                      <div
+                        key={col.id}
+                        onDragOver={(e) => {
+                          e.preventDefault()
+                          setDragOverCol(col.id)
+                        }}
+                        onDragLeave={() => setDragOverCol((cur) => (cur === col.id ? null : cur))}
+                        onDrop={(e) => {
+                          e.preventDefault()
+                          setDragOverCol(null)
+                          if (dragIssueId) {
+                            void api.moveIssue(dragIssueId, col.id).then(setSnap)
+                            setDragIssueId(null)
+                          }
+                        }}
+                        className={`flex min-h-[420px] flex-col gap-2.5 rounded-2xl p-2 transition-colors ${
+                          isOver ? 'bg-indigo-500/12 ring-1 ring-indigo-500/40' : ''
+                        }`}
+                      >
+                        <div className="flex items-center justify-between px-1 text-xs font-semibold">
+                          <span className="flex items-center gap-1.5">
+                            <StatusIcon status={col.id} />
+                            {col.label}
+                          </span>
+                          <span className="font-mono opacity-55">{items.length}</span>
+                        </div>
+                        {items.map((iss) => (
+                          <div
+                            key={iss.id}
+                            draggable
+                            onDragStart={() => setDragIssueId(iss.id)}
+                            onDragEnd={() => {
+                              setDragIssueId(null)
+                              setDragOverCol(null)
+                            }}
+                            onClick={() => openIssue(iss)}
+                            className="cursor-grab active:cursor-grabbing"
+                          >
+                            <GlassCard className="flex flex-col gap-2 p-3.5">
+                              <div className="flex items-center justify-between">
+                                <span className="font-mono text-[11px] opacity-55">{iss.id}</span>
+                                {iss.github_issue_number && (
+                                  <span className="font-mono text-[10px] text-emerald-500">
+                                    GH #{iss.github_issue_number}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-sm font-semibold leading-snug">{iss.title}</div>
+                              {iss.labels.length > 0 && (
+                                <div className="flex flex-wrap gap-1">
+                                  {iss.labels.slice(0, 3).map((l) => (
+                                    <span
+                                      key={l}
+                                      className="inline-flex items-center gap-1 rounded-md bg-black/6 px-1.5 py-0.5 text-[10px] dark:bg-white/10"
+                                    >
+                                      <TagIcon label={l} />
+                                      {l}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                              <div className="flex items-center justify-between pt-1 text-[11px]">
+                                <span className={`font-medium ${PRIO_COLOR[iss.priority]}`}>
+                                  {iss.priority}
+                                </span>
+                                <span className="font-mono opacity-60">{iss.estimate_hours} h</span>
+                              </div>
+                            </GlassCard>
+                          </div>
+                        ))}
+                        <button
+                          onClick={() => {
+                            setNewIssueStatus(col.id)
+                            setNewIssueOpen(true)
+                          }}
+                          className="flex cursor-pointer items-center gap-1.5 rounded-xl px-2 py-1.5 text-xs opacity-55 hover:bg-black/5 hover:opacity-100 dark:hover:bg-white/8"
+                        >
+                          <Plus className="size-3.5" /> Add issue
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ---------- SPRINTS ---------- */}
+          {route === 'project' && !selectedIssue && tab === 'sprints' && (
+            <div className="flex flex-col gap-5">
+              <GlassCard className="flex items-center gap-3 p-4">
+                <div className="w-56">
+                  <GlassInput value={spName} onValueChange={setSpName} placeholder="Sprint name" />
+                </div>
+                <div className="flex-1">
+                  <GlassInput value={spGoal} onValueChange={setSpGoal} placeholder="Sprint goal" />
+                </div>
+                <GlassButton
+                  size="sm"
+                  onClick={() =>
+                    void api.createSprint(spName, spGoal).then((s) => {
+                      setSnap(s)
+                      setSpName('')
+                      setSpGoal('')
+                    })
+                  }
+                >
+                  <Plus className="mr-1 size-3.5" /> Create sprint
+                </GlassButton>
+              </GlassCard>
+              <div className="grid grid-cols-2 gap-4">
+                {snap.sprints.map((sp) => (
+                  <GlassCard key={sp.id} className="flex items-center justify-between p-5">
+                    <div>
+                      <div className="font-semibold">{sp.name}</div>
+                      <div className="text-xs opacity-65">{sp.goal}</div>
+                    </div>
+                    {sp.active ? (
+                      <GlassBadge>Active</GlassBadge>
+                    ) : (
+                      <GlassButton
+                        size="sm"
+                        onClick={() => void api.activateSprint(sp.id).then(setSnap)}
+                      >
+                        Set active
+                      </GlassButton>
+                    )}
+                  </GlassCard>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* ---------- GIT WORKSPACE ---------- */}
+          {route === 'project' && !selectedIssue && tab === 'git' && (
+            <div className="flex flex-col gap-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <GlassTabs
+                  aria-label="Git sections"
+                  size="sm"
+                  value={gitTab}
+                  onValueChange={(v) => setGitTab(v as GitSubTab)}
+                  options={[
+                    { value: 'changes', label: `Changes (${snap.repo_status.files.length})` },
+                    { value: 'conflicts', label: `Conflicts (${snap.conflicts.length})` },
+                    { value: 'checks', label: `Checks (${snap.pre_push_checks.length})` },
+                    { value: 'history', label: 'History' },
+                    { value: 'branches', label: 'Branches' },
+                    { value: 'prs', label: 'Pull Requests' },
+                  ]}
+                />
+                <div className="flex items-center gap-2">
+                  <GlassButton
+                    size="sm"
+                    onClick={() =>
+                      void api
+                        .gitFetch()
+                        .then(([s, m]) => {
+                          setSnap(s)
+                          notify(m)
+                        })
+                        .catch((e) => notify(String(e)))
+                    }
+                  >
+                    Fetch
+                  </GlassButton>
+                  <GlassButton
+                    size="sm"
+                    onClick={() =>
+                      void api
+                        .gitPush()
+                        .then(([s, m]) => {
+                          setSnap(s)
+                          notify(m)
+                        })
+                        .catch((e) => notify(String(e)))
+                    }
+                  >
+                    Push
+                  </GlassButton>
+                </div>
+              </div>
+
+              <GlassCard className="flex items-center gap-3 p-3.5">
+                <div className="flex-1">
+                  <GlassInput
+                    value={repoInput}
+                    onValueChange={setRepoInput}
+                    placeholder="Local Git repository path (e.g. C:\Users\...\MyRepo)"
+                  />
+                </div>
+                <GlassButton
+                  size="sm"
+                  onClick={() => void api.attachRepo(repoInput).then(setSnap)}
+                >
+                  Attach repo
+                </GlassButton>
+              </GlassCard>
+
+              {gitTab === 'changes' && (
+                <div className="grid grid-cols-12 gap-4">
+                  <GlassCard className="col-span-4 flex flex-col gap-2 p-4">
+                    <div className="text-xs font-semibold opacity-65">
+                      Changed files ({snap.repo_status.files.length})
+                    </div>
+                    {snap.repo_status.files.length === 0 ? (
+                      <div className="py-6 text-center text-xs opacity-55">
+                        Working tree clean (no changes).
+                      </div>
+                    ) : (
+                      snap.repo_status.files.map((f) => (
+                        <div
+                          key={f.path}
+                          className={`flex items-center justify-between rounded-xl px-2.5 py-2 text-xs ${
+                            snap.selected_diff_file === f.path
+                              ? 'bg-black/8 dark:bg-white/12'
+                              : 'hover:bg-black/4 dark:hover:bg-white/6'
+                          }`}
+                        >
+                          <button
+                            onClick={() => void api.selectDiffFile(f.path).then(setSnap)}
+                            className="flex-1 cursor-pointer truncate text-left font-mono"
+                          >
+                            {f.file_name}
+                          </button>
+                          <button
+                            onClick={() =>
+                              void (f.staged ? api.unstageFile(f.path) : api.stageFile(f.path)).then(
+                                setSnap,
+                              )
+                            }
+                            className="ml-2 cursor-pointer rounded-md px-1.5 py-0.5 font-mono hover:bg-black/10 dark:hover:bg-white/15"
+                          >
+                            {f.staged ? '−' : '+'}
+                          </button>
+                        </div>
+                      ))
+                    )}
+                    <div className="mt-2 flex flex-col gap-2 border-t border-black/10 pt-3 dark:border-white/10">
+                      <GlassInput
+                        value={commitMsg}
+                        onValueChange={setCommitMsg}
+                        placeholder="Commit message..."
+                      />
+                      <GlassButton
+                        size="sm"
+                        onClick={() =>
+                          void api
+                            .commitChanges(commitMsg)
+                            .then(([s, m]) => {
+                              setSnap(s)
+                              setCommitMsg('')
+                              notify(m)
+                            })
+                            .catch((e) => notify(String(e)))
+                        }
+                      >
+                        Commit staged
+                      </GlassButton>
+                    </div>
+                  </GlassCard>
+
+                  <GlassCard className="col-span-8 flex flex-col gap-2 p-4">
+                    <div className="flex items-center justify-between font-mono text-xs">
+                      <span>{snap.current_diff.path}</span>
+                      <span>
+                        <span className="text-emerald-500">+{snap.current_diff.additions}</span>{' '}
+                        <span className="text-rose-500">-{snap.current_diff.deletions}</span>
+                      </span>
+                    </div>
+                    <div className="max-h-[460px] overflow-auto rounded-xl bg-black/5 p-3 font-mono text-xs dark:bg-black/35">
+                      {snap.current_diff.lines.map((l, idx) => (
+                        <div
+                          key={idx}
+                          className={
+                            l.kind === 'Add'
+                              ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                              : l.kind === 'Remove'
+                                ? 'bg-rose-500/15 text-rose-600 dark:text-rose-300'
+                                : l.kind === 'Hunk'
+                                  ? 'text-sky-500'
+                                  : 'opacity-75'
+                          }
+                        >
+                          {l.content}
+                        </div>
+                      ))}
+                    </div>
+                  </GlassCard>
+                </div>
+              )}
+
+              {gitTab === 'conflicts' && (
+                <GlassCard className="flex flex-col gap-3 p-5">
+                  {snap.conflicts.length === 0 ? (
+                    <div className="text-sm opacity-65">No merge conflicts detected.</div>
+                  ) : (
+                    snap.conflicts.map((cf) => (
+                      <div key={cf.path} className="flex flex-col gap-2 rounded-xl bg-black/5 p-4 dark:bg-white/6">
+                        <div className="flex items-center justify-between">
+                          <span className="font-mono text-sm font-semibold">{cf.path}</span>
+                          <div className="flex gap-2">
+                            <GlassButton
+                              size="sm"
+                              onClick={() =>
+                                void api
+                                  .resolveConflict(cf.path, 'ours')
+                                  .then(([s, m]) => {
+                                    setSnap(s)
+                                    notify(m)
+                                  })
+                              }
+                            >
+                              Keep Ours
+                            </GlassButton>
+                            <GlassButton
+                              size="sm"
+                              onClick={() =>
+                                void api
+                                  .resolveConflict(cf.path, 'theirs')
+                                  .then(([s, m]) => {
+                                    setSnap(s)
+                                    notify(m)
+                                  })
+                              }
+                            >
+                              Keep Theirs
+                            </GlassButton>
+                            <GlassButton
+                              size="sm"
+                              onClick={() =>
+                                void api
+                                  .resolveConflict(cf.path, 'both')
+                                  .then(([s, m]) => {
+                                    setSnap(s)
+                                    notify(m)
+                                  })
+                              }
+                            >
+                              Keep Both
+                            </GlassButton>
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </GlassCard>
+              )}
+
+              {gitTab === 'checks' && (
+                <div className="flex flex-col gap-4">
+                  <GlassCard className="flex items-center gap-3 p-4">
+                    <div className="w-52">
+                      <GlassInput value={chkName} onValueChange={setChkName} placeholder="Check name" />
+                    </div>
+                    <div className="flex-1">
+                      <GlassInput
+                        value={chkCmd}
+                        onValueChange={setChkCmd}
+                        placeholder="Shell command (e.g. cargo test --workspace)"
+                      />
+                    </div>
+                    <GlassButton
+                      size="sm"
+                      onClick={() =>
+                        void api.addCheck(chkName, chkCmd).then((s) => {
+                          setSnap(s)
+                          setChkName('')
+                          setChkCmd('')
+                        })
+                      }
+                    >
+                      <Plus className="mr-1 size-3.5" /> Add
+                    </GlassButton>
+                    <GlassButton size="sm" onClick={() => void api.runCheck(null).then(setSnap)}>
+                      <Play className="mr-1 size-3.5" /> Run all
+                    </GlassButton>
+                  </GlassCard>
+                  <div className="flex flex-col gap-2.5">
+                    {snap.pre_push_checks.map((chk) => (
+                      <GlassCard key={chk.id} className="flex items-center justify-between p-4">
+                        <div>
+                          <div className="flex items-center gap-2 font-semibold">
+                            <span>{chk.name}</span>
+                            <span
+                              className={`text-xs ${
+                                chk.last_status === 'Passed'
+                                  ? 'text-emerald-500'
+                                  : chk.last_status === 'Failed'
+                                    ? 'text-rose-500'
+                                    : 'opacity-50'
+                              }`}
+                            >
+                              {chk.last_status}
+                            </span>
+                          </div>
+                          <div className="font-mono text-xs opacity-65">{chk.command}</div>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <label className="flex items-center gap-2 text-xs">
+                            <span>Blocks Push</span>
+                            <Switch
+                              checked={chk.required_before_push}
+                              theme={dark ? 'dark' : 'light'}
+                              onChange={() =>
+                                void api.toggleCheck(chk.id, 'required').then(setSnap)
+                              }
+                            />
+                          </label>
+                          <GlassButton
+                            size="sm"
+                            onClick={() => void api.runCheck(chk.id).then(setSnap)}
+                          >
+                            <Play className="size-3.5" />
+                          </GlassButton>
+                          <GlassButton
+                            size="sm"
+                            onClick={() => void api.deleteCheck(chk.id).then(setSnap)}
+                          >
+                            <Trash2 className="size-3.5 text-rose-500" />
+                          </GlassButton>
+                        </div>
+                      </GlassCard>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {gitTab === 'history' && (
+                <GlassCard className="flex flex-col divide-y divide-black/5 p-4 dark:divide-white/8">
+                  {snap.recent_commits.map((c) => (
+                    <div key={c.hash} className="flex items-center gap-4 py-2.5 text-sm">
+                      <span className="font-mono text-xs text-indigo-500">{c.hash}</span>
+                      <span className="flex-1">{c.summary}</span>
+                      <span className="text-xs opacity-60">{c.author}</span>
+                      <span className="font-mono text-xs opacity-50">{c.date}</span>
+                    </div>
+                  ))}
+                </GlassCard>
+              )}
+
+              {gitTab === 'branches' && (
+                <GlassCard className="flex flex-col gap-3 p-4">
+                  <div className="flex gap-2">
+                    <div className="flex-1">
+                      <GlassInput
+                        value={newBranch}
+                        onValueChange={setNewBranch}
+                        placeholder="New branch (e.g. feat/login)"
+                      />
+                    </div>
+                    <GlassButton
+                      size="sm"
+                      onClick={() =>
+                        void api
+                          .createBranch(newBranch)
+                          .then(([s, m]) => {
+                            setSnap(s)
+                            setNewBranch('')
+                            notify(m)
+                          })
+                          .catch((e) => notify(String(e)))
+                      }
+                    >
+                      Create branch
+                    </GlassButton>
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    {snap.repo_status.branches.map((b) => (
+                      <div key={b} className="flex items-center justify-between rounded-xl px-3 py-2 text-sm">
+                        <span className="font-mono">{b}</span>
+                        {b === snap.repo_status.branch ? (
+                          <GlassBadge>Current</GlassBadge>
+                        ) : (
+                          <GlassButton
+                            size="sm"
+                            onClick={() =>
+                              void api
+                                .switchBranch(b)
+                                .then(([s, m]) => {
+                                  setSnap(s)
+                                  notify(m)
+                                })
+                                .catch((e) => notify(String(e)))
+                            }
+                          >
+                            Checkout
+                          </GlassButton>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </GlassCard>
+              )}
+
+              {gitTab === 'prs' && (
+                <GlassCard className="flex flex-col gap-2 p-4">
+                  {snap.pull_requests.length === 0 ? (
+                    <div className="text-sm opacity-65">No pull requests found.</div>
+                  ) : (
+                    snap.pull_requests.map((pr) => (
+                      <div key={pr.number} className="flex items-center justify-between py-2 text-sm">
+                        <span>
+                          <span className="mr-2 font-mono text-xs opacity-60">#{pr.number}</span>
+                          {pr.title}
+                        </span>
+                        <GlassBadge>{pr.state}</GlassBadge>
+                      </div>
+                    ))
+                  )}
+                </GlassCard>
+              )}
+            </div>
+          )}
+
+          {/* ---------- PROJECTS DIRECTORY ---------- */}
+          {route === 'projects' && (
+            <div className="flex flex-col gap-4">
+              <div className="flex items-center justify-between">
+                <h1 className="text-2xl font-bold">{t.projects}</h1>
+                <GlassButton size="sm" onClick={() => setNewProjOpen(true)}>
+                  <Plus className="mr-1 size-3.5" /> {t.newProject}
+                </GlassButton>
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                {snap.projects.map((p) => (
+                  <GlassCard key={p.id} className="flex items-center justify-between p-5">
+                    <div>
+                      <div className="flex items-center gap-2 font-semibold">
+                        <span>{p.name}</span>
+                        <span className="font-mono text-xs opacity-55">{p.key}</span>
+                        {p.id === snap.active_project_id && <GlassBadge>Active</GlassBadge>}
+                      </div>
+                      <div className="mt-1 font-mono text-xs opacity-60">
+                        {p.repo_path ?? 'No Git repo linked'}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {p.id !== snap.active_project_id && (
+                        <GlassButton
+                          size="sm"
+                          onClick={() =>
+                            void api.selectProject(p.id).then((s) => {
+                              setSnap(s)
+                              setRepoInput(s.repo_path)
+                              setRoute('project')
+                            })
+                          }
+                        >
+                          Open
+                        </GlassButton>
+                      )}
+                      {snap.projects.length > 1 && (
+                        <GlassButton
+                          size="sm"
+                          onClick={() => void api.deleteProject(p.id).then(setSnap)}
+                        >
+                          <Trash2 className="size-3.5 text-rose-500" />
+                        </GlassButton>
+                      )}
+                    </div>
+                  </GlassCard>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* ---------- INBOX ---------- */}
+          {route === 'inbox' && (
+            <GlassCard className="flex flex-col gap-3 p-5">
+              <h1 className="text-xl font-bold">{t.inbox}</h1>
+              {snap.activity.map((ev) => (
+                <div key={ev.id} className="flex items-center justify-between py-2 text-sm">
+                  <span>{ev.summary}</span>
+                  <span className="font-mono text-xs opacity-55">{ev.time_label}</span>
+                </div>
+              ))}
+            </GlassCard>
+          )}
+
+          {/* ---------- MCP & AGENTS ---------- */}
+          {route === 'mcp' && (
+            <div className="grid grid-cols-12 gap-5">
+              <GlassCard className="col-span-4 flex flex-col gap-2 p-4">
+                <h2 className="text-sm font-semibold">Connected Clients</h2>
+                {snap.mcp_clients.map((cl) => (
+                  <button
+                    key={cl.id}
+                    onClick={() => setSelectedClientId(cl.id)}
+                    className={`flex cursor-pointer items-center justify-between rounded-xl px-3 py-2.5 text-left text-sm ${
+                      selectedClientId === cl.id
+                        ? 'bg-black/8 font-semibold dark:bg-white/12'
+                        : 'hover:bg-black/4 dark:hover:bg-white/6'
+                    }`}
+                  >
+                    <span>{cl.name}</span>
+                    <span className="font-mono text-xs opacity-60">{cl.transport}</span>
+                  </button>
+                ))}
+              </GlassCard>
+
+              <GlassCard className="col-span-8 flex flex-col gap-4 p-5">
+                <h2 className="text-sm font-semibold">Permissions (click to cycle)</h2>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {Object.entries(
+                    snap.mcp_clients.find((c) => c.id === selectedClientId)?.permissions ?? {},
+                  ).map(([cap, lvl]) => (
+                    <GlassButton
+                      key={cap}
+                      size="sm"
+                      onClick={() =>
+                        void api.cyclePermission(selectedClientId, cap).then(setSnap)
+                      }
+                    >
+                      <span className="flex w-full items-center justify-between gap-3 text-xs">
+                        <span className="font-mono">{cap}</span>
+                        <span
+                          className={
+                            lvl === 'Allowed'
+                              ? 'text-emerald-500'
+                              : lvl === 'Approval'
+                                ? 'text-amber-500'
+                                : 'text-rose-500'
+                          }
+                        >
+                          {lvl}
+                        </span>
+                      </span>
+                    </GlassButton>
+                  ))}
+                </div>
+              </GlassCard>
+            </div>
+          )}
+
+          {/* ---------- GUIDE & DOCUMENTATION CENTER ---------- */}
+          {route === 'guide' && (
+            <div className="grid grid-cols-12 gap-5">
+              <div className="col-span-4 flex flex-col gap-3">
+                <GlassButton
+                  onClick={() => {
+                    setTourStep(0)
+                    syncTourRoute(0)
+                  }}
+                >
+                  <Play className="mr-1.5 size-3.5" /> {t.startTour}
+                </GlassButton>
+                <GlassCard className="flex flex-col gap-1 p-2">
+                  {docs.map((ch, idx) => (
+                    <button
+                      key={ch.id}
+                      onClick={() => setGuideIdx(idx)}
+                      className={`cursor-pointer rounded-xl px-3 py-2.5 text-left text-sm ${
+                        guideIdx === idx
+                          ? 'bg-black/8 font-semibold dark:bg-white/12'
+                          : 'hover:bg-black/4 dark:hover:bg-white/6'
+                      }`}
+                    >
+                      {ch.title}
+                    </button>
+                  ))}
+                </GlassCard>
+              </div>
+              <GlassCard className="col-span-8 flex flex-col gap-5 p-6">
+                {docs[guideIdx] && (
+                  <>
+                    <div>
+                      <h1 className="text-2xl font-bold">{docs[guideIdx].title}</h1>
+                      <p className="mt-1 text-sm opacity-70">{docs[guideIdx].subtitle}</p>
+                    </div>
+                    {docs[guideIdx].sections.map((sec, idx) => (
+                      <div key={idx} className="flex flex-col gap-1.5">
+                        <h2 className="text-base font-semibold">{sec.heading}</h2>
+                        <p className="whitespace-pre-line text-sm leading-relaxed opacity-85">
+                          {sec.body}
+                        </p>
+                      </div>
+                    ))}
+                  </>
+                )}
+              </GlassCard>
+            </div>
+          )}
+
+          {/* ---------- SETTINGS ---------- */}
+          {route === 'settings' && (
+            <div className="flex max-w-2xl flex-col gap-4">
+              <h1 className="text-2xl font-bold">{t.settings}</h1>
+              <GlassCard className="flex items-center justify-between p-5">
+                <div>
+                  <div className="font-semibold">{t.language}</div>
+                  <div className="text-xs opacity-65">Français / English / Deutsch</div>
+                </div>
+                <GlassTabs
+                  aria-label="Language"
+                  size="sm"
+                  value={lang}
+                  onValueChange={(v) => setLang(v as Language)}
+                  options={[
+                    { value: 'En', label: 'English' },
+                    { value: 'Fr', label: 'Français' },
+                    { value: 'De', label: 'Deutsch' },
+                  ]}
+                />
+              </GlassCard>
+
+              <GlassCard className="flex items-center justify-between p-5">
+                <div>
+                  <div className="font-semibold">{t.darkMode}</div>
+                  <div className="text-xs opacity-65">Aurora Light / Smoked Obsidian Dark</div>
+                </div>
+                <Switch checked={dark} theme={dark ? 'dark' : 'light'} onChange={setDark} />
+              </GlassCard>
+
+              <GlassCard className="flex items-center justify-between p-5">
+                <div>
+                  <div className="font-semibold">{t.replaySplash}</div>
+                  <div className="text-xs opacity-65">1080p Blender MP4 (2 loops)</div>
+                </div>
+                <GlassButton size="sm" onClick={() => setShowSplash(true)}>
+                  <Play className="mr-1.5 size-3.5" /> Play
+                </GlassButton>
+              </GlassCard>
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* ===== COMMAND PALETTE (Ctrl+K) — VERBATIM GlassDialog + GlassInput ===== */}
+      <GlassDialog open={cmdOpen} onOpenChange={setCmdOpen}>
+        <GlassDialogContent className="max-w-lg">
+          <GlassDialogTitle>Command Palette</GlassDialogTitle>
+          <div className="mt-3">
+            <GlassInput
+              value={cmdQuery}
+              onValueChange={setCmdQuery}
+              placeholder="Search issues or jump to view..."
+              start={<Search className="size-3.5 opacity-60" />}
+            />
+          </div>
+          <div className="mt-3 flex max-h-64 flex-col gap-1 overflow-y-auto pr-2">
+            {snap.issues
+              .filter(
+                (i) =>
+                  !cmdQuery.trim() ||
+                  i.title.toLowerCase().includes(cmdQuery.toLowerCase()) ||
+                  i.id.toLowerCase().includes(cmdQuery.toLowerCase()),
+              )
+              .slice(0, 8)
+              .map((iss) => (
+                <button
+                  key={iss.id}
+                  onClick={() => {
+                    openIssue(iss)
+                    setCmdOpen(false)
+                  }}
+                  className="flex cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-left text-sm hover:bg-black/6 dark:hover:bg-white/10"
+                >
+                  <StatusIcon status={iss.status} />
+                  <span className="font-mono text-xs opacity-60">{iss.id}</span>
+                  <span className="flex-1 truncate">{iss.title}</span>
+                </button>
+              ))}
+          </div>
+        </GlassDialogContent>
+      </GlassDialog>
+
+      {/* ===== NEW ISSUE MODAL — VERBATIM GlassDialog + GlassInput ===== */}
+      <GlassDialog open={newIssueOpen} onOpenChange={setNewIssueOpen}>
+        <GlassDialogContent className="max-w-md">
+          <GlassDialogTitle>{t.newIssue}</GlassDialogTitle>
+          <GlassDialogDescription>
+            Creates a local SQLite issue (and syncs to GitHub if linked).
+          </GlassDialogDescription>
+          <div className="mt-3 flex flex-col gap-3">
+            <GlassInput value={niTitle} onValueChange={setNiTitle} placeholder="Issue title" />
+            <GlassInput
+              value={niDesc}
+              onValueChange={setNiDesc}
+              placeholder="Description (optional)"
+            />
+            <GlassTabs
+              aria-label="Priority"
+              size="sm"
+              value={niPrio}
+              onValueChange={(v) => setNiPrio(v as Priority)}
+              options={PRIORITIES.map((p) => ({ value: p, label: p }))}
+            />
+            <div className="flex items-center justify-between">
+              <span className="text-xs opacity-70">Estimate (h)</span>
+              <div className="flex items-center gap-2">
+                <GlassButton size="sm" onClick={() => setNiHours((h) => Math.max(1, h - 1))}>
+                  <Minus className="size-3.5" />
+                </GlassButton>
+                <span className="w-8 text-center font-mono text-sm font-semibold">{niHours}</span>
+                <GlassButton size="sm" onClick={() => setNiHours((h) => Math.min(999, h + 1))}>
+                  <Plus className="size-3.5" />
+                </GlassButton>
+              </div>
+            </div>
+          </div>
+          <GlassDialogFooter>
+            <GlassButton size="sm" onClick={() => setNewIssueOpen(false)}>
+              Cancel
+            </GlassButton>
+            <GlassButton
+              size="sm"
+              material="tinted"
+              className="bg-indigo-600 text-white"
+              onClick={() =>
+                void api
+                  .createIssue(niTitle, niDesc, newIssueStatus, niPrio, niHours)
+                  .then((s) => {
+                    setSnap(s)
+                    setNiTitle('')
+                    setNiDesc('')
+                    setNewIssueOpen(false)
+                  })
+              }
+            >
+              Create
+            </GlassButton>
+          </GlassDialogFooter>
+        </GlassDialogContent>
+      </GlassDialog>
+
+      {/* ===== NEW PROJECT MODAL — VERBATIM GlassDialog + GlassInput ===== */}
+      <GlassDialog open={newProjOpen} onOpenChange={setNewProjOpen}>
+        <GlassDialogContent className="max-w-md">
+          <GlassDialogTitle>{t.newProject}</GlassDialogTitle>
+          <div className="mt-3 flex flex-col gap-3">
+            <GlassInput
+              value={npName}
+              onValueChange={setNpName}
+              placeholder="Project name (e.g. Naxios Mobile)"
+            />
+            <GlassInput
+              value={npKey}
+              onValueChange={setNpKey}
+              placeholder="Issue key prefix (e.g. NM)"
+            />
+            <GlassInput
+              value={npRepo}
+              onValueChange={setNpRepo}
+              placeholder="Local Git repo path (optional)"
+            />
+          </div>
+          <GlassDialogFooter>
+            <GlassButton size="sm" onClick={() => setNewProjOpen(false)}>
+              Cancel
+            </GlassButton>
+            <GlassButton
+              size="sm"
+              material="tinted"
+              className="bg-indigo-600 text-white"
+              onClick={() =>
+                void api.createProject(npName, npKey, npRepo).then((s) => {
+                  setSnap(s)
+                  setRepoInput(s.repo_path)
+                  setNpName('')
+                  setNpKey('')
+                  setNpRepo('')
+                  setNewProjOpen(false)
+                  setRoute('project')
+                })
+              }
+            >
+              Create
+            </GlassButton>
+          </GlassDialogFooter>
+        </GlassDialogContent>
+      </GlassDialog>
+
+      {/* ===== 10-STEP LIVE INTERACTIVE TOUR OVERLAY ===== */}
+      {tourStep !== null && tutorialSteps[tourStep] && (
+        <div className="fixed inset-x-0 bottom-6 z-40 flex justify-center px-6 pointer-events-none">
+          <GlassCard className="pointer-events-auto flex w-full max-w-xl flex-col gap-3 p-5">
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-xs opacity-65">
+                Step {tourStep + 1} / {tutorialSteps.length}
+              </span>
+              <button
+                onClick={() => setTourStep(null)}
+                className="cursor-pointer opacity-70 hover:opacity-100"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+            <h3 className="text-base font-bold">{tutorialSteps[tourStep].title}</h3>
+            <p className="text-sm opacity-85">{tutorialSteps[tourStep].body}</p>
+            <p className="text-xs italic opacity-70">{tutorialSteps[tourStep].tip}</p>
+            <div className="flex justify-between pt-1">
+              <GlassButton
+                size="sm"
+                onClick={() => {
+                  const prev = Math.max(0, tourStep - 1)
+                  setTourStep(prev)
+                  syncTourRoute(prev)
+                }}
+              >
+                Previous
+              </GlassButton>
+              <GlassButton
+                size="sm"
+                material="tinted"
+                className="bg-indigo-600 text-white"
+                onClick={() => {
+                  if (tourStep + 1 >= tutorialSteps.length) {
+                    setTourStep(null)
+                  } else {
+                    const next = tourStep + 1
+                    setTourStep(next)
+                    syncTourRoute(next)
+                  }
+                }}
+              >
+                {tourStep + 1 >= tutorialSteps.length ? 'Finish' : 'Next'}
+              </GlassButton>
+            </div>
+          </GlassCard>
+        </div>
+      )}
+    </div>
+  )
+}

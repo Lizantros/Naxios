@@ -1,6 +1,7 @@
 # Rust / Cargo
 /target
 Cargo.lock
+ui/node_modules/
 
 # SQLite local databases
 *.db

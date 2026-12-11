@@ -1,0 +1,64 @@
+import { invoke } from '@tauri-apps/api/core'
+import type { AppSnapshot, IssueComment, IssueStatus, Priority } from './types'
+
+export const api = {
+  getState: () => invoke<AppSnapshot>('get_state'),
+  selectProject: (projectId: string) => invoke<AppSnapshot>('select_project', { projectId }),
+  createProject: (name: string, key: string, repoPath: string) =>
+    invoke<AppSnapshot>('create_project', { name, key, repoPath }),
+  deleteProject: (projectId: string) => invoke<AppSnapshot>('delete_project', { projectId }),
+  createIssue: (
+    title: string,
+    description: string,
+    status: IssueStatus,
+    priority: Priority,
+    estimateHours: number,
+  ) =>
+    invoke<AppSnapshot>('create_issue', {
+      title,
+      description,
+      status,
+      priority,
+      estimateHours,
+    }),
+  moveIssue: (issueId: string, status: IssueStatus) =>
+    invoke<AppSnapshot>('move_issue', { issueId, status }),
+  updateIssue: (issueId: string, title: string, description: string, estimateHours: number) =>
+    invoke<AppSnapshot>('update_issue', { issueId, title, description, estimateHours }),
+  deleteIssue: (issueId: string) => invoke<AppSnapshot>('delete_issue', { issueId }),
+  toggleCriterion: (issueId: string, criterionId: string) =>
+    invoke<AppSnapshot>('toggle_criterion', { issueId, criterionId }),
+  addCriterion: (issueId: string, text: string) =>
+    invoke<AppSnapshot>('add_criterion', { issueId, text }),
+  addLabel: (issueId: string, label: string) =>
+    invoke<AppSnapshot>('add_label', { issueId, label }),
+  removeLabel: (issueId: string, label: string) =>
+    invoke<AppSnapshot>('remove_label', { issueId, label }),
+  listComments: (issueId: string) => invoke<IssueComment[]>('list_comments', { issueId }),
+  addComment: (issueId: string, body: string) =>
+    invoke<IssueComment[]>('add_comment', { issueId, body }),
+  createSprint: (name: string, goal: string) =>
+    invoke<AppSnapshot>('create_sprint', { name, goal }),
+  activateSprint: (sprintId: string) => invoke<AppSnapshot>('activate_sprint', { sprintId }),
+  syncGitHubIssues: () => invoke<[AppSnapshot, string]>('sync_github_issues'),
+  attachRepo: (path: string) => invoke<AppSnapshot>('attach_repo', { path }),
+  selectDiffFile: (path: string) => invoke<AppSnapshot>('select_diff_file', { path }),
+  stageFile: (path: string) => invoke<AppSnapshot>('stage_file', { path }),
+  unstageFile: (path: string) => invoke<AppSnapshot>('unstage_file', { path }),
+  commitChanges: (message: string) => invoke<[AppSnapshot, string]>('commit_changes', { message }),
+  gitFetch: () => invoke<[AppSnapshot, string]>('git_fetch'),
+  gitPush: () => invoke<[AppSnapshot, string]>('git_push'),
+  switchBranch: (branch: string) => invoke<[AppSnapshot, string]>('switch_branch', { branch }),
+  createBranch: (name: string) => invoke<[AppSnapshot, string]>('create_branch', { name }),
+  resolveConflict: (path: string, mode: 'ours' | 'theirs' | 'both') =>
+    invoke<[AppSnapshot, string]>('resolve_conflict', { path, mode }),
+  addCheck: (name: string, command: string) => invoke<AppSnapshot>('add_check', { name, command }),
+  toggleCheck: (id: string, field: 'enabled' | 'required') =>
+    invoke<AppSnapshot>('toggle_check', { id, field }),
+  deleteCheck: (id: string) => invoke<AppSnapshot>('delete_check', { id }),
+  runCheck: (id: string | null) => invoke<AppSnapshot>('run_check', { id }),
+  cyclePermission: (clientId: string, capability: string) =>
+    invoke<AppSnapshot>('cycle_permission', { clientId, capability }),
+  resolveApproval: (approvalId: string, approved: boolean) =>
+    invoke<AppSnapshot>('resolve_approval', { approvalId, approved }),
+}
