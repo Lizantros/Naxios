@@ -591,9 +591,42 @@ impl GitService {
 
     pub fn close_github_issue(repo_path: &Path, number: u64) -> CoreResult<()> {
         let num_s = number.to_string();
-        let output = Command::new("gh")
+        let mut cmd = Command::new("gh");
+        no_window(&mut cmd);
+        let output = cmd
             .current_dir(repo_path)
             .args(["issue", "close", &num_s])
+            .output()
+            .map_err(|e| CoreError::Git(format!("Failed to run gh CLI: {e}")))?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(CoreError::Git(
+                String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            ))
+        }
+    }
+
+    pub fn update_github_issue(
+        repo_path: &Path,
+        number: u64,
+        title: &str,
+        body: &str,
+    ) -> CoreResult<()> {
+        let num_s = number.to_string();
+        let mut cmd = Command::new("gh");
+        no_window(&mut cmd);
+        let output = cmd
+            .current_dir(repo_path)
+            .args([
+                "issue",
+                "edit",
+                &num_s,
+                "--title",
+                title.trim(),
+                "--body",
+                body.trim(),
+            ])
             .output()
             .map_err(|e| CoreError::Git(format!("Failed to run gh CLI: {e}")))?;
         if output.status.success() {

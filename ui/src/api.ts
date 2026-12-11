@@ -65,6 +65,7 @@ export const api = {
   createSprint: (name: string, goal: string) =>
     invoke<AppSnapshot>('create_sprint', { name, goal }),
   activateSprint: (sprintId: string) => invoke<AppSnapshot>('activate_sprint', { sprintId }),
+  deleteSprint: (sprintId: string) => invoke<AppSnapshot>('delete_sprint', { sprintId }),
   syncGitHubIssues: () => invoke<[AppSnapshot, string]>('sync_github_issues'),
   attachRepo: (path: string) => invoke<AppSnapshot>('attach_repo', { path }),
   selectDiffFile: (path: string) => invoke<AppSnapshot>('select_diff_file', { path }),

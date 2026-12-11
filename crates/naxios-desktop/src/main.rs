@@ -553,29 +553,53 @@ fn move_issue(state: State<'_, AppState>, issue_id: String, status: IssueStatus)
 }
 
 #[tauri::command]
-fn update_issue(
+async fn update_issue(
     state: State<'_, AppState>,
     issue_id: String,
     title: String,
     description: String,
     estimate_hours: u32,
-) -> AppSnapshot {
-    let mut s = state.0.lock().unwrap();
-    if let Some(mut iss) = s
-        .storage
-        .list_issues(&s.active_project_id)
-        .unwrap_or_default()
-        .into_iter()
-        .find(|i| i.id == issue_id)
-    {
-        if !title.trim().is_empty() {
-            iss.title = title.trim().to_string();
+) -> Result<AppSnapshot, String> {
+    let shared = state.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let gh_sync = {
+            let s = shared.lock().unwrap();
+            if let Some(mut iss) = s
+                .storage
+                .list_issues(&s.active_project_id)
+                .unwrap_or_default()
+                .into_iter()
+                .find(|i| i.id == issue_id)
+            {
+                if !title.trim().is_empty() {
+                    iss.title = title.trim().to_string();
+                }
+                iss.description = description;
+                iss.estimate_hours = estimate_hours.max(1);
+                let _ = s.storage.upsert_issue(&iss);
+                iss.github_issue_number
+                    .zip(s.active_repo_path())
+                    .map(|(gh_num, repo)| {
+                        let gh_title = if iss.title.starts_with('[') {
+                            iss.title.clone()
+                        } else {
+                            format!("[{}] {}", iss.id, iss.title)
+                        };
+                        (repo, gh_num, gh_title, iss.description.clone())
+                    })
+            } else {
+                None
+            }
+        };
+
+        if let Some((repo, gh_num, gh_title, gh_body)) = gh_sync {
+            let _ = GitService::update_github_issue(&repo, gh_num, &gh_title, &gh_body);
         }
-        iss.description = description;
-        iss.estimate_hours = estimate_hours.max(1);
-        let _ = s.storage.upsert_issue(&iss);
-    }
-    s.snapshot()
+
+        shared.lock().unwrap().snapshot()
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -998,6 +1022,23 @@ fn activate_sprint(state: State<'_, AppState>, sprint_id: String) -> AppSnapshot
 }
 
 #[tauri::command]
+async fn delete_sprint(
+    state: State<'_, AppState>,
+    sprint_id: String,
+) -> Result<AppSnapshot, String> {
+    let shared = state.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut s = shared.lock().unwrap();
+        s.storage
+            .delete_sprint(&sprint_id)
+            .map_err(|e| e.to_string())?;
+        Ok(s.snapshot())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn sync_github_issues(
     state: State<'_, AppState>,
 ) -> Result<(AppSnapshot, String), String> {
@@ -1414,6 +1455,7 @@ fn main() {
             add_comment,
             create_sprint,
             activate_sprint,
+            delete_sprint,
             sync_github_issues,
             attach_repo,
             select_diff_file,

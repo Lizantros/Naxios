@@ -788,6 +788,11 @@ export default function App() {
                             .then((s) => {
                               setSnap(s)
                               setEditing(false)
+                              notify(
+                                selectedIssue.github_issue_number
+                                  ? `Updated ${selectedIssue.id} & synced to GitHub #${selectedIssue.github_issue_number}`
+                                  : `Updated ${selectedIssue.id}`,
+                              )
                             })
                         }
                       >
@@ -1516,23 +1521,42 @@ export default function App() {
               </GlassPanel>
               <div className="grid grid-cols-2 gap-4">
                 {snap.sprints.map((sp) => (
-                  <GlassPanel key={sp.id} className="flex items-center justify-between p-5">
-                    <div>
-                      <div className="font-semibold">{sp.name}</div>
-                      <div className="text-xs opacity-65">{sp.goal}</div>
+                  <GlassPanel key={sp.id} className="flex items-center justify-between gap-3 p-5">
+                    <div className="min-w-0">
+                      <div className="truncate font-semibold">{sp.name}</div>
+                      <div className="truncate text-xs opacity-65">{sp.goal}</div>
                     </div>
-                    {sp.active ? (
-                      <GlassBadge>Active</GlassBadge>
-                    ) : (
+                    <div className="flex shrink-0 items-center gap-2">
+                      {sp.active ? (
+                        <GlassBadge>Active</GlassBadge>
+                      ) : (
+                        <GlassButton
+                          size="sm"
+                          material={btnSurfaceMat}
+                          className={btnSurface}
+                          onClick={() => void api.activateSprint(sp.id).then(setSnap)}
+                        >
+                          Set active
+                        </GlassButton>
+                      )}
                       <GlassButton
                         size="sm"
-                        material={btnSurfaceMat}
-                        className={btnSurface}
-                        onClick={() => void api.activateSprint(sp.id).then(setSnap)}
+                        material="tinted"
+                        className={btnRose}
+                        aria-label={`Delete sprint ${sp.name}`}
+                        onClick={() =>
+                          void api
+                            .deleteSprint(sp.id)
+                            .then((s) => {
+                              setSnap(s)
+                              notify(`Deleted sprint "${sp.name}" (issues moved to Backlog)`)
+                            })
+                            .catch((e) => notify(String(e)))
+                        }
                       >
-                        Set active
+                        <Trash2 className="size-3.5" />
                       </GlassButton>
-                    )}
+                    </div>
                   </GlassPanel>
                 ))}
               </div>
