@@ -23,6 +23,18 @@ pub fn view_board(app: &NaxiosApp) -> Element<'_, Message> {
         text(format!("{filtered_count} issues"))
             .size(13)
             .color(c.text_muted),
+        horizontal_space(),
+        button(
+            row![
+                icons::icon(icons::REFRESH, 13.0, c.text_primary),
+                text("Sync GitHub").size(12).font(bold_font()),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center)
+        )
+        .padding([7, 14])
+        .style(ds::secondary_button)
+        .on_press(Message::SyncGitHubIssues),
     ]
     .spacing(12)
     .align_y(Alignment::Center);
@@ -103,7 +115,15 @@ pub fn view_board(app: &NaxiosApp) -> Element<'_, Message> {
         columns_row.into()
     };
 
-    column![header, controls, body].spacing(18).into()
+    let mut out = column![header, controls, body].spacing(18);
+    if let Some(toast) = &app.sync_toast {
+        out = out.push(
+            container(text(toast).size(12).color(c.text_primary))
+                .padding([8, 14])
+                .style(ds::elevated_box_style),
+        );
+    }
+    out.into()
 }
 
 fn filtered_issues(app: &NaxiosApp) -> Vec<&Issue> {
@@ -195,6 +215,18 @@ fn view_board_card(issue: &Issue) -> Element<'_, Message> {
     let next_status = issue.status.next();
 
     let mut labels_row = row![].spacing(4);
+    if let Some(gh_num) = issue.github_issue_number {
+        labels_row = labels_row.push(
+            container(
+                text(format!("GH #{gh_num}"))
+                    .size(10)
+                    .font(Font::MONOSPACE)
+                    .color(palette::SUCCESS),
+            )
+            .padding([2, 6])
+            .style(ds::pill_badge_style),
+        );
+    }
     for lbl in issue.labels.iter().take(3) {
         labels_row = labels_row.push(
             container(text(lbl).size(10).color(palette::INFO_PURPLE))

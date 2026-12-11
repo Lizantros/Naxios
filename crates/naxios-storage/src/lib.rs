@@ -161,7 +161,16 @@ impl Storage {
                 );
                 ",
             )
-            .map_err(|e| CoreError::Storage(e.to_string()))
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+
+        // Safe additive migrations for existing local SQLite databases
+        let _ = self
+            .conn
+            .execute("ALTER TABLE issues ADD COLUMN github_issue_number INTEGER", []);
+        let _ = self
+            .conn
+            .execute("ALTER TABLE issues ADD COLUMN github_url TEXT", []);
+        Ok(())
     }
 
     fn seed_if_empty(&self) -> CoreResult<()> {
@@ -355,7 +364,7 @@ impl Storage {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id, project_id, sprint_id, title, description, status, priority, difficulty, estimate_hours, assignee, epic, branch, agent, labels_json, criteria_json
+                "SELECT id, project_id, sprint_id, title, description, status, priority, difficulty, estimate_hours, assignee, epic, branch, agent, labels_json, criteria_json, github_issue_number, github_url
                  FROM issues WHERE project_id = ?1 ORDER BY rowid ASC",
             )
             .map_err(|e| CoreError::Storage(e.to_string()))?;
@@ -367,6 +376,7 @@ impl Storage {
                 let diff_s: String = row.get(7)?;
                 let labels_json: String = row.get(13)?;
                 let criteria_json: String = row.get(14)?;
+                let gh_num: Option<i64> = row.get(15)?;
                 Ok(Issue {
                     id: row.get(0)?,
                     project_id: row.get(1)?,
@@ -383,6 +393,8 @@ impl Storage {
                     agent: row.get(12)?,
                     labels: serde_json::from_str(&labels_json).unwrap_or_default(),
                     criteria: serde_json::from_str(&criteria_json).unwrap_or_default(),
+                    github_issue_number: gh_num.map(|n| n as u64),
+                    github_url: row.get(16)?,
                 })
             })
             .map_err(|e| CoreError::Storage(e.to_string()))?;
@@ -394,7 +406,7 @@ impl Storage {
     pub fn get_issue(&self, issue_id: &str) -> CoreResult<Issue> {
         self.conn
             .query_row(
-                "SELECT id, project_id, sprint_id, title, description, status, priority, difficulty, estimate_hours, assignee, epic, branch, agent, labels_json, criteria_json
+                "SELECT id, project_id, sprint_id, title, description, status, priority, difficulty, estimate_hours, assignee, epic, branch, agent, labels_json, criteria_json, github_issue_number, github_url
                  FROM issues WHERE id = ?1",
                 params![issue_id],
                 |row| {
@@ -403,6 +415,7 @@ impl Storage {
                     let diff_s: String = row.get(7)?;
                     let labels_json: String = row.get(13)?;
                     let criteria_json: String = row.get(14)?;
+                    let gh_num: Option<i64> = row.get(15)?;
                     Ok(Issue {
                         id: row.get(0)?,
                         project_id: row.get(1)?,
@@ -419,6 +432,8 @@ impl Storage {
                         agent: row.get(12)?,
                         labels: serde_json::from_str(&labels_json).unwrap_or_default(),
                         criteria: serde_json::from_str(&criteria_json).unwrap_or_default(),
+                        github_issue_number: gh_num.map(|n| n as u64),
+                        github_url: row.get(16)?,
                     })
                 },
             )
@@ -431,8 +446,8 @@ impl Storage {
         self.conn
             .execute(
                 "INSERT INTO issues
-                 (id, project_id, sprint_id, title, description, status, priority, difficulty, estimate_hours, assignee, epic, branch, agent, labels_json, criteria_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                 (id, project_id, sprint_id, title, description, status, priority, difficulty, estimate_hours, assignee, epic, branch, agent, labels_json, criteria_json, github_issue_number, github_url)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
                  ON CONFLICT(id) DO UPDATE SET
                     project_id = excluded.project_id,
                     sprint_id = excluded.sprint_id,
@@ -447,7 +462,9 @@ impl Storage {
                     branch = excluded.branch,
                     agent = excluded.agent,
                     labels_json = excluded.labels_json,
-                    criteria_json = excluded.criteria_json",
+                    criteria_json = excluded.criteria_json,
+                    github_issue_number = excluded.github_issue_number,
+                    github_url = excluded.github_url",
                 params![
                     issue.id,
                     issue.project_id,
@@ -464,6 +481,8 @@ impl Storage {
                     issue.agent,
                     labels_json,
                     criteria_json,
+                    issue.github_issue_number.map(|n| n as i64),
+                    issue.github_url,
                 ],
             )
             .map_err(|e| CoreError::Storage(e.to_string()))?;
