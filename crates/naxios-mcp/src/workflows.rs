@@ -1,0 +1,227 @@
+use super::*;
+
+fn definitions() -> Vec<(&'static str, Capability, Value)> {
+    use Capability::*;
+    let mut tools = Vec::new();
+    let mut define = |name: &'static str, cap: Capability, description: &str, fields: Value| {
+        let mut props = fields;
+        props["project_id"] = json!({"type":"string"});
+        let required: Vec<_> = props.as_object().unwrap().keys().cloned().collect();
+        tools.push((name,cap,json!({"name":name,"description":format!("{} Requires {}.",description,cap.label()),"inputSchema":{"type":"object","properties":props,"required":required,"additionalProperties":false}})));
+    };
+    define(
+        "list_comments",
+        ReadProjectContext,
+        "Read comments on one project issue",
+        json!({"issue_id":{"type":"string"}}),
+    );
+    define(
+        "assign_issue_sprint",
+        CreateAndUpdateIssues,
+        "Assign a local issue to a project sprint, or null for backlog",
+        json!({"issue_id":{"type":"string"},"sprint_id":{"type":["string","null"]}}),
+    );
+    define(
+        "set_issue_label",
+        CreateAndUpdateIssues,
+        "Add or remove a local label by desired state",
+        json!({"issue_id":{"type":"string"},"label":{"type":"string"},"present":{"type":"boolean"}}),
+    );
+    define(
+        "add_criterion",
+        CreateAndUpdateIssues,
+        "Append a local acceptance criterion once",
+        json!({"issue_id":{"type":"string"},"text":{"type":"string"}}),
+    );
+    define(
+        "git_apply_preview",
+        MergeBranches,
+        "Apply a clean git_inspect simulate review to the current branch",
+        json!({"review":{"type":"object"}}),
+    );
+    define(
+        "git_restore_index",
+        CommitChanges,
+        "Restore the entire index from an exact index_preview review",
+        json!({"review":{"type":"object"}}),
+    );
+    define(
+        "git_capture_reviewed",
+        CommitChanges,
+        "Capture tracked files and reviewed additions from capture_preview",
+        json!({"review":{"type":"object"}}),
+    );
+    define(
+        "git_pin",
+        CommitChanges,
+        "Pin or unpin an active checkpoint",
+        json!({"checkpoint":{"type":"string"},"pinned":{"type":"boolean"}}),
+    );
+    define(
+        "git_archive",
+        CommitChanges,
+        "Move selected old checkpoints to the reversible archive",
+        json!({"ids":{"type":"array","items":{"type":"string"}},"days":{"type":"integer","minimum":1}}),
+    );
+    define(
+        "git_unarchive",
+        CommitChanges,
+        "Return an archived checkpoint to the active catalog",
+        json!({"checkpoint":{"type":"string"}}),
+    );
+    define(
+        "git_file_review",
+        ReadProjectContext,
+        "Review the exact current version of a changed path",
+        json!({"path":{"type":"string"}}),
+    );
+    define(
+        "git_set_staged",
+        CommitChanges,
+        "Stage or unstage exactly one git_file_review result",
+        json!({"review":{"type":"object"},"staged":{"type":"boolean"}}),
+    );
+    define(
+        "git_select_branch",
+        CreateBranches,
+        "Switch to or create a local branch from a clean checkout with the expected HEAD SHA",
+        json!({"branch":{"type":"string"},"head":{"type":"string"},"create":{"type":"boolean"}}),
+    );
+    tools
+}
+
+impl McpServer {
+    pub(super) fn extra_definitions() -> Vec<Value> {
+        definitions().into_iter().map(|(_, _, v)| v).collect()
+    }
+    pub(super) fn extra_call(&self, client: &str, name: &str, args: &Value) -> CoreResult<Value> {
+        let (_, cap, tool) = definitions()
+            .into_iter()
+            .find(|(n, _, _)| *n == name)
+            .ok_or_else(|| CoreError::NotFound(format!("Tool '{name}'")))?;
+        let bad = || CoreError::InvalidInput("Missing or invalid tool arguments".into());
+        let fields = tool["inputSchema"]["properties"].as_object().unwrap();
+        if args.as_object().ok_or_else(bad)?.len() != fields.len()
+            || fields.keys().any(|k| args.get(k).is_none())
+        {
+            return Err(bad());
+        }
+        let required = |k: &str| {
+            args[k]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(bad)
+        };
+        let project = required("project_id")?;
+        let c = self.enforce_permission(client, cap, name, project)?;
+        let linked = self
+            .storage
+            .list_projects(None)?
+            .into_iter()
+            .find(|p| p.id == project)
+            .ok_or_else(|| CoreError::NotFound(project.into()))?;
+        let result = if name.starts_with("git_") {
+            let path = Path::new(
+                linked
+                    .repo_path
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or_else(bad)?,
+            );
+            let review = &args["review"];
+            if name == "git_file_review" {
+                GitService::file_review(path, args["path"].as_str().ok_or_else(bad)?)?
+            } else {
+                json!(match name {
+                    "git_set_staged" => GitService::stage_reviewed_file(
+                        path,
+                        review,
+                        args["staged"].as_bool().ok_or_else(bad)?
+                    )?,
+                    "git_select_branch" => GitService::reviewed_branch(
+                        path,
+                        required("branch")?,
+                        required("head")?,
+                        args["create"].as_bool().ok_or_else(bad)?
+                    )?,
+                    "git_apply_preview" => GitService::apply_preview(path, review)?,
+                    "git_restore_index" => GitService::restore_index(path, review)?,
+                    "git_capture_reviewed" =>
+                        GitService::capture_reviewed(path, "MCP reviewed", Some(review))?,
+                    "git_pin" => GitService::set_pin(
+                        path,
+                        required("checkpoint")?,
+                        args["pinned"].as_bool().ok_or_else(bad)?
+                    )?,
+                    "git_archive" => {
+                        let ids: Vec<String> =
+                            serde_json::from_value(args["ids"].clone()).map_err(|_| bad())?;
+                        GitService::archive_points(
+                            path,
+                            &ids,
+                            args["days"].as_u64().ok_or_else(bad)?,
+                        )?
+                    }
+                    "git_unarchive" => GitService::unarchive_point(path, required("checkpoint")?)?,
+                    _ => return Err(bad()),
+                })
+            }
+        } else {
+            let mut issue = self.storage.get_issue(required("issue_id")?)?;
+            if issue.project_id != project {
+                return Err(CoreError::InvalidInput("Wrong project".into()));
+            }
+            if name == "list_comments" {
+                json!(self.storage.list_comments(&issue.id)?)
+            } else {
+                let original = issue.clone();
+                match name {
+                    "assign_issue_sprint" => {
+                        issue.sprint_id = if args["sprint_id"].is_null() {
+                            None
+                        } else {
+                            let id = required("sprint_id")?;
+                            if !self
+                                .storage
+                                .list_sprints(project)?
+                                .iter()
+                                .any(|s| s.id == id)
+                            {
+                                return Err(bad());
+                            }
+                            Some(id.to_owned())
+                        }
+                    }
+                    "set_issue_label" => {
+                        let label = required("label")?;
+                        let present = args["present"].as_bool().ok_or_else(bad)?;
+                        if !present {
+                            issue.labels.retain(|s| !s.eq_ignore_ascii_case(label))
+                        } else if !issue.labels.iter().any(|s| s.eq_ignore_ascii_case(label)) {
+                            issue.labels.push(label.into())
+                        }
+                    }
+                    "add_criterion" => {
+                        let text = required("text")?;
+                        if !issue.criteria.iter().any(|item| item.text.trim() == text) {
+                            issue.criteria.push(AcceptanceCriterion {
+                                id: uuid::Uuid::new_v4().to_string(),
+                                text: text.into(),
+                                completed: false,
+                            })
+                        }
+                    }
+                    _ => return Err(bad()),
+                }
+                if original != issue {
+                    self.storage.upsert_issue(&issue)?
+                }
+                json!(issue)
+            }
+        };
+        self.storage
+            .record_audit(name, project, &c.name, AuditResult::Success)?;
+        Ok(result)
+    }
+}
