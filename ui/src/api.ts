@@ -27,6 +27,8 @@ export const api = {
   updateIssue: (issueId: string, title: string, description: string, estimateHours: number) =>
     invoke<AppSnapshot>('update_issue', { issueId, title, description, estimateHours }),
   deleteIssue: (issueId: string) => invoke<AppSnapshot>('delete_issue', { issueId }),
+  assignIssueSprint: (issueId: string, sprintId: string | null) =>
+    invoke<AppSnapshot>('assign_issue_sprint', { issueId, sprintId }),
   toggleCriterion: (issueId: string, criterionId: string) =>
     invoke<AppSnapshot>('toggle_criterion', { issueId, criterionId }),
   addCriterion: (issueId: string, text: string) =>

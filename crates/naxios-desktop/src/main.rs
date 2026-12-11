@@ -507,6 +507,26 @@ fn delete_issue(state: State<'_, AppState>, issue_id: String) -> AppSnapshot {
 }
 
 #[tauri::command]
+fn assign_issue_sprint(
+    state: State<'_, AppState>,
+    issue_id: String,
+    sprint_id: Option<String>,
+) -> AppSnapshot {
+    let mut s = state.0.lock().unwrap();
+    if let Some(mut iss) = s
+        .storage
+        .list_issues(&s.active_project_id)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|i| i.id == issue_id)
+    {
+        iss.sprint_id = sprint_id;
+        let _ = s.storage.upsert_issue(&iss);
+    }
+    s.snapshot()
+}
+
+#[tauri::command]
 fn toggle_criterion(
     state: State<'_, AppState>,
     issue_id: String,
@@ -645,6 +665,13 @@ fn sync_github_issues(state: State<'_, AppState>) -> Result<(AppSnapshot, String
         .find(|p| p.id == s.active_project_id)
         .map(|p| p.key.clone())
         .unwrap_or_else(|| "NX".into());
+    let active_sprint_id = s
+        .storage
+        .list_sprints(&s.active_project_id)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|sp| sp.active)
+        .map(|sp| sp.id);
     let mut imported = 0usize;
     for gh in gh_issues {
         if existing
@@ -665,7 +692,7 @@ fn sync_github_issues(state: State<'_, AppState>) -> Result<(AppSnapshot, String
         let issue = Issue {
             id,
             project_id: s.active_project_id.clone(),
-            sprint_id: None,
+            sprint_id: active_sprint_id.clone(),
             title: gh.title,
             description: String::new(),
             status,
@@ -939,6 +966,7 @@ fn main() {
             move_issue,
             update_issue,
             delete_issue,
+            assign_issue_sprint,
             toggle_criterion,
             add_criterion,
             add_label,

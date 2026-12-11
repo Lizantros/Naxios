@@ -150,6 +150,7 @@ export default function App() {
   // Filters & drag-and-drop
   const [search, setSearch] = useState('')
   const [prioFilter, setPrioFilter] = useState<Priority | 'All'>('All')
+  const [issueScope, setIssueScope] = useState<'sprint' | 'all'>('all')
   const [dragIssueId, setDragIssueId] = useState<string | null>(null)
   const [dragOverCol, setDragOverCol] = useState<IssueStatus | null>(null)
 
@@ -248,15 +249,25 @@ export default function App() {
     [snap, selectedIssueId],
   )
 
+  const sprintIssues = useMemo(() => {
+    if (!snap) return []
+    if (!activeSprint) return []
+    return snap.issues.filter((i) => i.sprint_id === activeSprint.id)
+  }, [snap, activeSprint])
+
   const filteredIssues = useMemo(() => {
     if (!snap) return []
+    const base =
+      tab === 'board' || (tab === 'issues' && issueScope === 'sprint')
+        ? sprintIssues
+        : snap.issues
     const q = search.trim().toLowerCase()
-    return snap.issues.filter((i) => {
+    return base.filter((i) => {
       const okQ = !q || i.title.toLowerCase().includes(q) || i.id.toLowerCase().includes(q)
       const okP = prioFilter === 'All' || i.priority === prioFilter
       return okQ && okP
     })
-  }, [snap, search, prioFilter])
+  }, [snap, sprintIssues, tab, issueScope, search, prioFilter])
 
   const docs = useMemo(() => {
     if (!snap) return []
@@ -349,13 +360,13 @@ export default function App() {
     )
   }
 
-  const totalIssues = snap.issues.length
-  const doneIssues = snap.issues.filter((i) => i.status === 'Done').length
+  const totalIssues = sprintIssues.length
+  const doneIssues = sprintIssues.filter((i) => i.status === 'Done').length
   const pct = totalIssues === 0 ? 0 : Math.round((doneIssues / totalIssues) * 100)
-  const remainingHours = snap.issues
+  const remainingHours = sprintIssues
     .filter((i) => i.status !== 'Done')
     .reduce((acc, i) => acc + i.estimate_hours, 0)
-  const inProgressIssues = snap.issues.filter((i) => i.status === 'InProgress')
+  const inProgressIssues = sprintIssues.filter((i) => i.status === 'InProgress')
   const pendingApprovals = snap.approvals.filter((a) => a.status === 'Pending').length
 
   const nextLang: Language = lang === 'Fr' ? 'De' : lang === 'De' ? 'En' : 'Fr'
@@ -916,9 +927,28 @@ export default function App() {
                     <span className="opacity-60">Estimate</span>
                     <span className="font-mono">{selectedIssue.estimate_hours} h</span>
                   </div>
-                  <div className="flex justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="opacity-60">Sprint</span>
-                    <span>{activeSprint?.name ?? '—'}</span>
+                    <span className="flex items-center gap-2">
+                      <span>
+                        {snap.sprints.find((sp) => sp.id === selectedIssue.sprint_id)?.name ??
+                          'Backlog'}
+                      </span>
+                      {activeSprint && selectedIssue.sprint_id !== activeSprint.id && (
+                        <GlassButton
+                          size="sm"
+                          material="tinted"
+                          className={btnPrimary}
+                          onClick={() =>
+                            void api
+                              .assignIssueSprint(selectedIssue.id, activeSprint.id)
+                              .then(setSnap)
+                          }
+                        >
+                          + {activeSprint.name}
+                        </GlassButton>
+                      )}
+                    </span>
                   </div>
                   <div className="flex justify-between">
                     <span className="opacity-60">GitHub</span>
@@ -1089,21 +1119,27 @@ export default function App() {
                     </GlassButton>
                   </div>
                   <div className="flex flex-col gap-1">
-                    {snap.issues.slice(0, 6).map((iss) => (
-                      <button
-                        key={iss.id}
-                        onClick={() => openIssue(iss)}
-                        className="flex cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-left text-sm hover:bg-black/5 dark:hover:bg-white/8"
-                      >
-                        <StatusIcon status={iss.status} />
-                        <span className="font-mono text-xs opacity-55">{iss.id}</span>
-                        <span className="flex-1 truncate font-medium">{iss.title}</span>
-                        <span className={`text-xs font-medium ${PRIO_COLOR[iss.priority]}`}>
-                          {iss.priority}
-                        </span>
-                        <span className="font-mono text-xs opacity-60">{iss.estimate_hours} h</span>
-                      </button>
-                    ))}
+                    {sprintIssues.length === 0 ? (
+                      <div className="py-6 text-center text-xs opacity-55">
+                        No issues in {activeSprint?.name ?? 'this sprint'} yet.
+                      </div>
+                    ) : (
+                      sprintIssues.slice(0, 6).map((iss) => (
+                        <button
+                          key={iss.id}
+                          onClick={() => openIssue(iss)}
+                          className="flex cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-left text-sm hover:bg-black/5 dark:hover:bg-white/8"
+                        >
+                          <StatusIcon status={iss.status} />
+                          <span className="font-mono text-xs opacity-55">{iss.id}</span>
+                          <span className="flex-1 truncate font-medium">{iss.title}</span>
+                          <span className={`text-xs font-medium ${PRIO_COLOR[iss.priority]}`}>
+                            {iss.priority}
+                          </span>
+                          <span className="font-mono text-xs opacity-60">{iss.estimate_hours} h</span>
+                        </button>
+                      ))
+                    )}
                   </div>
                 </GlassPanel>
 
@@ -1137,8 +1173,24 @@ export default function App() {
             <div className="flex flex-col gap-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  <h1 className="text-xl font-bold">{activeSprint?.name ?? 'Sprint'}</h1>
+                  <h1 className="text-xl font-bold">
+                    {tab === 'board' || issueScope === 'sprint'
+                      ? (activeSprint?.name ?? 'Sprint')
+                      : t.issues}
+                  </h1>
                   <span className="text-xs opacity-60">{filteredIssues.length} issues</span>
+                  {tab === 'issues' && (
+                    <GlassTabs
+                      aria-label="Issue scope"
+                      size="sm"
+                      value={issueScope}
+                      onValueChange={(v) => setIssueScope(v as 'sprint' | 'all')}
+                      options={[
+                        { value: 'sprint', label: activeSprint?.name ?? 'Active sprint' },
+                        { value: 'all', label: 'All issues' },
+                      ]}
+                    />
+                  )}
                 </div>
                 <div className="flex items-center gap-2">
                   <GlassButton
@@ -1205,26 +1257,58 @@ export default function App() {
 
               {tab === 'issues' || boardListMode ? (
                 <GlassPanel className="flex flex-col gap-1 p-3">
-                  {filteredIssues.map((iss) => (
-                    <button
-                      key={iss.id}
-                      onClick={() => openIssue(iss)}
-                      className="flex cursor-pointer items-center gap-4 rounded-xl px-3.5 py-2.5 text-left text-sm transition-colors hover:bg-black/5 dark:hover:bg-white/8"
-                    >
-                      <span className="w-20 font-mono text-xs opacity-60">{iss.id}</span>
-                      <span className="flex-1 font-medium">{iss.title}</span>
-                      <span className="flex w-28 items-center gap-1.5 text-xs">
-                        <StatusIcon status={iss.status} />
-                        {iss.status}
-                      </span>
-                      <span className={`w-16 text-xs font-medium ${PRIO_COLOR[iss.priority]}`}>
-                        {iss.priority}
-                      </span>
-                      <span className="w-12 text-right font-mono text-xs opacity-60">
-                        {iss.estimate_hours} h
-                      </span>
-                    </button>
-                  ))}
+                  {filteredIssues.length === 0 ? (
+                    <div className="py-8 text-center text-xs opacity-55">
+                      No issues found in this view.
+                    </div>
+                  ) : (
+                    filteredIssues.map((iss) => {
+                      const spName =
+                        snap.sprints.find((sp) => sp.id === iss.sprint_id)?.name ?? 'Backlog'
+                      const inActive = activeSprint && iss.sprint_id === activeSprint.id
+                      return (
+                        <div
+                          key={iss.id}
+                          className="flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-colors hover:bg-black/5 dark:hover:bg-white/8"
+                        >
+                          <button
+                            onClick={() => openIssue(iss)}
+                            className="flex flex-1 cursor-pointer items-center gap-4 text-left"
+                          >
+                            <span className="w-20 font-mono text-xs opacity-60">{iss.id}</span>
+                            <span className="flex-1 font-medium">{iss.title}</span>
+                            <span className="w-24 truncate font-mono text-[11px] opacity-55">
+                              {spName}
+                            </span>
+                            <span className="flex w-28 items-center gap-1.5 text-xs">
+                              <StatusIcon status={iss.status} />
+                              {iss.status}
+                            </span>
+                            <span className={`w-16 text-xs font-medium ${PRIO_COLOR[iss.priority]}`}>
+                              {iss.priority}
+                            </span>
+                            <span className="w-12 text-right font-mono text-xs opacity-60">
+                              {iss.estimate_hours} h
+                            </span>
+                          </button>
+                          {activeSprint && !inActive && (
+                            <GlassButton
+                              size="sm"
+                              material={btnSurfaceMat}
+                              className={btnSurface}
+                              onClick={() =>
+                                void api
+                                  .assignIssueSprint(iss.id, activeSprint.id)
+                                  .then(setSnap)
+                              }
+                            >
+                              + {activeSprint.name}
+                            </GlassButton>
+                          )}
+                        </div>
+                      )
+                    })
+                  )}
                 </GlassPanel>
               ) : (
                 <div className="grid grid-cols-5 gap-3.5">
