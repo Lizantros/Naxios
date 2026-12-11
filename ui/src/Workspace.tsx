@@ -1,5 +1,6 @@
+import { layout } from './graph.mjs'
 import { invoke } from '@tauri-apps/api/core'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AppSnapshot, Issue } from './types'
 import { GitBranch, RotateCw, Search } from 'lucide-react'
 import './workspace.css'
@@ -72,19 +73,6 @@ function Merge({run,branch}:{run:Run,branch:string}){
   </>
 }
 
-// Track each outstanding parent until its row. A merge can introduce multiple lanes.
-function layout(rows:string[][]) {
-  let lanes:string[]=[]
-  return rows.map(row=>{
-    const [id,raw]=row
-    const parents=raw.split(' ').filter(Boolean)
-    if(!lanes.includes(id))lanes.push(id)
-    const col=lanes.indexOf(id), before=[...lanes]
-    lanes.splice(col,1,...parents.filter(p=>!lanes.includes(p)))
-    const edges=before.flatMap((ref,i)=>(ref===id?parents:[ref]).map(p=>[i,lanes.indexOf(p)]))
-    return {row,col,edges,width:Math.max(before.length,lanes.length)}
-  })
-}
 function History({run,snap,openIssue}:{run:Run}&Props){
   const [count,more]=useState(100)
   const [term,search]=useState('')
@@ -92,26 +80,47 @@ function History({run,snap,openIssue}:{run:Run}&Props){
   const [revision,refresh]=useState(0)
   const [notice,report]=useState('')
   const rows=useRead<string[][]>(run,'history',String(count),String(revision))
-  const graph=useMemo(()=>layout(rows.value||[]),[rows.value])
+  const [previous,remember]=useState<string[][]>([])
+  useEffect(()=>{if(rows.value)remember(rows.value)},[rows.value])
+  const loaded=rows.value??previous
+  const graph=useMemo(()=>layout(loaded),[loaded])
+  const scroller=useRef<HTMLDivElement>(null)
+  const oldScroll=useRef(0)
+  function filter(value:string){
+    if(!term&&value)oldScroll.current=scroller.current?.scrollTop??0
+    search(value)
+  }
+  useEffect(()=>{
+    if(scroller.current)scroller.current.scrollTop=term?0:oldScroll.current
+  },[term])
   const [sha,parent]=pick
   const detail=useRead<string>(run,sha?'commit_diff':'',sha,parent)
-  const selected=rows.value?.find(r=>r[0]===sha)
+  const selected=loaded.find(r=>r[0]===sha)
+  const branches=useRead<string[]>(run,sha?'containing_refs':'',sha,String(revision))
   const matches=graph.filter(g=>g.row.join(' ').toLowerCase().includes(term.toLowerCase()))
   const width=Math.max(32,...graph.map(g=>g.width*14+14))
   return <>
-    <div className="nx-tools"><Search size={16}/><input aria-label="Search loaded commits" placeholder="Filter author, SHA, issue or tag" value={term} onChange={e=>search(e.target.value)}/>
+    <div className="nx-tools"><Search size={16}/><input aria-label="Search loaded commits" placeholder="Filter author, SHA, issue or tag" value={term} onChange={e=>filter(e.target.value)} onKeyDown={e=>{if(e.key==="Escape")filter("");if(e.key==="ArrowDown"){e.preventDefault();scroller.current?.querySelector("button")?.focus()}}}/>{term&&<button onClick={()=>filter("")}>Clear search</button>}
       <span>{matches.length} of {graph.length} loaded</span>
-      {graph.length===count&&count<2000&&<button onClick={()=>more(Math.min(count+200,2000))}>Load older</button>}</div>
+      {graph.length===count&&count<2000&&<button disabled={!rows.value} onClick={()=>more(Math.min(count+200,2000))}>Load older</button>}</div>
     <span role="status">{notice}</span>{rows.error||(!rows.value?'Loading history…':!matches.length?'No matching commits':null)}
-    <div className="nx-scroll">{matches.map(({row:[id,parents,date,author,refs,title],col,edges})=>
-      <button key={id} className="nx-row" aria-pressed={sha===id} onClick={()=>select([id,parents.split(' ')[0]])}>
+    <div className="nx-scroll" ref={scroller} aria-label="Commit graph" aria-busy={!rows.value&&!rows.error}>{matches.map(({row:[id,parents,date,author,refs,title],col,edges})=>
+      <button key={id} className="nx-row" aria-pressed={sha===id} onClick={e=>{
+        select([id,parents.split(' ')[0]])
+        e.currentTarget.scrollIntoView({block:'center',inline:'nearest'})
+      }} onKeyDown={e=>{
+        const el=e.currentTarget
+        const next=e.key==='ArrowDown'?el.nextElementSibling:e.key==='ArrowUp'?el.previousElementSibling:
+          e.key==='Home'?el.parentElement?.firstElementChild:e.key==='End'?el.parentElement?.lastElementChild:null
+        if(next instanceof HTMLElement){e.preventDefault();next.focus()}
+      }}>
         {!term&&<svg width={width} height="46" aria-hidden="true">
           {edges.map(([x,y],i)=><path key={i} d={`M${12+x*14} 0 V23 C${12+x*14} 36 ${12+y*14} 32 ${12+y*14} 46`} fill="none" stroke={`hsl(${230+x*53} 68% 62%)`} strokeWidth="2"/>)}
           <path d={`M${12+col*14} 0 v23`} stroke="currentColor"/><circle cx={12+col*14} cy="23" r="4" fill="currentColor"/>
         </svg>}
         <code>{short(id)}</code><strong title={title}>{title}</strong>{refs&&<small title={refs}>{refs}</small>}<span>{author}</span><time>{date}</time>
       </button>)}</div>
-    {selected&&<><h3>{selected[5]}</h3><div className="nx-tools">
+    {selected&&<><h3>{selected[5]}</h3><p>{branches.value?.join(" · ")||branches.error||(branches.value?"No containing branch or tag":"Looking up branches…")}</p><div className="nx-tools">
       {selected[1].split(' ').filter(Boolean).map(p=><button key={p} aria-pressed={p===parent} onClick={()=>select([sha,p])}>Compare with {short(p)}</button>)}
       {snap.issues.filter(i=>selected[5].includes(i.id)).map(i=><button key={i.id} onClick={()=>openIssue(i)}>{i.id} · {i.title}</button>)}
     </div>{parent&&<Revert key={sha+parent} run={run} sha={sha} parent={parent} refresh={()=>{refresh(v=>v+1);report("Revert committed locally.")}}/>}{detail.value!==undefined?<Patch value={detail.value}/>:detail.error||'Loading diff…'}</>}
@@ -217,7 +226,7 @@ export function Workspace(props:Props){
   return <section className="nx-workspace">
     <header><GitBranch size={18}/><h2>{page==='history'?'Commit history':page==='simulate'?'Merge simulation':'Checkpoints & worktrees'}</h2>
       <button aria-label="Refresh view" onClick={()=>refresh(r=>r+1)}><RotateCw size={15}/></button></header>
-    {page==='history'?<History {...props} run={run}/>:page==='simulate'?<Merge run={run} branch={snap.repo_status.branch}/>:<Recovery key={JSON.stringify([snap.active_project_id,snap.repo_path])} run={run} snap={snap}/>}
+    {page==='history'?<History key={JSON.stringify([snap.active_project_id,snap.repo_path,rev])} {...props} run={run}/>:page==='simulate'?<Merge run={run} branch={snap.repo_status.branch}/>:<Recovery key={JSON.stringify([snap.active_project_id,snap.repo_path])} run={run} snap={snap}/>}
   </section>
 }
 type BranchRow={name:string,tip:string,original:string|null,busy:boolean,upstream:string}
