@@ -76,6 +76,7 @@ export const api = {
   gitPush: () => invoke<[AppSnapshot, string]>('git_push'),
   switchBranch: (branch: string) => invoke<[AppSnapshot, string]>('switch_branch', { branch }),
   createBranch: (name: string) => invoke<[AppSnapshot, string]>('create_branch', { name }),
+  mergeFromMain: () => invoke<[AppSnapshot, string]>('merge_from_main'),
   resolveConflict: (path: string, mode: 'ours' | 'theirs' | 'both') =>
     invoke<[AppSnapshot, string]>('resolve_conflict', { path, mode }),
   addCheck: (name: string, command: string) => invoke<AppSnapshot>('add_check', { name, command }),

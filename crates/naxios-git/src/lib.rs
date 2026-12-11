@@ -497,6 +497,68 @@ impl GitService {
         }
     }
 
+    /// If `branch` exists, is not currently checked out, and has 0 commits of its own
+    /// relative to `base_branch`, fast-forwards it to `base_branch` so untouched task
+    /// branches never stay stale behind `main`.
+    pub fn refresh_empty_branch_to_base(repo_path: &Path, branch: &str, base_branch: &str) {
+        let target = branch.trim();
+        if target.is_empty() || target == base_branch || target == "main" || target == "master" {
+            return;
+        }
+        let current = Self::run_git(repo_path, &["rev-parse", "--abbrev-ref", "HEAD"])
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        if current == target {
+            return;
+        }
+        let range = format!("{base_branch}..{target}");
+        if let Ok(cnt) = Self::run_git(repo_path, &["rev-list", "--count", &range]) {
+            if cnt.trim() == "0" {
+                let _ = Self::run_git(repo_path, &["branch", "-f", target, base_branch]);
+            }
+        }
+    }
+
+    /// Fetches `origin/<base_branch>` and merges it into the current branch.
+    /// Returns `(conflict_count, message)` — if conflicts occur, markers are left
+    /// in the working tree so Naxios's `Git -> Conflicts` resolver can fix them.
+    pub fn merge_from_base(repo_path: &Path, base_branch: &str) -> CoreResult<(usize, String)> {
+        let _ = Self::run_git(repo_path, &["fetch", "origin", base_branch]);
+        let target = format!("origin/{base_branch}");
+        let mut cmd = Command::new("git");
+        no_window(&mut cmd);
+        let out = cmd
+            .current_dir(repo_path)
+            .args(["merge", "--no-edit", &target])
+            .output()
+            .map_err(|e| CoreError::Git(format!("Failed to run git merge: {e}")))?;
+
+        if out.status.success() {
+            return Ok((0, format!("Synced cleanly with {target}.")));
+        }
+
+        let conflicts = Self::list_conflicts(repo_path);
+        if !conflicts.is_empty() {
+            return Ok((
+                conflicts.len(),
+                format!(
+                    "Merge conflict in {} file(s) — resolve them in Git → Conflicts, then Commit & Push.",
+                    conflicts.len()
+                ),
+            ));
+        }
+
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        Err(CoreError::Git(if !stderr.is_empty() {
+            stderr
+        } else if !stdout.is_empty() {
+            stdout
+        } else {
+            format!("git merge {target} failed")
+        }))
+    }
+
     pub fn switch_branch(repo_path: &Path, name: &str) -> CoreResult<String> {
         let target = name.trim();
         match Self::run_git(repo_path, &["checkout", target]) {
@@ -752,12 +814,22 @@ impl GitService {
             .map_err(|e| CoreError::Git(format!("Failed to run gh pr merge: {e}")))?;
 
         if !merge.status.success() {
+            let err = String::from_utf8_lossy(&merge.stderr).trim().to_string();
             if stashed {
                 let _ = Self::run_git(repo_path, &["stash", "pop"]);
             }
-            return Err(CoreError::Git(
-                String::from_utf8_lossy(&merge.stderr).trim().to_string(),
-            ));
+            if err.to_ascii_lowercase().contains("not mergeable")
+                || err.to_ascii_lowercase().contains("conflict")
+            {
+                if let Ok((cnt, _)) = Self::merge_from_base(repo_path, base_branch) {
+                    if cnt > 0 {
+                        return Err(CoreError::Git(format!(
+                            "Merge conflict in {cnt} file(s) with {base_branch} — open Git → Conflicts to resolve, then Commit & Ship again."
+                        )));
+                    }
+                }
+            }
+            return Err(CoreError::Git(err));
         }
 
         let _ = Self::run_git(repo_path, &["checkout", base_branch]);

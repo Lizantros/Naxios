@@ -163,11 +163,16 @@ export interface PullRequestSummary {
   url: string
 }
 
+export interface ConflictBlock {
+  ours_label: string
+  theirs_label: string
+  ours: string
+  theirs: string
+}
+
 export interface ConflictFile {
   path: string
-  ours_preview: string
-  theirs_preview: string
-  conflict_count: number
+  blocks: ConflictBlock[]
 }
 
 export interface DocSectionDto {
