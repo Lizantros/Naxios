@@ -1,3 +1,4 @@
+mod activity;
 mod catalog;
 mod undo;
 use super::{no_window, CoreError, CoreResult, GitService};
@@ -253,7 +254,6 @@ impl GitService {
             .args([
                 "merge-tree",
                 "--write-tree",
-                "--name-only",
                 "--messages",
                 "-z",
                 &ours,
@@ -269,7 +269,26 @@ impl GitService {
         let raw = String::from_utf8_lossy(&out.stdout);
         let mut parts = raw.split('\0');
         let tree = oid(parts.next().unwrap_or(""))?;
-        let conflicts: Vec<_> = parts.take_while(|s| !s.is_empty()).collect();
+        let mut stages = json!({});
+        for record in parts.take_while(|s| !s.is_empty()) {
+            let (meta, file) = record
+                .split_once('\t')
+                .ok_or_else(|| invalid("Invalid conflict record"))?;
+            if file.contains('\u{fffd}') {
+                return Err(invalid("Unsupported conflict path"));
+            }
+            let mut fields = meta.split_whitespace();
+            let mode = fields.next().unwrap_or("");
+            let id = oid(fields.next().unwrap_or(""))?;
+            let side = match fields.next() {
+                Some("1") => "base",
+                Some("2") => "ours",
+                Some("3") => "theirs",
+                _ => return Err(invalid("Invalid conflict stage")),
+            };
+            stages[file][side] = json!({"id":id,"mode":mode});
+        }
+        let conflicts: Vec<_> = stages.as_object().unwrap().keys().collect();
         let kind = if !out.status.success() {
             "Conflicts"
         } else if base == theirs {
@@ -293,7 +312,7 @@ impl GitService {
             ],
         )?;
         Ok(
-            json!({"branch":branch,"source":source,"target":target,"ours":ours,"theirs":theirs,"base":base,"kind":kind,"tree":tree,"counts":counts.split_whitespace().collect::<Vec<_>>(),"conflicts":conflicts,"patch":limit(patch)}),
+            json!({"branch":branch,"source":source,"target":target,"ours":ours,"theirs":theirs,"base":base,"kind":kind,"tree":tree,"counts":counts.split_whitespace().collect::<Vec<_>>(),"conflicts":conflicts,"stages":stages,"patch":limit(patch)}),
         )
     }
     /// Only apply the exact reviewed tips to the current branch. A moved source
@@ -448,6 +467,21 @@ impl GitService {
     }
     pub fn inspect(path: &Path, action: &str, a: &str, b: &str) -> CoreResult<Value> {
         match action {
+            "action_history" => Self::action_history(path),
+            "pending_merge" => Self::pending_merge(path),
+            "conflict_file" | "conflict_plan" => {
+                let review =
+                    serde_json::from_str(a).map_err(|_| invalid("Expected merge preview"))?;
+                if action == "conflict_file" {
+                    Self::conflict_file(path, &review, b)
+                } else {
+                    Self::conflict_plan(
+                        path,
+                        &review,
+                        &serde_json::from_str(b).map_err(|_| invalid("Expected choices"))?,
+                    )
+                }
+            }
             "branch_inventory" => Self::branch_inventory(path),
             "revert_preview" => Self::revert_preview(path, a, b),
             "capture_preview" => Self::capture_preview(path),
@@ -974,6 +1008,82 @@ mod tests {
         );
     }
     #[test]
+    fn abort_preserves_premerge_edits_and_saves_conflict_work() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        git(&p, &["switch", "-c", "side"]).unwrap();
+        fs::write(p.join("file"), "side\n").unwrap();
+        git(&p, &["commit", "-am", "side"]).unwrap();
+        git(&p, &["switch", "main"]).unwrap();
+        fs::write(p.join("file"), "main\n").unwrap();
+        git(&p, &["commit", "-am", "main"]).unwrap();
+        fs::write(p.join(".gitignore"), "private\nlocal\n").unwrap();
+        assert!(git(&p, &["merge", "side"]).is_err());
+        let stale = GitService::pending_merge(&p).unwrap();
+        assert_eq!(stale["conflicts"], json!(["file"]));
+        fs::write(p.join("file"), "manual resolution\n").unwrap();
+        assert!(GitService::abort_reviewed(&p, &stale).is_err());
+        let fresh = GitService::pending_merge(&p).unwrap();
+        GitService::abort_reviewed(&p, &fresh).unwrap();
+        assert!(GitService::pending_merge(&p).unwrap().is_null());
+        assert_eq!(fs::read(p.join(".gitignore")).unwrap(), b"private\nlocal\n");
+        assert_eq!(fs::read(p.join("file")).unwrap(), b"main\n");
+        let rows = GitService::catalog(&p).unwrap();
+        let dest = GitService::recover(&p, rows[0]["id"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            fs::read(Path::new(&dest).join("file")).unwrap(),
+            b"manual resolution\n"
+        );
+    }
+    #[test]
+    fn actions_survive_reopen_and_explain_changed_head() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        fs::write(p.join("file"), "one").unwrap();
+        GitService::stage_file(&p, "file").unwrap();
+        GitService::commit(&p, "new work").unwrap();
+        let rows = GitService::action_history(&p.canonicalize().unwrap()).unwrap();
+        let entries = rows.as_array().unwrap();
+        assert!(entries.iter().any(|r| r["title"] == "commit: new work"));
+        assert!(entries
+            .iter()
+            .any(|r| r["title"].as_str().unwrap().starts_with("Before stage")
+                && r["status"].as_str().unwrap().contains("HEAD moved")));
+    }
+    #[test]
+    fn binary_and_deleted_sides_are_distinct_and_choices_are_disposable() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        git(&p, &["switch", "-c", "side"]).unwrap();
+        fs::remove_file(p.join("file")).unwrap();
+        fs::write(p.join("binary"), [0, 1, 2]).unwrap();
+        git(&p, &["add", "-A"]).unwrap();
+        git(&p, &["commit", "-m", "side"]).unwrap();
+        git(&p, &["switch", "main"]).unwrap();
+        fs::write(p.join("file"), "modified\n").unwrap();
+        fs::write(p.join("binary"), [0, 2, 3]).unwrap();
+        git(&p, &["add", "-A"]).unwrap();
+        git(&p, &["commit", "-m", "main"]).unwrap();
+        let before = git(&p, &["write-tree"]).unwrap();
+        let review = GitService::simulate(&p, "refs/heads/side", "HEAD").unwrap();
+        let bin = GitService::conflict_file(&p, &review, "binary").unwrap();
+        assert_eq!(bin["ours"]["kind"], "Binary or non-text");
+        assert_eq!(bin["base"]["kind"], "Absent");
+        let deleted = GitService::conflict_file(&p, &review, "file").unwrap();
+        assert_eq!(deleted["theirs"]["kind"], "Absent");
+        let half = GitService::conflict_plan(&p, &review, &json!({"file":"theirs"})).unwrap();
+        assert_eq!(half["remaining"], 1);
+        let all =
+            GitService::conflict_plan(&p, &review, &json!({"file":"theirs","binary":"theirs"}))
+                .unwrap();
+        assert_eq!(all["remaining"], 0);
+        assert_eq!(all["tree"], git(&p, &["rev-parse", "side^{tree}"]).unwrap());
+        assert_eq!(before, git(&p, &["write-tree"]).unwrap());
+        assert!(git(&p, &["status", "--porcelain"]).unwrap().is_empty());
+        git(&p, &["commit", "--allow-empty", "-m", "advanced"]).unwrap();
+        assert!(GitService::conflict_plan(&p, &review, &json!({})).is_err());
+    }
+    #[test]
     fn preview_preserves_dirty_checkout_and_reports_conflicts() {
         let f = Fixture::new();
         let p = f.0.join("repo");
@@ -991,6 +1101,17 @@ mod tests {
         let result = preview();
         assert_eq!(result["kind"], "Conflicts");
         assert_eq!(result["conflicts"], json!(["file"]));
+        let sides = GitService::conflict_file(&p, &result, "file").unwrap();
+        assert_eq!(sides["base"]["text"], "base\n");
+        assert_eq!(sides["ours"]["text"], "main\n");
+        assert_eq!(sides["theirs"]["text"], "side\n");
+        let plan = GitService::conflict_plan(&p, &result, &json!({"file":"theirs"})).unwrap();
+        assert_eq!(plan["remaining"], 0);
+        assert_eq!(
+            plan["tree"],
+            git(&p, &["rev-parse", "side^{tree}"]).unwrap()
+        );
+        assert!(GitService::conflict_plan(&p, &result, &json!({"other":"ours"})).is_err());
         assert_eq!(saved, before());
         assert!(GitService::switch_branch(&p, "side").is_err());
         assert_eq!(fs::read(p.join("file")).unwrap(), b"dirty\n");

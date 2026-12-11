@@ -58,8 +58,8 @@ function Merge({run,branch}:{run:Run,branch:string}){
     {refs.error||result.error?<p role="alert">{refs.error||result.error}</p>:pair.length&&!p?<p>Simulating…</p>:null}
     {p&&<><h3>{p.kind} {p.conflicts.length>0&&' · '+p.conflicts.length+(p.conflicts.length===1?' file':' files')}</h3>
       <p>Source {short(p.theirs)} · {p.counts[1]} incoming &nbsp; / &nbsp; Target {short(p.ours)} · {p.counts[0]} unique &nbsp; / &nbsp; Base {short(p.base)}</p>
-      {p.conflicts.map(file=><div key={file} className="nx-conflict">{file}</div>)}
-      <Patch value={p.patch}/>
+      {p.conflicts.length?<ConflictLab key={attempt} run={run} p={p}/>:<Patch value={p.patch}/>}
+
       {p.branch&&(p.target==='HEAD'||p.target===p.branch)&&['Clean merge','Fast-forward'].includes(p.kind)&&
         <div className="nx-tools">
           {approved!==p?<button onClick={()=>approve(p)}>Review merge…</button>:<>
@@ -155,6 +155,7 @@ function Recovery({run,snap}:{run:Run,snap:AppSnapshot}){
     }catch(e){report(String(e)+(op==='recover'?' Choose another checkpoint to retry.':''));toggle(false)}finally{busy(false);refresh(n=>n+1)}
   }
   return <>
+    <Activity run={run} version={version} pending={pending} select={hash=>{showArchive(false);focus(hash)}} abort={m=>act('abort_reviewed',JSON.stringify(m))}/>
     <p>Automatic checkpoints capture tracked files and the index. Recovery opens a separate worktree and leaves this checkout intact.</p>
     <div className="nx-tools">
       <button className="nx-primary" disabled={pending||(include&&!scan.value)} onClick={()=>act('checkpoint',include?'include':'',include?JSON.stringify(scan.value):'')}>Save checkpoint</button>
@@ -271,4 +272,71 @@ function Revert({run,sha,parent,refresh}:{run:Run,sha:string,parent:string,refre
       {!plan.blocked&&<button disabled={busy} onClick={apply}>Create revert commit</button>}
     </>:preview.error||'Calculating changes…')}
   </div>
+}
+
+type Side={kind:string,text?:string,bytes?:number}
+function ConflictLab({run,p}:{run:Run,p:Preview}){
+  const [file,pick]=useState(p.conflicts[0])
+  const [choices,choose]=useState<Record<string,string>>({})
+  const review=JSON.stringify(p)
+  const sides=useRead<Record<string,Side>>(run,'conflict_file',review,file)
+  const changed=Object.keys(choices).length>0
+  const plan=useRead<{tree:string,remaining:number,patch:string}>(run,changed?'conflict_plan':'',review,JSON.stringify(choices))
+  function select(side:string){
+    const next={...choices}
+    if(side)next[file]=side
+    else delete next[file]
+    choose(next)
+  }
+  return <div className="nx-review">
+    <div className="nx-tools">
+      <select aria-label="Conflicting file" value={file} onChange={e=>pick(e.target.value)}>
+        {p.conflicts.map(f=><option key={f} value={f}>{choices[f]?'✓ ':''}{f}</option>)}
+      </select>
+      <strong role="status">{changed?plan.value?plan.value.remaining+' unresolved':'Updating preview…':p.conflicts.length+' unresolved'}</strong>
+      <button disabled={!changed} onClick={()=>choose({})}>Discard choices</button>
+    </div>
+    <p>Rehearse whole-file choices here. Your checkout stays unchanged.</p>
+    {sides.value?<div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,230px),1fr))',gap:10}}>
+      {['base','ours','theirs'].map((key,i)=>{
+        const side=sides.value![key]
+        return <div key={key} style={{minWidth:0}}>
+          <h3>{['Common base','Target','Source'][i]}</h3>
+          {side.text!==undefined?<pre className="nx-patch">{side.text.split('\n').map((line,n)=><span key={n}>{String(n+1).padStart(4)}  {line}{'\n'}</span>)}</pre>:<p>{side.kind} {side.bytes!==undefined&&side.bytes+' B'}</p>}
+          {i>0&&<button aria-pressed={choices[file]===key} onClick={()=>select(choices[file]===key?'':key)}>{side.kind==='Absent'?'Delete file':'Use '+(i===1?'target':'source')}</button>}
+        </div>
+      })}
+    </div>:sides.error||'Reading versions…'}
+    {plan.error&&<p role="alert">{plan.error}</p>}
+    {plan.value&&<h3>Preview tree · {short(plan.value.tree)}</h3>}
+    {!changed?<Patch value={p.patch}/>:plan.value&&<Patch value={plan.value.patch}/>}
+  </div>
+}
+
+type ActionRow={id:string,date:number,title:string,detail:string,status:string,point?:boolean}
+type Interrupted={head:string,branch:string,other:string,conflicts:string[],patch:string}
+function Activity({run,version,select,abort,pending}:{run:Run,version:number,select:(id:string)=>void,abort:(r:Interrupted)=>void,pending:boolean}){
+  const [open,show]=useState(false)
+  const history=useRead<ActionRow[]>(run,open?'action_history':'',String(version))
+  const merge=useRead<Interrupted|null>(run,'pending_merge',String(version))
+  const m=merge.value
+  return <>
+    {merge.error&&<p role="alert">{merge.error}</p>}
+    {m&&<details key={version} className="nx-conflict">
+      <summary>Merge in progress on {m.branch} · {m.conflicts.length} unresolved</summary>
+      <p>Aborting ends this merge. A checkpoint saves tracked files, including conflict markers. It cannot resume the merge or restore untracked files.</p>
+      {m.conflicts.map(f=><code key={f}>{f}</code>)}
+      <Patch value={m.patch}/>
+      <button disabled={pending} onClick={()=>abort(m)}>Save checkpoint and abort merge</button>
+    </details>}
+    <details open={open} onToggle={e=>show(e.currentTarget.open)}>
+      <summary>Recent actions and recovery options</summary>
+      <div className="nx-scroll">{history.value?.map((r,i)=>
+        <div key={i} style={{padding:'10px 0',borderBottom:'1px solid var(--line)'}}>
+          <div className="nx-tools"><strong>{r.title}</strong><code>{short(r.id)}</code><time>{new Date(r.date*1000).toLocaleString()}</time></div>
+          <div className="nx-tools"><span>{r.detail} · {r.status}</span>
+            {r.point&&<button disabled={pending} onClick={()=>{select(r.id);show(false)}}>Inspect checkpoint</button>}</div>
+        </div>)??history.error??'Reading repository history…'}</div>
+    </details>
+  </>
 }
