@@ -1,3 +1,5 @@
+import { Groups } from './Groups'
+import { Workspace } from './Workspace'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   ArrowRight,
@@ -42,12 +44,11 @@ import {
   GlassButtonGroupItem,
   GlassStyles,
   GlassTabs,
-  QUICK,
   setGlassTempo,
 } from '@/components/liquid-glass'
 
 // Use snappy Emil Kowalski timings so topbar tabs, dropdowns & buttons feel instant!
-setGlassTempo(QUICK)
+setGlassTempo('quick')
 
 /** Zero-lag GPU-composited borderless frosted glass panel (NO white outlines!). */
 function GlassPanel({
@@ -99,7 +100,7 @@ import {
 
 type SidebarRoute = 'project' | 'projects' | 'inbox' | 'mcp' | 'guide' | 'settings'
 type ProjectTab = 'overview' | 'board' | 'issues' | 'sprints' | 'git'
-type GitSubTab = 'changes' | 'conflicts' | 'checks' | 'history' | 'branches' | 'prs'
+type GitSubTab = 'simulate' | 'recovery' | 'changes' | 'conflicts' | 'checks' | 'history' | 'branches' | 'prs'
 
 function StatusIcon({ status }: { status: IssueStatus }) {
   switch (status) {
@@ -232,6 +233,38 @@ export default function App() {
   useEffect(() => {
     void loadState()
   }, [loadState])
+
+  // Observe other SQLite connections without running Git or touching form drafts.
+  useEffect(() => {
+    const projectId = snap?.active_project_id
+    if (!projectId) return
+    let active = true
+    let pending = false
+    let revision: number | null = null
+    const refresh = async () => {
+      if (!active || pending || document.hidden) return
+      pending = true
+      try {
+        const change = await api.planningUpdates(projectId, revision)
+        if (!active || !change) return
+        revision = change.revision
+        const { issues, sprints, activity } = change
+        setSnap(prev => prev?.active_project_id === projectId ? { ...prev, issues, sprints, activity } : prev)
+      } catch (error) {
+        console.warn('Could not refresh project activity', error)
+      } finally {
+        pending = false
+      }
+    }
+    void refresh()
+    const timer = window.setInterval(refresh, 3000)
+    window.addEventListener('focus', refresh)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [snap?.active_project_id])
 
   // Clear selected code lines whenever the inspected file changes
   useEffect(() => {
@@ -579,7 +612,6 @@ export default function App() {
           {/* Project Switcher using VERBATIM GlassDropdownMenu (dark-mode smoked glass!) */}
           <GlassDropdownMenu>
             <GlassDropdownMenuTrigger
-              material={btnSurfaceMat}
               className={`gap-2 font-semibold ${btnSurface}`}
             >
               <span>{activeProject?.name ?? 'Panier Futé'}</span>
@@ -1520,11 +1552,21 @@ export default function App() {
                 </GlassButton>
               </GlassPanel>
               <div className="grid grid-cols-2 gap-4">
-                {snap.sprints.map((sp) => (
+                {snap.sprints.map((sp) => {
+                  const items = snap.issues.filter(i => i.sprint_id === sp.id)
+                  const completed = items.filter(i => i.status === 'Done').length
+                  const running = items.filter(i => i.status === 'InProgress').length
+                  const review = items.filter(i => i.status === 'InReview').length
+                  return (
                   <GlassPanel key={sp.id} className="flex items-center justify-between gap-3 p-5">
                     <div className="min-w-0">
                       <div className="truncate font-semibold">{sp.name}</div>
                       <div className="truncate text-xs opacity-65">{sp.goal}</div>
+                      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs">
+                        <span className="font-medium text-indigo-700 dark:text-indigo-300">{running} in progress</span>
+                        <span>{review} in review</span>
+                        <span>{completed}/{items.length} done</span>
+                      </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
                       {sp.active ? (
@@ -1558,7 +1600,8 @@ export default function App() {
                       </GlassButton>
                     </div>
                   </GlassPanel>
-                ))}
+                  )
+                })}
               </div>
             </div>
           )}
@@ -1583,6 +1626,8 @@ export default function App() {
                     { value: 'conflicts', label: `Conflicts (${snap.conflicts.length})` },
                     { value: 'checks', label: `Checks (${snap.pre_push_checks.length})` },
                     { value: 'history', label: 'History' },
+                    { value: 'simulate', label: 'Simulate' },
+                    { value: 'recovery', label: 'Recovery' },
                     { value: 'branches', label: 'Branches' },
                     { value: 'prs', label: 'Pull Requests' },
                   ]}
@@ -1663,6 +1708,12 @@ export default function App() {
 
                 return (
                 <div className="flex flex-col gap-4">
+                  {snap.using_real_repo && <Groups key={snap.active_project_id+snap.repo_path} snap={snap} onStage={(title,id)=>{
+                    setGitLinkedIssueId(id)
+                    setCommitMsg(title)
+                    void api.getState().then(setSnap)
+                    notify('Group staged on the current branch. Review before committing.')
+                  }}/>}
                   {/* Active Branch + Task Branches Drop Zone (drag any changed file onto a task branch!) */}
                   <GlassPanel className="flex flex-col gap-3 p-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1910,7 +1961,7 @@ export default function App() {
                             </button>
                             <button
                               title="Unstage"
-                              onClick={() => void api.unstageFile(f.path).then(setSnap)}
+                              onClick={() => void api.unstageFile(f.path).then(setSnap).catch(e => notify(String(e)))}
                               className="ml-2 cursor-pointer rounded-md px-1.5 py-0.5 font-mono hover:bg-black/10 dark:hover:bg-white/15"
                             >
                               −
@@ -1955,7 +2006,7 @@ export default function App() {
                             </button>
                             <button
                               title="Stage file"
-                              onClick={() => void api.stageFile(f.path).then(setSnap)}
+                              onClick={() => void api.stageFile(f.path).then(setSnap).catch(e => notify(String(e)))}
                               className="ml-2 cursor-pointer rounded-md px-1.5 py-0.5 font-mono hover:bg-black/10 dark:hover:bg-white/15"
                             >
                               +
@@ -2541,17 +2592,8 @@ export default function App() {
                 </div>
               )}
 
-              {gitTab === 'history' && (
-                <GlassPanel className="flex flex-col divide-y divide-black/5 p-4 dark:divide-white/8">
-                  {snap.recent_commits.map((c) => (
-                    <div key={c.hash} className="flex items-center gap-4 py-2.5 text-sm">
-                      <span className="font-mono text-xs text-indigo-500">{c.hash}</span>
-                      <span className="flex-1">{c.summary}</span>
-                      <span className="text-xs opacity-60">{c.author}</span>
-                      <span className="font-mono text-xs opacity-50">{c.date}</span>
-                    </div>
-                  ))}
-                </GlassPanel>
+              {['history', 'simulate', 'recovery'].includes(gitTab) && (
+                <Workspace key={snap.active_project_id + snap.repo_path + gitTab} snap={snap} page={gitTab} openIssue={openIssue} />
               )}
 
               {gitTab === 'branches' && (
@@ -2882,6 +2924,20 @@ export default function App() {
             />
           </div>
           <div className="mt-3 flex max-h-64 flex-col gap-1 overflow-y-auto pr-2">
+            {([
+              ['simulate', 'Preview a merge or check conflicts', /merg|conflict|simulat/i],
+              ['history', 'Show commit history and compare changes', /history|commit|graph|compare|changed/i],
+              ['recovery', 'Recover work or create an isolated worktree', /recover|undo|worktree|checkpoint|restore/i],
+              ['changes', 'Group changes by issue or split frontend and backend', /split|separate|group|frontend|backend|stage/i],
+            ] as const).filter(([, ,pattern])=>pattern.test(cmdQuery)).map(([view,title])=>(
+              <button key={view} className="cursor-pointer rounded-xl bg-indigo-500/10 p-3 text-left text-sm" onClick={()=>{
+                setRoute('project')
+                setTab('git')
+                setSelectedIssueId(null)
+                setGitTab(view)
+                setCmdOpen(false)
+              }}>{title}</button>
+            ))}
             {snap.issues
               .filter(
                 (i) =>

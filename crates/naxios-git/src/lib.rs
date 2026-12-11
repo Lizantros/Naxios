@@ -1,5 +1,7 @@
 pub mod diff;
 pub mod watcher;
+mod recovery;
+mod groups;
 
 pub use diff::*;
 pub use watcher::*;
@@ -209,23 +211,18 @@ impl GitService {
 
         let branches = Self::list_branches(repo_path).unwrap_or_else(|_| vec![branch.clone()]);
 
-        let porcelain = Self::run_git(repo_path, &["status", "--porcelain=v1"])?;
+        let porcelain = Self::run_git(repo_path, &["status", "--porcelain=v1", "-z", "-uall"])?;
         let mut files = Vec::new();
-        for line in porcelain.lines() {
-            if line.len() < 4 {
-                continue;
-            }
+        let mut entries = porcelain.split_terminator('\0');
+        while let Some(line) = entries.next() {
+            if line.len() < 4 { continue; }
             let bytes = line.as_bytes();
             let index_char = bytes[0] as char;
             let worktree_char = bytes[1] as char;
-            let raw_path = line[3..].trim();
-            let path = raw_path
-                .split(" -> ")
-                .last()
-                .unwrap_or(raw_path)
-                .trim_matches('"')
-                .to_string();
-
+            let path = line[3..].to_owned();
+            if matches!(index_char, 'R' | 'C') || matches!(worktree_char, 'R' | 'C') {
+                entries.next();
+            }
             let (dir_name, file_name) = split_path(&path);
 
             if index_char != ' ' && index_char != '?' {
@@ -255,11 +252,13 @@ impl GitService {
 
         let suggestion = suggest_commit(&branch, &files);
 
+        let counts = Self::run_git(repo_path, &["rev-list", "--count", "--left-right", "HEAD...@{upstream}"]).unwrap_or_default();
+        let mut numbers = counts.split_whitespace().filter_map(|n| n.parse().ok());
         Ok(RepoStatus {
             branch,
             remote,
-            ahead: 0,
-            behind: 0,
+            ahead: numbers.next().unwrap_or(0),
+            behind: numbers.next().unwrap_or(0),
             files,
             branches,
             suggestion,
@@ -294,6 +293,7 @@ impl GitService {
     }
 
     pub fn stage_file(repo_path: &Path, file_path: &str) -> CoreResult<()> {
+        Self::protect(repo_path, "Before stage")?;
         Self::run_git(repo_path, &["add", "--", file_path])?;
         Ok(())
     }
@@ -434,17 +434,20 @@ impl GitService {
         .trim()
         .to_string();
 
+        Self::protect(repo_path, "Before partial stage")?;
         let cacheinfo = format!("100644,{hash},{file_path}");
         Self::run_git(repo_path, &["update-index", "--add", "--cacheinfo", &cacheinfo])?;
         Ok(staged_count)
     }
 
     pub fn stage_all(repo_path: &Path) -> CoreResult<()> {
+        Self::protect(repo_path, "Before stage all")?;
         Self::run_git(repo_path, &["add", "-A"])?;
         Ok(())
     }
 
     pub fn unstage_file(repo_path: &Path, file_path: &str) -> CoreResult<()> {
+        Self::protect(repo_path, "Before unstage")?;
         Self::run_git(repo_path, &["reset", "HEAD", "--", file_path])?;
         Ok(())
     }
@@ -453,6 +456,7 @@ impl GitService {
         if message.trim().is_empty() {
             return Err(CoreError::InvalidInput("Commit message cannot be empty".into()));
         }
+        Self::protect(repo_path, "Before commit")?;
         Self::run_git(repo_path, &["commit", "-m", message.trim()])
     }
 
@@ -474,6 +478,7 @@ impl GitService {
     }
 
     pub fn create_branch(repo_path: &Path, name: &str) -> CoreResult<String> {
+        Self::protect(repo_path, "Before branch creation")?;
         Self::run_git(repo_path, &["checkout", "-b", name.trim()])
     }
 
@@ -523,7 +528,8 @@ impl GitService {
     /// Returns `(conflict_count, message)` — if conflicts occur, markers are left
     /// in the working tree so Naxios's `Git -> Conflicts` resolver can fix them.
     pub fn merge_from_base(repo_path: &Path, base_branch: &str) -> CoreResult<(usize, String)> {
-        let _ = Self::run_git(repo_path, &["fetch", "origin", base_branch]);
+        Self::protect(repo_path, "Before merge")?;
+        Self::run_git(repo_path, &["fetch", "origin", base_branch])?;
         let target = format!("origin/{base_branch}");
         let mut cmd = Command::new("git");
         no_window(&mut cmd);
@@ -561,23 +567,8 @@ impl GitService {
 
     pub fn switch_branch(repo_path: &Path, name: &str) -> CoreResult<String> {
         let target = name.trim();
-        match Self::run_git(repo_path, &["checkout", target]) {
-            Ok(out) => Ok(out),
-            Err(e) if e.to_string().contains("would be overwritten") => {
-                // Auto-stash dirty/partially-staged worktree changes so branch switch succeeds
-                let stashed = Self::run_git(
-                    repo_path,
-                    &["stash", "push", "-u", "-m", "naxios-auto-stash"],
-                )
-                .is_ok();
-                let res = Self::run_git(repo_path, &["checkout", target]);
-                if stashed {
-                    let _ = Self::run_git(repo_path, &["stash", "pop"]);
-                }
-                res
-            }
-            Err(e) => Err(e),
-        }
+        Self::protect(repo_path, "Before switch")?;
+        Self::run_git(repo_path, &["switch", "--", target])
     }
 
     /// Lists files already committed on the current branch relative to `base_branch`
@@ -758,6 +749,7 @@ impl GitService {
                 "Checkout a feature branch before creating a Pull Request.".into(),
             ));
         }
+        Self::protect(repo_path, "Before shipping")?;
         Self::run_git(repo_path, &["push", "-u", "origin", branch])?;
 
         let mut pr_cmd = Command::new("gh");

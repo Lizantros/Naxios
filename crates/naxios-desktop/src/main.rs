@@ -333,6 +333,29 @@ fn empty_git() -> (
 }
 
 #[tauri::command]
+async fn planning_updates(
+    state: State<'_, AppState>,
+    project_id: String,
+    revision: Option<i64>,
+) -> Result<Option<serde_json::Value>, String> {
+    let shared = state.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let s = shared.lock().unwrap();
+        let db = &s.storage;
+        let current = db.external_revision().map_err(|e| e.to_string())?;
+        if s.active_project_id != project_id || revision == Some(current) {
+            return Ok(None);
+        }
+        let issues = db.list_issues(&project_id).map_err(|e| e.to_string())?;
+        let sprints = db.list_sprints(&project_id).map_err(|e| e.to_string())?;
+        let activity = db.list_activity(&project_id, 20).map_err(|e| e.to_string())?;
+        Ok(Some(serde_json::json!({
+            "revision": current, "issues": issues, "sprints": sprints, "activity": activity
+        })))
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn get_state(state: State<'_, AppState>) -> Result<AppSnapshot, String> {
     let shared = state.0.clone();
     tauri::async_runtime::spawn_blocking(move || shared.lock().unwrap().snapshot())
@@ -680,7 +703,6 @@ async fn move_file_to_issue_branch(
             (repo, branch)
         };
 
-        GitService::refresh_empty_branch_to_base(&repo, &branch, "main");
         if GitService::switch_branch(&repo, &branch).is_err() {
             GitService::create_branch(&repo, &branch).map_err(|e| e.to_string())?;
         }
@@ -768,7 +790,6 @@ async fn move_blocks_to_issue_branch(
             (repo, branch)
         };
 
-        GitService::refresh_empty_branch_to_base(&repo, &branch, "main");
         if GitService::switch_branch(&repo, &branch).is_err() {
             GitService::create_branch(&repo, &branch).map_err(|e| e.to_string())?;
         }
@@ -1152,12 +1173,12 @@ async fn stage_file(state: State<'_, AppState>, path: String) -> Result<AppSnaps
     tauri::async_runtime::spawn_blocking(move || {
         let repo = shared.lock().unwrap().active_repo_path();
         if let Some(repo) = repo {
-            let _ = GitService::stage_file(&repo, &path);
+            GitService::stage_file(&repo, &path).map_err(|e| e.to_string())?;
         }
-        shared.lock().unwrap().snapshot()
+        Ok(shared.lock().unwrap().snapshot())
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1166,12 +1187,12 @@ async fn unstage_file(state: State<'_, AppState>, path: String) -> Result<AppSna
     tauri::async_runtime::spawn_blocking(move || {
         let repo = shared.lock().unwrap().active_repo_path();
         if let Some(repo) = repo {
-            let _ = GitService::unstage_file(&repo, &path);
+            GitService::unstage_file(&repo, &path).map_err(|e| e.to_string())?;
         }
-        shared.lock().unwrap().snapshot()
+        Ok(shared.lock().unwrap().snapshot())
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1192,6 +1213,63 @@ async fn commit_changes(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn git_workspace(
+    state: State<'_, AppState>,
+    project_id: String,
+    repo_path: String,
+    action: String,
+    a: String,
+    b: String,
+) -> Result<serde_json::Value, String> {
+    let repo = {
+        let s = state.0.lock().unwrap();
+        let repo = s.active_repo_path().ok_or("No linked repository")?;
+        if project_id != s.active_project_id || repo != PathBuf::from(repo_path) {
+            return Err("Project changed. Refresh the workspace.".into());
+        }
+        repo
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        match action.as_str() {
+            "groups" => GitService::group_preview(&repo),
+            "stage_group" => {
+                let ids: Vec<usize> = serde_json::from_str(&b).map_err(|e|e.to_string())?;
+                GitService::stage_group(&repo, &a, &ids).map(serde_json::Value::from)
+            }
+            "restore_hunk" => {
+                let preview = serde_json::from_str(&a).map_err(|e| e.to_string())?;
+                let number = b.parse::<usize>().map_err(|e| e.to_string())?;
+                GitService::restore_hunk(&repo, &preview, number).map(serde_json::Value::String)
+            }
+            "restore_index" => {
+                let preview = serde_json::from_str(&a).map_err(|e| e.to_string())?;
+                GitService::restore_index(&repo, &preview).map(serde_json::Value::String)
+            }
+            "apply_preview" => {
+                let preview = serde_json::from_str(&a).map_err(|e| e.to_string())?;
+                GitService::apply_preview(&repo, &preview).map(serde_json::Value::String)
+            }
+            "checkpoint" => {
+                let review = if a == "include" {
+                    Some(serde_json::from_str(&b).map_err(|e|e.to_string())?)
+                } else { None };
+                GitService::capture_reviewed(&repo,"Manual",review.as_ref()).map(serde_json::Value::String)
+            }
+            "pin" | "unpin" => GitService::set_pin(&repo,&a,action=="pin").map(serde_json::Value::String),
+            "archive" => {
+                let ids:Vec<String> = serde_json::from_str(&b).map_err(|e|e.to_string())?;
+                GitService::archive_points(&repo,&ids,a.parse().unwrap_or(0)).map(serde_json::Value::String)
+            }
+            "unarchive" => GitService::unarchive_point(&repo,&a).map(serde_json::Value::String),
+            "recover" => GitService::recover(&repo, &a).map(serde_json::Value::String),
+            "isolate" => GitService::isolated_checkout(&repo, &a, &b)
+                .map(serde_json::Value::String),
+            _ => GitService::inspect(&repo, &action, &a, &b),
+        }.map_err(|e| e.to_string())
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1261,7 +1339,6 @@ async fn switch_branch(
             .unwrap()
             .active_repo_path()
             .ok_or_else(|| "No Git repository linked.".to_string())?;
-        GitService::refresh_empty_branch_to_base(&repo, &branch, "main");
         GitService::switch_branch(&repo, &branch).map_err(|e| e.to_string())?;
         let snap = shared.lock().unwrap().snapshot();
         Ok((snap, format!("Switched to {branch}")))
@@ -1465,6 +1542,7 @@ fn main() {
         .manage(AppState(Arc::new(Mutex::new(BackendState::new()))))
         .invoke_handler(tauri::generate_handler![
             get_state,
+            planning_updates,
             select_project,
             refresh_pull_requests,
             create_project,
@@ -1493,6 +1571,7 @@ fn main() {
             stage_file,
             unstage_file,
             commit_changes,
+            git_workspace,
             git_fetch,
             git_push,
             switch_branch,

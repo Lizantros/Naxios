@@ -333,6 +333,12 @@ impl Storage {
 
     // ---- Sprints ----
 
+    /// SQLite changes this value when another connection (including MCP) commits.
+    pub fn external_revision(&self) -> CoreResult<i64> {
+        self.conn.query_row("PRAGMA data_version", [], |row| row.get(0))
+            .map_err(|e| CoreError::Storage(e.to_string()))
+    }
+
     pub fn list_sprints(&self, project_id: &str) -> CoreResult<Vec<Sprint>> {
         let mut stmt = self
             .conn
@@ -560,6 +566,40 @@ impl Storage {
         issue.status = status;
         self.upsert_issue(&issue)?;
         Ok(issue)
+    }
+
+    /// Start reviewed backlog items together. Never replace full issue rows or
+    /// regress items already moved by someone else.
+    pub fn start_issues(
+        &self,
+        project_id: &str,
+        items: &[(String, String)],
+        client: &str,
+    ) -> CoreResult<Vec<String>> {
+        let db_error = |e: rusqlite::Error| CoreError::Storage(e.to_string());
+        let tx = self.conn.unchecked_transaction().map_err(db_error)?;
+        let mut changed = Vec::new();
+        for (id, title) in items {
+            let issue = self.get_issue(id)?;
+            if issue.project_id != project_id || &issue.title != title {
+                return Err(CoreError::InvalidInput(format!("Project or title mismatch for {id}")));
+            }
+            if issue.status != IssueStatus::Backlog {
+                continue;
+            }
+            let rows = tx.execute(
+                "UPDATE issues SET status='in_progress' WHERE project_id=?1 AND id=?2 AND title=?3 AND status='backlog'",
+                params![project_id, id, title],
+            ).map_err(db_error)?;
+            if rows != 1 {
+                return Err(CoreError::InvalidInput(format!("Refresh {id} before retrying")));
+            }
+            self.record_activity(project_id, ActivityKind::Planning, format!("Started {id} · {title}"), client)?;
+            changed.push(id.clone());
+        }
+        self.record_audit("start_issues", format!("{project_id} [{}]",changed.join(", ")),client,AuditResult::Success)?;
+        tx.commit().map_err(db_error)?;
+        Ok(changed)
     }
 
     pub fn toggle_criterion(&self, issue_id: &str, criterion_id: &str) -> CoreResult<Issue> {
@@ -1010,6 +1050,28 @@ impl Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_detects_mcp_batch_without_replacing_criteria() {
+        let path = std::env::temp_dir().join(format!("nx-{}.db", uuid::Uuid::new_v4()));
+        {
+            let desktop = Storage::open(&path).unwrap();
+            let server = Storage::open(&path).unwrap();
+            let old = desktop.external_revision().unwrap();
+            let mut issue = desktop.get_issue("PF-024").unwrap();
+            issue.status = IssueStatus::Backlog;
+            desktop.upsert_issue(&issue).unwrap();
+            assert_eq!(desktop.external_revision().unwrap(), old);
+            let items = [(issue.id.clone(), issue.title.clone())];
+            let changed = server.start_issues(&issue.project_id, &items, "Codex").unwrap();
+            assert_eq!(changed, vec![issue.id.clone()]);
+            assert_ne!(desktop.external_revision().unwrap(), old);
+            let updated = desktop.get_issue(&issue.id).unwrap();
+            assert_eq!(updated.status, IssueStatus::InProgress);
+            assert_eq!(updated.criteria, issue.criteria);
+        }
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn seeds_panier_fute_and_supports_issue_mutations() {

@@ -1,0 +1,914 @@
+mod catalog;
+use super::{no_window, CoreError, CoreResult, GitService};
+use serde_json::{json, Value};
+use std::{path::Path, process::Command};
+
+fn git(path: &Path, args: &[&str]) -> CoreResult<String> {
+    GitService::run_git(path, args).map(|s| s.trim_end().to_owned())
+}
+fn invalid(s: &str) -> CoreError {
+    CoreError::InvalidInput(s.into())
+}
+fn oid(id: &str) -> CoreResult<&str> {
+    if matches!(id.len(), 40 | 64) && id.bytes().all(|c| c.is_ascii_hexdigit()) {
+        Ok(id)
+    } else {
+        Err(invalid("Expected a full Git object ID"))
+    }
+}
+fn resolve(path: &Path, name: &str) -> CoreResult<String> {
+    if name != "HEAD"
+        && !name.starts_with("refs/heads/")
+        && !name.starts_with("refs/remotes/")
+        && !name.starts_with("refs/tags/")
+    {
+        return Err(invalid("Select a branch or tag from this repository"));
+    }
+    if name != "HEAD" {
+        git(path, &["check-ref-format", name])?;
+    }
+    git(
+        path,
+        &[
+            "rev-parse",
+            "--verify",
+            "--end-of-options",
+            &format!("{name}^{{commit}}"),
+        ],
+    )
+}
+fn commit_tree(path: &Path, tree: &str, parents: &[&str], message: &str) -> CoreResult<String> {
+    let mut args = vec![
+        "-c",
+        "user.name=Naxios",
+        "-c",
+        "user.email=checkpoint@naxios.invalid",
+        "commit-tree",
+        tree,
+        "-m",
+        message,
+    ];
+    for parent in parents {
+        args.extend(["-p", *parent])
+    }
+    git(path, &args)
+}
+struct TempIndex(std::path::PathBuf);
+impl Drop for TempIndex {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+impl GitService {
+    /// A two-parent snapshot. Parent one is HEAD, parent two records the staged tree.
+    /// Use a private index so neither stash nor the live index needs to be swapped.
+    pub fn checkpoint(path: &Path, reason: &str, untracked: bool) -> CoreResult<String> {
+        let selection = if untracked {
+            Some(Self::capture_preview(path)?)
+        } else {
+            None
+        };
+        Self::capture_reviewed(path, reason, selection.as_ref())
+    }
+    pub fn capture_reviewed(
+        path: &Path,
+        reason: &str,
+        review: Option<&Value>,
+    ) -> CoreResult<String> {
+        let head = resolve(path, "HEAD")?;
+        let branch = git(path, &["rev-parse", "--abbrev-ref", "HEAD"])?;
+        let index = git(path, &["write-tree"])?;
+        let dir = git(path, &["rev-parse", "--absolute-git-dir"])?;
+        let temp =
+            TempIndex(Path::new(&dir).join(format!("naxios-{}.index", uuid::Uuid::new_v4())));
+        let run = |args: &[&str]| -> CoreResult<String> {
+            let out = no_window(&mut Command::new("git"))
+                .current_dir(path)
+                .env("GIT_INDEX_FILE", &temp.0)
+                .args(args)
+                .output()
+                .map_err(|e| CoreError::Git(e.to_string()))?;
+            if !out.status.success() {
+                return Err(CoreError::Git(
+                    String::from_utf8_lossy(&out.stderr).into_owned(),
+                ));
+            }
+            Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        };
+        run(&["read-tree", &index])?;
+        run(&["add", "-u", "--", ":/"])?;
+        let mut included = 0;
+        if let Some(review) = review {
+            let current = Self::capture_preview(path)?;
+            if current != *review {
+                return Err(invalid("Files changed. Review the new file list again."));
+            }
+            let files = current["files"]
+                .as_array()
+                .ok_or_else(|| invalid("Missing file list"))?;
+            let names: Vec<_> = files
+                .iter()
+                .filter(|f| f["supported"] == true)
+                .filter_map(|f| f["path"].as_str())
+                .collect();
+            included = names.len();
+            for chunk in names.chunks(24) {
+                let mut args = vec!["add", "--"];
+                let names: Vec<_> = chunk
+                    .iter()
+                    .map(|file| format!(":(top,literal){file}"))
+                    .collect();
+                args.extend(names.iter().map(String::as_str));
+                run(&args)?;
+            }
+            if Self::capture_preview(path)? != current {
+                return Err(invalid(
+                    "New files changed while capturing. Review and retry.",
+                ));
+            }
+        }
+        let tree = run(&["write-tree"])?;
+        let staged = commit_tree(path, &index, &[&head], "Naxios index")?;
+        let message = format!(
+            "{reason} · {branch}{}",
+            if included > 0 {
+                " · includes new files"
+            } else {
+                ""
+            }
+        );
+        let point = commit_tree(path, &tree, &[&head, &staged], &message)?;
+        if resolve(path, "HEAD")? != head || git(path, &["write-tree"])? != index {
+            return Err(invalid("Repository changed during capture. Retry."));
+        }
+        git(
+            path,
+            &[
+                "update-ref",
+                &format!("refs/naxios/checkpoints/{point}"),
+                &point,
+            ],
+        )?;
+        Ok(point)
+    }
+    pub(super) fn protect(path: &Path, reason: &str) -> CoreResult<()> {
+        // An unborn branch has no parent to restore.
+        if resolve(path, "HEAD").is_err() {
+            let branch = git(path, &["symbolic-ref", "HEAD"])?;
+            if git(path, &["for-each-ref", "--format=%(refname)", &branch])?.is_empty() {
+                return Ok(());
+            }
+        }
+        Self::checkpoint(path, reason, false).map(|_| ())
+    }
+    fn checked_point(path: &Path, id: &str) -> CoreResult<()> {
+        let actual = git(
+            path,
+            &[
+                "rev-parse",
+                "--verify",
+                &format!("refs/naxios/checkpoints/{}", oid(id)?),
+            ],
+        )?;
+        if actual != id {
+            return Err(invalid("Checkpoint reference changed"));
+        }
+        // A normal merge also has two parents. Only accept the private
+        // index commit created from this exact base by capture_reviewed.
+        let parents = git(path, &["show", "-s", "--format=%P", id])?;
+        let pair: Vec<_> = parents.split_whitespace().collect();
+        if pair.len() != 2
+            || git(path, &["show", "-s", "--format=%P%n%s", pair[1]])?
+                != format!("{}\nNaxios index", pair[0])
+        {
+            return Err(invalid(
+                "Invalid checkpoint structure. Choose another checkpoint.",
+            ));
+        }
+        Ok(())
+    }
+    /// Recover separately so later work is never overwritten.
+    pub fn recover(path: &Path, id: &str) -> CoreResult<String> {
+        Self::checked_point(path, id)?;
+        let base = git(path, &["rev-parse", &format!("{id}^1")])?;
+        let staged = git(path, &["rev-parse", &format!("{id}^2^{{tree}}")])?;
+        let work = git(path, &["rev-parse", &format!("{id}^{{tree}}")])?;
+        // Validate all referenced trees before creating a checkout.
+        git(path, &["cat-file", "-e", &work])?;
+        git(path, &["cat-file", "-e", &staged])?;
+        let destination = Self::isolated_checkout(path, &base, "recovery")?;
+        let dest = Path::new(&destination);
+        let restore = || -> CoreResult<()> {
+            git(dest, &["read-tree", "--reset", "-u", &work])?;
+            git(dest, &["read-tree", &staged])?;
+            Ok(())
+        };
+        restore().map_err(|e| {
+            CoreError::Git(format!(
+                "Incomplete recovery in {destination}. Original untouched. {e}"
+            ))
+        })?;
+        Ok(destination)
+    }
+    pub fn isolated_checkout(path: &Path, base: &str, label: &str) -> CoreResult<String> {
+        oid(base)?;
+        if label.is_empty()
+            || label.len() > 64
+            || !label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            return Err(invalid("Use letters, digits or hyphens for the task name"));
+        }
+        let root = git(path, &["rev-parse", "--show-toplevel"])?;
+        let name = format!("naxios-{label}-{}", &uuid::Uuid::new_v4().to_string()[..8]);
+        let destination = Path::new(&root).with_file_name(&name);
+        if destination.exists() {
+            return Err(invalid("Destination already exists"));
+        }
+        let dest = destination
+            .to_str()
+            .ok_or_else(|| invalid("Unsupported destination path"))?;
+        git(path, &["worktree", "add", "-b", &name, dest, base])?;
+        Ok(dest.to_owned())
+    }
+    pub fn simulate(path: &Path, source: &str, target: &str) -> CoreResult<Value> {
+        let theirs = resolve(path, source)?;
+        let ours = resolve(path, target)?;
+        let branch = git(path, &["symbolic-ref", "-q", "HEAD"]).unwrap_or_default();
+        let base = git(path, &["merge-base", &ours, &theirs])
+            .map_err(|_| invalid("No shared base. Check for unrelated or shallow histories."))?;
+        let counts = git(
+            path,
+            &[
+                "rev-list",
+                "--left-right",
+                "--count",
+                &format!("{ours}...{theirs}"),
+            ],
+        )?;
+        let out = no_window(&mut Command::new("git"))
+            .current_dir(path)
+            .args([
+                "merge-tree",
+                "--write-tree",
+                "--name-only",
+                "--messages",
+                "-z",
+                &ours,
+                &theirs,
+            ])
+            .output()
+            .map_err(|e| CoreError::Git(e.to_string()))?;
+        if !matches!(out.status.code(), Some(0 | 1)) {
+            return Err(CoreError::Git(
+                String::from_utf8_lossy(&out.stderr).into_owned(),
+            ));
+        }
+        let raw = String::from_utf8_lossy(&out.stdout);
+        let mut parts = raw.split('\0');
+        let tree = oid(parts.next().unwrap_or(""))?;
+        let conflicts: Vec<_> = parts.take_while(|s| !s.is_empty()).collect();
+        let kind = if !out.status.success() {
+            "Conflicts"
+        } else if base == theirs {
+            "Already integrated"
+        } else if base == ours {
+            "Fast-forward"
+        } else {
+            "Clean merge"
+        };
+        let patch = git(
+            path,
+            &[
+                "diff",
+                "--stat",
+                "--patch",
+                "--no-ext-diff",
+                "--no-textconv",
+                &ours,
+                tree,
+                "--",
+            ],
+        )?;
+        Ok(
+            json!({"branch":branch,"source":source,"target":target,"ours":ours,"theirs":theirs,"base":base,"kind":kind,"tree":tree,"counts":counts.split_whitespace().collect::<Vec<_>>(),"conflicts":conflicts,"patch":limit(patch)}),
+        )
+    }
+    /// Only apply the exact reviewed tips to the current branch. A moved source
+    /// cannot introduce unreviewed changes because merge receives an object ID.
+    pub fn apply_preview(path: &Path, preview: &Value) -> CoreResult<String> {
+        let source = preview["source"]
+            .as_str()
+            .ok_or_else(|| invalid("Missing source"))?;
+        let target = preview["target"]
+            .as_str()
+            .ok_or_else(|| invalid("Missing target"))?;
+        let current = Self::simulate(path, source, target)?;
+        if current != *preview
+            || current["branch"] == ""
+            || (target != "HEAD" && current["branch"] != target)
+            || !matches!(
+                current["kind"].as_str(),
+                Some("Fast-forward" | "Clean merge")
+            )
+        {
+            return Err(invalid(
+                "Preview is stale or cannot be applied. Refresh both revisions.",
+            ));
+        }
+        let ensure_clean = || -> CoreResult<()> {
+            if !git(path, &["status", "--porcelain", "--untracked-files=normal"])?.is_empty()
+                || resolve(path, "HEAD")? != current["ours"]
+                || resolve(path, source)? != current["theirs"]
+                || git(path, &["symbolic-ref", "HEAD"])? != current["branch"]
+            {
+                return Err(invalid(
+                    "Branch or working files changed. A clean checkout is required.",
+                ));
+            }
+            Ok(())
+        };
+        ensure_clean()?;
+        let backup = Self::checkpoint(path, "Before reviewed merge", false)?;
+        ensure_clean()?;
+        let mode = if current["kind"] == "Fast-forward" {
+            "--ff-only"
+        } else {
+            "--no-ff"
+        };
+        let tip = current["theirs"]
+            .as_str()
+            .ok_or_else(|| invalid("Missing tip"))?;
+        git(
+            path,
+            &[
+                "merge",
+                "--no-edit",
+                "--no-autostash",
+                "--no-overwrite-ignore",
+                mode,
+                tip,
+            ],
+        )
+        .map_err(|e| CoreError::Git(format!("Merge stopped. Checkpoint {backup}. {e}")))?;
+        if git(path, &["rev-parse", "HEAD^{tree}"])? != current["tree"] {
+            return Err(CoreError::Git(format!(
+                "Result differs from preview. Inspect HEAD before pushing. Checkpoint {backup}"
+            )));
+        }
+        Ok(format!("Merged and verified. Checkpoint {}", &backup[..8]))
+    }
+    fn index_preview(path: &Path, id: &str) -> CoreResult<Value> {
+        Self::checked_point(path, id)?;
+        let head = resolve(path, "HEAD")?;
+        let original = git(path, &["rev-parse", &format!("{id}^1")])?;
+        if head != original {
+            return Err(invalid(
+                "HEAD differs from the checkpoint. Recover in a new worktree instead.",
+            ));
+        }
+        let before = git(path, &["write-tree"])?;
+        let after = git(path, &["rev-parse", &format!("{id}^2^{{tree}}")])?;
+        let patch = Self::run_git(
+            path,
+            &[
+                "diff",
+                "--no-color",
+                "--no-renames",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                "--no-ext-diff",
+                "--no-textconv",
+                &before,
+                &after,
+                "--",
+            ],
+        )?;
+        let hunks = super::groups::undo_hunks(&patch);
+        Ok(
+            json!({"id":id,"head":head,"before":before,"after":after,"patch":limit(patch),"hunks":hunks}),
+        )
+    }
+    pub fn restore_hunk(path: &Path, review: &Value, n: usize) -> CoreResult<String> {
+        let id = review["id"]
+            .as_str()
+            .ok_or_else(|| invalid("Missing checkpoint"))?;
+        let current = Self::index_preview(path, id)?;
+        if current != *review {
+            return Err(invalid("Staging changed. Review again."));
+        }
+        let patch = current["hunks"][n]
+            .as_str()
+            .ok_or_else(|| invalid("Invalid hunk"))?;
+        Self::run_git_stdin(
+            path,
+            &["apply", "--cached", "--check", "--whitespace=nowarn", "-"],
+            patch.as_bytes(),
+        )?;
+        let backup = Self::checkpoint(path, "Before restoring one hunk", false)?;
+        if Self::index_preview(path, id)? != current {
+            return Err(invalid("Staging changed. Review again."));
+        }
+        Self::run_git_stdin(
+            path,
+            &["apply", "--cached", "--whitespace=nowarn", "-"],
+            patch.as_bytes(),
+        )?;
+        Ok(format!("Restored one staged hunk. Backup {}", &backup[..8]))
+    }
+    pub fn restore_index(path: &Path, review: &Value) -> CoreResult<String> {
+        let id = review["id"]
+            .as_str()
+            .ok_or_else(|| invalid("Missing checkpoint"))?;
+        if Self::index_preview(path, id)? != *review || review["before"] == review["after"] {
+            return Err(invalid(
+                "Index changed or already matches. Refresh the preview.",
+            ));
+        }
+        let backup = Self::checkpoint(path, "Before restoring staging", false)?;
+        if Self::index_preview(path, id)? != *review {
+            return Err(invalid("Staging changed. Review again."));
+        }
+        let tree = review["after"]
+            .as_str()
+            .ok_or_else(|| invalid("Missing tree"))?;
+        // No -u flag. Only the index is replaced, leaving all working files alone.
+        git(path, &["read-tree", tree])?;
+        if git(path, &["write-tree"])? != tree {
+            return Err(CoreError::Git(format!(
+                "Index changed after restoration. Checkpoint {backup}"
+            )));
+        }
+        Ok(format!(
+            "Staging restored. Working files unchanged. Backup {}",
+            &backup[..8]
+        ))
+    }
+    pub fn inspect(path: &Path, action: &str, a: &str, b: &str) -> CoreResult<Value> {
+        match action {
+            "capture_preview" => Self::capture_preview(path),
+            "catalog" => Self::catalog(path),
+            "point_files" => Self::point_files(path, a),
+            "point_diff" => Self::point_diff(path, a, b),
+            "refs" => Ok(json!(git(
+                path,
+                &[
+                    "for-each-ref",
+                    "--format=%(refname)",
+                    "refs/heads",
+                    "refs/remotes",
+                    "refs/tags"
+                ]
+            )?
+            .lines()
+            .collect::<Vec<_>>())),
+            "simulate" => Self::simulate(path, a, b),
+            "index_preview" => Self::index_preview(path, a),
+            "points" => Ok(json!(git(
+                path,
+                &[
+                    "for-each-ref",
+                    "--sort=-creatordate",
+                    "--format=%(objectname)%09%(creatordate:iso8601-strict)%09%(subject)",
+                    "refs/naxios/checkpoints"
+                ]
+            )?
+            .lines()
+            .map(|s| s.splitn(3, '\t').collect::<Vec<_>>())
+            .collect::<Vec<_>>())),
+            "point" => {
+                Self::checked_point(path, a)?;
+                let diff = |from: &str, to: &str| {
+                    git(
+                        path,
+                        &["diff", "--no-ext-diff", "--no-textconv", from, to, "--"],
+                    )
+                };
+                Ok(json!(limit(format!(
+                    "Staged\n{}\n\nWorking files\n{}",
+                    diff(&format!("{a}^1"), &format!("{a}^2"))?,
+                    diff(&format!("{a}^2"), a)?
+                ))))
+            }
+            "worktrees" => Ok(json!(git(path, &["worktree", "list", "--porcelain"])?)),
+            "history" => {
+                let count = a.parse::<usize>().unwrap_or(100).clamp(1, 2000);
+                let rows = git(
+                    path,
+                    &[
+                        "log",
+                        "--branches",
+                        "--tags",
+                        "--remotes",
+                        "--topo-order",
+                        "--decorate=short",
+                        "--decorate-refs=refs/heads/*",
+                        "--decorate-refs=refs/remotes/*",
+                        "--decorate-refs=refs/tags/*",
+                        &format!("-{count}"),
+                        "--format=%H%x09%P%x09%as%x09%an%x09%D%x09%s",
+                        "--",
+                    ],
+                )?;
+                Ok(json!(rows
+                    .lines()
+                    .map(|s| s.splitn(6, '\t').collect::<Vec<_>>())
+                    .collect::<Vec<_>>()))
+            }
+            "commit_diff" => {
+                oid(a)?;
+                let parents = git(path, &["show", "-s", "--format=%P", a, "--"])?;
+                let patch = if b.is_empty() && parents.is_empty() {
+                    git(
+                        path,
+                        &[
+                            "show",
+                            "--no-ext-diff",
+                            "--no-textconv",
+                            "--format=",
+                            a,
+                            "--",
+                        ],
+                    )?
+                } else if parents.split_whitespace().any(|id| id == b) {
+                    git(
+                        path,
+                        &["diff", "--no-ext-diff", "--no-textconv", b, a, "--"],
+                    )?
+                } else {
+                    return Err(invalid("Choose a parent of the selected commit"));
+                };
+                Ok(json!(limit(patch)))
+            }
+            _ => Err(invalid("Unknown Git inspection")),
+        }
+    }
+}
+fn limit(mut text: String) -> String {
+    if text.len() > 256_000 {
+        let mut end = 256_000;
+        while !text.is_char_boundary(end) {
+            end -= 1
+        }
+        text.truncate(end);
+        text.push_str("\n[Preview truncated at 256 KB]");
+    }
+    text
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, path::PathBuf};
+    struct Fixture(PathBuf);
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    impl Fixture {
+        fn new() -> Self {
+            // Keep all test repositories under the build output, including on
+            // Windows where Git may lack access to the user's temp directory.
+            let root = std::env::current_exe().unwrap();
+            let f = Self(
+                root.parent()
+                    .unwrap()
+                    .join(format!("nx-{}", &uuid::Uuid::new_v4().to_string()[..8])),
+            );
+            let root = f.0.join("repo");
+            fs::create_dir_all(&root).unwrap();
+            for args in [
+                &["init", "-b", "main"][..],
+                &["config", "user.name", "Test"],
+                &["config", "user.email", "test@example.invalid"],
+                &["config", "core.autocrlf", "false"],
+                &["config", "commit.gpgsign", "false"],
+            ] {
+                git(&root, args).unwrap();
+            }
+            fs::write(root.join("file"), "base\n").unwrap();
+            fs::write(root.join(".gitignore"), "private\n").unwrap();
+            git(&root, &["add", "."]).unwrap();
+            git(&root, &["commit", "-m", "base"]).unwrap();
+            f
+        }
+    }
+    #[test]
+    fn checkpoint_captures_identical_diffs_and_browses_deleted_files() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        fs::write(p.join("file"), "first\n").unwrap();
+        git(&p, &["add", "file"]).unwrap();
+        fs::write(p.join("file"), "second\n").unwrap();
+        fs::remove_file(p.join(".gitignore")).unwrap();
+        let id = GitService::checkpoint(&p, "test", false).unwrap();
+        let files = GitService::inspect(&p, "point_files", &id, "").unwrap();
+        assert_eq!(files[0]["working"], "D");
+        assert_eq!(files[1]["staged"], "M");
+        assert_eq!(files[1]["working"], "M");
+        let deleted = GitService::inspect(&p, "point_diff", &id, ".gitignore").unwrap();
+        assert!(deleted["working"].as_str().unwrap().contains("-private"));
+        let dest = PathBuf::from(GitService::recover(&p, &id).unwrap());
+        for args in [
+            vec!["diff", "--binary"],
+            vec!["diff", "--binary", "--cached"],
+        ] {
+            assert_eq!(
+                GitService::run_git(&p, &args).unwrap(),
+                GitService::run_git(&dest, &args).unwrap()
+            );
+        }
+    }
+    #[test]
+    fn malformed_checkpoint_leaves_new_edits_and_valid_recovery_intact() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        fs::write(p.join("file"), "saved").unwrap();
+        let valid = GitService::checkpoint(&p, "valid", false).unwrap();
+        let bad = git(&p, &["rev-parse", "HEAD"]).unwrap();
+        git(
+            &p,
+            &[
+                "update-ref",
+                &format!("refs/naxios/checkpoints/{bad}"),
+                &bad,
+            ],
+        )
+        .unwrap();
+        fs::write(p.join("file"), "new work").unwrap();
+        let before = git(&p, &["worktree", "list", "--porcelain"]).unwrap();
+        assert!(GitService::recover(&p, &bad).is_err());
+        assert_eq!(
+            before,
+            git(&p, &["worktree", "list", "--porcelain"]).unwrap()
+        );
+        let recovered = GitService::recover(&p, &valid).unwrap();
+        assert_eq!(
+            fs::read(Path::new(&recovered).join("file")).unwrap(),
+            b"saved"
+        );
+        assert_eq!(fs::read(p.join("file")).unwrap(), b"new work");
+    }
+    #[test]
+    fn ordinary_merge_cannot_impersonate_a_checkpoint() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        let tree = git(&p, &["write-tree"]).unwrap();
+        let other = commit_tree(&p, &tree, &["HEAD"], "ordinary commit").unwrap();
+        let merge = commit_tree(&p, &tree, &["HEAD", &other], "merge").unwrap();
+        git(
+            &p,
+            &[
+                "update-ref",
+                &format!("refs/naxios/checkpoints/{merge}"),
+                &merge,
+            ],
+        )
+        .unwrap();
+        let before = git(&p, &["worktree", "list"]).unwrap();
+        assert!(GitService::recover(&p, &merge).is_err());
+        assert!(GitService::index_preview(&p, &merge).is_err());
+        assert_eq!(git(&p, &["worktree", "list"]).unwrap(), before);
+    }
+    #[test]
+    fn checkpoint_catalog_persists_and_is_repository_local() {
+        let f = Fixture::new();
+        let other = Fixture::new();
+        let p = f.0.join("repo");
+        let q = other.0.join("repo");
+        git(&p, &["branch", "next"]).unwrap();
+        GitService::switch_branch(&p, "next").unwrap();
+        let rows = GitService::catalog(&p.canonicalize().unwrap()).unwrap();
+        let row = &rows[0];
+        assert!(row["title"].as_str().unwrap().contains("Before switch"));
+        assert!(row["title"].as_str().unwrap().ends_with("main"));
+        assert!(row["date"].as_u64().unwrap() > 0);
+        let id = row["id"].as_str().unwrap();
+        assert_eq!(GitService::catalog(&q).unwrap(), json!([]));
+        assert!(GitService::recover(&q, id).is_err());
+        assert!(GitService::inspect(&q, "point_files", id, "").is_err());
+    }
+    #[test]
+    fn failed_checkpoint_prevents_staging() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        fs::write(p.join("file"), "new").unwrap();
+        git(&p, &["update-ref", "refs/naxios/checkpoints", "HEAD"]).unwrap();
+        let before = git(&p, &["write-tree"]).unwrap();
+        let err = GitService::stage_file(&p, "file").unwrap_err();
+        assert!(err.to_string().contains("refs/naxios/checkpoints"));
+        git(&p, &["branch", "next"]).unwrap();
+        assert!(GitService::switch_branch(&p, "next").is_err());
+        assert_eq!(git(&p, &["branch", "--show-current"]).unwrap(), "main");
+        assert!(GitService::unstage_file(&p, "file").is_err());
+        let err = GitService::merge_from_base(&p, "main").unwrap_err();
+        assert!(err.to_string().contains("refs/naxios/checkpoints"));
+        assert_eq!(git(&p, &["write-tree"]).unwrap(), before);
+        assert_eq!(fs::read(p.join("file")).unwrap(), b"new");
+    }
+    #[test]
+    fn preflight_checks_size_ignored_paths_and_staleness() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        fs::write(p.join("private"), "excluded").unwrap();
+        fs::write(p.join("small [1]"), [1, 2, 3]).unwrap();
+        let sparse = fs::File::create(p.join("large")).unwrap();
+        sparse.set_len(51 * 1024 * 1024).unwrap();
+        drop(sparse);
+        let review = GitService::capture_preview(&p).unwrap();
+        assert_eq!(review["files"][0]["large"], true);
+        assert_eq!(review["total"], 51 * 1024 * 1024 + 3);
+        assert_eq!(review["ignored"], json!(["private"]));
+        fs::remove_file(p.join("large")).unwrap();
+        assert!(GitService::capture_reviewed(&p, "manual", Some(&review)).is_err());
+        assert_eq!(GitService::catalog(&p).unwrap(), json!([]));
+        let current = GitService::capture_preview(&p).unwrap();
+        let id = GitService::capture_reviewed(&p, "manual", Some(&current)).unwrap();
+        assert_eq!(
+            git(&p, &["ls-tree", "--name-only", &id, "--", "small [1]"]).unwrap(),
+            "small [1]"
+        );
+    }
+    #[test]
+    fn archive_is_reversible_and_protects_pins_and_recent_work() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        let fresh = GitService::checkpoint(&p, "recent", false).unwrap();
+        assert!(GitService::archive_points(&p, &[fresh.clone()], 1).is_err());
+        let mut old = vec![];
+        for title in ["archivable", "pinned"] {
+            let output = no_window(&mut Command::new("git"))
+                .current_dir(&p)
+                .env("GIT_COMMITTER_DATE", "2001-01-01T00:00:00Z")
+                .args([
+                    "commit-tree",
+                    "HEAD^{tree}",
+                    "-p",
+                    "HEAD",
+                    "-p",
+                    &format!("{fresh}^2"),
+                    "-m",
+                    title,
+                ])
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            let id = String::from_utf8(output.stdout).unwrap().trim().to_owned();
+            git(
+                &p,
+                &["update-ref", &format!("refs/naxios/checkpoints/{id}"), &id],
+            )
+            .unwrap();
+            old.push(id);
+        }
+        GitService::set_pin(&p, &old[1], true).unwrap();
+        assert!(GitService::archive_points(&p, &old, 10).is_err());
+        GitService::checked_point(&p, &old[0]).unwrap();
+        GitService::archive_points(&p, &old[..1], 10).unwrap();
+        assert!(GitService::checked_point(&p, &old[0]).is_err());
+        GitService::checked_point(&p, &old[1]).unwrap();
+        GitService::unarchive_point(&p, &old[0]).unwrap();
+        GitService::checked_point(&p, &old[0]).unwrap();
+        GitService::set_pin(&p, &old[1], false).unwrap();
+        GitService::checked_point(&p, &fresh).unwrap();
+    }
+    #[test]
+    fn restore_separate_index_binary_untracked_and_ignored() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        fs::write(p.join("file"), "stage\n").unwrap();
+        git(&p, &["add", "file"]).unwrap();
+        fs::write(p.join("file"), "work\n").unwrap();
+        fs::write(p.join("new file"), [0, 255, 1]).unwrap();
+        fs::write(p.join("private"), "secret").unwrap();
+        let status = git(&p, &["status", "--porcelain"]).unwrap();
+        let id = GitService::checkpoint(&p, "test", true).unwrap();
+        assert_eq!(git(&p, &["status", "--porcelain"]).unwrap(), status);
+        assert_eq!(GitService::inspect(&p, "points", "", "").unwrap()[0][0], id);
+        fs::write(p.join("file"), "later").unwrap();
+        let dest = PathBuf::from(GitService::recover(&p, &id).unwrap());
+        assert_eq!(git(&dest, &["show", ":file"]).unwrap(), "stage");
+        assert_eq!(fs::read(dest.join("file")).unwrap(), b"work\n");
+        assert_eq!(fs::read(dest.join("new file")).unwrap(), [0, 255, 1]);
+        assert!(!dest.join("private").exists());
+        assert_eq!(fs::read(p.join("file")).unwrap(), b"later");
+        assert_eq!(git(&dest, &["status", "--porcelain"]).unwrap(), status);
+        assert!(GitService::recover(&p, "--help").is_err());
+    }
+    #[test]
+    fn restore_one_hunk_preserves_other_staging_and_work() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        let base = (0..30).map(|n| format!("row {n}\n")).collect::<String>();
+        fs::write(p.join("file"), &base).unwrap();
+        git(&p, &["add", "file"]).unwrap();
+        let id = GitService::checkpoint(&p, "original", false).unwrap();
+        let keep = base.replace("row 28", "keep");
+        fs::write(p.join("file"), keep.replace("row 1\n", "undo\n")).unwrap();
+        git(&p, &["add", "file"]).unwrap();
+        fs::write(p.join("file"), "later work").unwrap();
+        let review = GitService::index_preview(&p, &id).unwrap();
+        assert_eq!(review["hunks"].as_array().unwrap().len(), 2);
+        GitService::restore_hunk(&p, &review, 0).unwrap();
+        assert!(GitService::restore_hunk(&p, &review, 1).is_err());
+        assert_eq!(GitService::run_git(&p, &["show", ":file"]).unwrap(), keep);
+        assert_eq!(fs::read(p.join("file")).unwrap(), b"later work");
+    }
+    #[test]
+    fn restore_index_only_and_reject_a_stale_preview() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        fs::write(p.join("file"), "staged").unwrap();
+        GitService::stage_file(&p, "file").unwrap();
+        let id = GitService::inspect(&p, "points", "", "").unwrap()[0][0]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let stale = GitService::index_preview(&p, &id).unwrap();
+        fs::write(p.join("file"), "changed").unwrap();
+        git(&p, &["add", "file"]).unwrap();
+        assert!(GitService::restore_index(&p, &stale).is_err());
+        let preview = GitService::index_preview(&p, &id).unwrap();
+        fs::write(p.join("file"), "later").unwrap();
+        GitService::restore_index(&p, &preview).unwrap();
+        assert_eq!(git(&p, &["show", ":file"]).unwrap(), "base");
+        assert_eq!(fs::read(p.join("file")).unwrap(), b"later");
+        assert!(git(&p, &["diff", "--cached"]).unwrap().is_empty());
+    }
+    #[test]
+    fn independent_blocks_in_one_file_and_stale_protection() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        let original = (0..40).map(|i| format!("line {i}\n")).collect::<String>();
+        fs::write(p.join("file"), &original).unwrap();
+        git(&p, &["commit", "-am", "fixture"]).unwrap();
+        let first = original.replace("line 2\n", "one\n");
+        let both = first.replace("line 34\n", "two\n");
+        fs::write(p.join("file"), &both).unwrap();
+        let plan = GitService::group_preview(&p).unwrap();
+        assert_eq!(plan["blocks"].as_array().unwrap().len(), 2);
+        let version = plan["version"].as_str().unwrap();
+        GitService::stage_group(&p, version, &[0]).unwrap();
+        assert_eq!(git(&p, &["show", ":file"]).unwrap(), first.trim_end());
+        assert_eq!(fs::read_to_string(p.join("file")).unwrap(), both);
+        assert!(GitService::stage_group(&p, version, &[1]).is_err());
+        assert!(git(&p, &["diff"]).unwrap().contains("+two"));
+    }
+
+    #[test]
+    fn reviewed_merge_rejects_stale_and_dirty_states() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        git(&p, &["switch", "-c", "side"]).unwrap();
+        fs::write(p.join("new"), "side").unwrap();
+        git(&p, &["add", "new"]).unwrap();
+        git(&p, &["commit", "-m", "side"]).unwrap();
+        git(&p, &["switch", "main"]).unwrap();
+        let preview = || GitService::simulate(&p, "refs/heads/side", "HEAD").unwrap();
+        let old = preview();
+        fs::write(p.join("file"), "local").unwrap();
+        assert!(GitService::apply_preview(&p, &old).is_err());
+        git(&p, &["commit", "-am", "local"]).unwrap();
+        assert!(GitService::apply_preview(&p, &old).is_err());
+        let ready = preview();
+        assert_eq!(ready["kind"], "Clean merge");
+        GitService::apply_preview(&p, &ready).unwrap();
+        assert_eq!(preview()["kind"], "Already integrated");
+        assert_eq!(
+            git(&p, &["rev-parse", "HEAD^{tree}"]).unwrap(),
+            ready["tree"]
+        );
+    }
+    #[test]
+    fn preview_preserves_dirty_checkout_and_reports_conflicts() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        let preview = || GitService::simulate(&p, "refs/heads/side", "refs/heads/main").unwrap();
+        git(&p, &["switch", "-c", "side"]).unwrap();
+        fs::write(p.join("file"), "side\n").unwrap();
+        git(&p, &["commit", "-am", "side"]).unwrap();
+        assert_eq!(preview()["kind"], "Fast-forward");
+        GitService::switch_branch(&p, "main").unwrap();
+        fs::write(p.join("file"), "main\n").unwrap();
+        git(&p, &["commit", "-am", "main"]).unwrap();
+        fs::write(p.join("file"), "dirty\n").unwrap();
+        let before = || ["show-ref", "diff", "write-tree"].map(|arg| git(&p, &[arg]).unwrap());
+        let saved = before();
+        let result = preview();
+        assert_eq!(result["kind"], "Conflicts");
+        assert_eq!(result["conflicts"], json!(["file"]));
+        assert_eq!(saved, before());
+        assert!(GitService::switch_branch(&p, "side").is_err());
+        assert_eq!(fs::read(p.join("file")).unwrap(), b"dirty\n");
+        assert!(git(&p, &["stash", "list"]).unwrap().is_empty());
+        assert_eq!(
+            GitService::inspect(&p, "history", "100", "")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+    }
+}
