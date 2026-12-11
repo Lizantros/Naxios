@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowRight,
   BookOpen,
@@ -220,18 +220,16 @@ export default function App() {
     localStorage.setItem('naxios_lang', lang)
   }, [lang])
 
-  const loadState = useCallback(async () => {
-    const s = await api.getState()
-    setSnap(s)
-    setRepoInput(s.repo_path)
-    if (s.repo_status.suggestion && !commitMsg) {
-      setCommitMsg(s.repo_status.suggestion.message)
-    }
-  }, [commitMsg])
-
   useEffect(() => {
-    void loadState()
-  }, [loadState])
+    let cancelled = false
+    void api.getState().then((s) => {
+      if (cancelled) return
+      setSnap(s)
+      setRepoInput(s.repo_path)
+      setCommitMsg(s.repo_status.suggestion?.message ?? '')
+    })
+    return () => { cancelled = true }
+  }, [])
 
   // Clear selected code lines whenever the inspected file changes
   useEffect(() => {
@@ -1987,6 +1985,7 @@ export default function App() {
                         size="sm"
                         material="tinted"
                         className={btnPrimary}
+                        disabled={!commitMsg.trim()}
                         onClick={() =>
                           void api
                             .commitChanges(commitMsg)
