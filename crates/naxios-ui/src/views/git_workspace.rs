@@ -541,142 +541,154 @@ fn view_history_tab(app: &NaxiosApp) -> Element<'_, Message> {
 }
 
 fn view_branches_tab(app: &NaxiosApp) -> Element<'_, Message> {
-    let create_row = container(
-        row![
-            text_input("New branch name (e.g. feat/dark-mode)", &app.new_branch_input)
-                .on_input(Message::NewBranchChanged)
-                .padding(9)
-                .size(13)
-                .style(ds::input_style),
-            button(text("Create branch").size(12).font(bold_font()))
-                .padding([9, 16])
-                .style(ds::primary_button)
-                .on_press(Message::CreateBranch),
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center),
-    )
-    .padding(14)
-    .width(Length::Fill)
-    .style(ds::card_style);
+    let c = app.colors();
+    let create_row = row![
+        text_input("New branch name (e.g. feat/dark-mode)", &app.new_branch_input)
+            .on_input(Message::NewBranchChanged)
+            .padding(9)
+            .size(13)
+            .style(ds::input_style),
+        button(text("Create branch").size(12).font(bold_font()))
+            .padding([9, 18])
+            .style(ds::primary_button)
+            .on_press(Message::CreateBranch),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
 
-    let mut list = column![create_row].spacing(10);
+    let mut rows = column![].spacing(0);
     for branch in &app.repo_status.branches {
         let is_current = branch == &app.repo_status.branch;
-        list = list.push(
-            container(
-                row![
-                    icons::icon(
-                        icons::GIT_BRANCH,
-                        14.0,
-                        if is_current { palette::LIME } else { palette::TEXT_MUTED }
-                    ),
-                    text(branch)
-                        .size(13)
-                        .font(Font::MONOSPACE)
-                        .color(palette::TEXT_PRIMARY),
-                    horizontal_space(),
-                    if is_current {
-                        container(text("Active").size(11).font(bold_font()).color(palette::LIME))
-                            .padding([3, 10])
-                            .style(ds::pf_badge_style)
-                            .into()
-                    } else {
-                        Element::from(
-                            button(text("Checkout").size(12))
-                                .padding([6, 12])
-                                .style(ds::secondary_button)
-                                .on_press(Message::SwitchBranch(branch.clone())),
-                        )
-                    },
-                ]
-                .spacing(10)
-                .align_y(Alignment::Center),
-            )
-            .padding([12, 16])
-            .width(Length::Fill)
-            .style(ds::card_style),
+        rows = rows.push(
+            row![
+                icons::icon(
+                    icons::GIT_BRANCH,
+                    14.0,
+                    if is_current { c.info_purple } else { c.text_muted }
+                ),
+                text(branch)
+                    .size(13)
+                    .font(Font::MONOSPACE)
+                    .color(c.text_primary),
+                horizontal_space(),
+                if is_current {
+                    container(text("Active").size(11).font(bold_font()).color(c.info_purple))
+                        .padding([4, 12])
+                        .style(ds::pf_badge_style)
+                        .into()
+                } else {
+                    Element::from(
+                        button(text("Checkout").size(12))
+                            .padding([6, 14])
+                            .style(ds::secondary_button)
+                            .on_press(Message::SwitchBranch(branch.clone())),
+                    )
+                },
+            ]
+            .spacing(12)
+            .padding([12, 4])
+            .align_y(Alignment::Center),
+        );
+        rows = rows.push(
+            container(horizontal_space())
+                .height(1)
+                .width(Length::Fill)
+                .style(ds::divider_style),
         );
     }
 
-    list.into()
+    container(column![create_row, rows].spacing(14))
+        .padding(20)
+        .width(Length::Fill)
+        .style(ds::card_style)
+        .into()
 }
 
 fn view_prs_tab(app: &NaxiosApp) -> Element<'_, Message> {
-    let mut list = column![
+    let c = app.colors();
+    let mut rows = column![
         row![
             text("Pull Requests")
-                .size(18)
+                .size(16)
                 .font(bold_font())
-                .color(palette::TEXT_PRIMARY),
+                .color(c.text_primary),
             horizontal_space(),
             button(
                 row![
-                    icons::icon(icons::REFRESH, 13.0, palette::TEXT_PRIMARY),
+                    icons::icon(icons::REFRESH, 13.0, c.text_primary),
                     text("Refresh").size(12),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center)
             )
-            .padding([6, 12])
+            .padding([7, 14])
             .style(ds::secondary_button)
             .on_press(Message::SelectGitSubTab(GitSubTab::PullRequests)),
         ]
         .align_y(Alignment::Center),
+        container(horizontal_space())
+            .height(1)
+            .width(Length::Fill)
+            .style(ds::divider_style),
     ]
-    .spacing(12);
+    .spacing(6);
 
     if app.pull_requests.is_empty() {
-        list = list.push(
+        rows = rows.push(
             container(
                 text("Connect a local GitHub repository in Changes to inspect Pull Requests via gh CLI.")
                     .size(13)
-                    .color(palette::TEXT_MUTED),
+                    .color(c.text_muted),
             )
-            .padding(20)
-            .style(ds::card_style),
+            .padding([16, 4]),
         );
     } else {
         for pr in &app.pull_requests {
             let state_color = match pr.state.as_str() {
-                "OPEN" => palette::SUCCESS,
-                "MERGED" => palette::INFO_PURPLE,
-                _ => palette::TEXT_MUTED,
+                "OPEN" => c.success,
+                "MERGED" => c.info_purple,
+                _ => c.text_muted,
             };
-            list = list.push(
-                container(
-                    row![
-                        icons::icon(icons::GIT_PR, 15.0, state_color),
-                        text(format!("#{}", pr.number))
-                            .size(12)
-                            .font(Font::MONOSPACE)
-                            .color(palette::TEXT_MUTED),
-                        column![
-                            text(&pr.title)
-                                .size(13)
-                                .font(bold_font())
-                                .color(palette::TEXT_PRIMARY),
-                            text(&pr.branch)
-                                .size(11)
-                                .font(Font::MONOSPACE)
-                                .color(palette::TEXT_MUTED),
-                        ]
-                        .spacing(2),
-                        horizontal_space(),
-                        text(&pr.state)
-                            .size(11)
+            rows = rows.push(
+                row![
+                    icons::icon(icons::GIT_PR, 15.0, state_color),
+                    text(format!("#{}", pr.number))
+                        .size(12)
+                        .font(Font::MONOSPACE)
+                        .color(c.text_muted),
+                    column![
+                        text(&pr.title)
+                            .size(13)
                             .font(bold_font())
-                            .color(state_color),
+                            .color(c.text_primary),
+                        text(&pr.branch)
+                            .size(11)
+                            .font(Font::MONOSPACE)
+                            .color(c.text_muted),
                     ]
-                    .spacing(12)
-                    .align_y(Alignment::Center),
-                )
-                .padding([12, 16])
-                .width(Length::Fill)
-                .style(ds::card_style),
+                    .spacing(2),
+                    horizontal_space(),
+                    text(&pr.state)
+                        .size(11)
+                        .font(bold_font())
+                        .color(state_color),
+                ]
+                .spacing(12)
+                .padding([12, 4])
+                .align_y(Alignment::Center),
+            );
+            rows = rows.push(
+                container(horizontal_space())
+                    .height(1)
+                    .width(Length::Fill)
+                    .style(ds::divider_style),
             );
         }
     }
 
-    list.into()
+    container(rows)
+        .padding(20)
+        .width(Length::Fill)
+        .style(ds::card_style)
+        .into()
 }

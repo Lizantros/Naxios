@@ -307,25 +307,37 @@ pub fn view_guide<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message> {
     ]
     .spacing(16);
 
+    let mut rows = column![].spacing(0);
     for i in 0..5 {
-        cards = cards.push(
-            container(
-                column![
-                    text(s.tut_step_titles[i])
-                        .size(15)
-                        .font(bold_font())
-                        .color(c.text_primary),
-                    text(s.tut_step_bodies[i])
-                        .size(13)
-                        .color(c.text_secondary),
-                ]
-                .spacing(6),
-            )
-            .padding(22)
+        rows = rows.push(
+            column![
+                text(s.tut_step_titles[i])
+                    .size(15)
+                    .font(bold_font())
+                    .color(c.text_primary),
+                text(s.tut_step_bodies[i])
+                    .size(13)
+                    .color(c.text_secondary),
+            ]
+            .spacing(6)
+            .padding([16, 4]),
+        );
+        if i < 4 {
+            rows = rows.push(
+                container(horizontal_space())
+                    .height(1)
+                    .width(Length::Fill)
+                    .style(ds::divider_style),
+            );
+        }
+    }
+
+    cards = cards.push(
+        container(rows)
+            .padding([8, 22])
             .width(Length::Fill)
             .style(ds::card_style),
-        );
-    }
+    );
 
     container(cards).padding([12, 0]).into()
 }

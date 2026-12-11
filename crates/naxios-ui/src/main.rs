@@ -983,15 +983,14 @@ impl NaxiosApp {
             container(
                 scrollable(
                     container(main_body)
-                        .max_width(1160)
                         .width(Length::Fill)
-                        .padding([16, 36])
+                        .padding([20, 32])
                 )
+                .width(Length::Fill)
                 .height(Length::Fill)
             )
             .width(Length::Fill)
-            .height(Length::Fill)
-            .align_x(Alignment::Center),
+            .height(Length::Fill),
         ]
         .width(Length::Fill)
         .height(Length::Fill);

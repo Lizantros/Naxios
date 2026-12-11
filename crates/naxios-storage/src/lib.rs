@@ -388,9 +388,24 @@ impl Storage {
         let criteria_json = serde_json::to_string(&issue.criteria).unwrap_or_else(|_| "[]".into());
         self.conn
             .execute(
-                "INSERT OR REPLACE INTO issues
+                "INSERT INTO issues
                  (id, project_id, sprint_id, title, description, status, priority, difficulty, estimate_hours, assignee, epic, branch, agent, labels_json, criteria_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                 ON CONFLICT(id) DO UPDATE SET
+                    project_id = excluded.project_id,
+                    sprint_id = excluded.sprint_id,
+                    title = excluded.title,
+                    description = excluded.description,
+                    status = excluded.status,
+                    priority = excluded.priority,
+                    difficulty = excluded.difficulty,
+                    estimate_hours = excluded.estimate_hours,
+                    assignee = excluded.assignee,
+                    epic = excluded.epic,
+                    branch = excluded.branch,
+                    agent = excluded.agent,
+                    labels_json = excluded.labels_json,
+                    criteria_json = excluded.criteria_json",
                 params![
                     issue.id,
                     issue.project_id,
@@ -594,8 +609,14 @@ impl Storage {
         };
         self.conn
             .execute(
-                "INSERT OR REPLACE INTO mcp_clients (id, name, initials, mode_label, connected, permissions_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO mcp_clients (id, name, initials, mode_label, connected, permissions_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    initials = excluded.initials,
+                    mode_label = excluded.mode_label,
+                    connected = excluded.connected,
+                    permissions_json = excluded.permissions_json",
                 params![
                     client.id,
                     client.name,
@@ -778,5 +799,16 @@ mod tests {
 
         let after = storage.list_approvals().unwrap();
         assert_eq!(after[0].status, ApprovalStatus::Approved);
+
+        // Updating a client's permissions must NOT reorder it to the bottom
+        let mut codex = storage.get_mcp_client("codex").unwrap();
+        codex
+            .permissions
+            .insert(Capability::PlanSprints, PermissionLevel::Blocked);
+        storage.upsert_mcp_client(&codex).unwrap();
+        let clients_after = storage.list_mcp_clients().unwrap();
+        assert_eq!(clients_after[0].id, "claude-code");
+        assert_eq!(clients_after[1].id, "codex");
+        assert_eq!(clients_after[2].id, "gemini-cli");
     }
 }
