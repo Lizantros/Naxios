@@ -322,6 +322,95 @@ impl McpServer {
                     .record_audit(name, project_id, &c.name, AuditResult::Success);
                 Ok(json!(issues))
             }
+            "create_project" => {
+                let proj_name = args
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'name'".into()))?;
+                let c = self.enforce_permission(
+                    client_id,
+                    Capability::CreateAndUpdateIssues,
+                    name,
+                    proj_name,
+                )?;
+                let slug = proj_name
+                    .to_lowercase()
+                    .replace(|ch: char| !ch.is_alphanumeric(), "-");
+                let key = args
+                    .get("key")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.trim().to_uppercase())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| {
+                        proj_name
+                            .chars()
+                            .filter(|ch| ch.is_alphabetic())
+                            .take(3)
+                            .collect::<String>()
+                            .to_uppercase()
+                    });
+                let repo_path = args
+                    .get("repo_path")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from);
+                let description = args
+                    .get("description")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Managed via Naxios MCP")
+                    .to_string();
+
+                let existing = self.storage.list_projects(None)?;
+                if let Some(found) = existing
+                    .into_iter()
+                    .find(|p| p.name.eq_ignore_ascii_case(proj_name))
+                {
+                    let _ = self.storage.record_audit(
+                        name,
+                        &found.id,
+                        &c.name,
+                        AuditResult::Success,
+                    );
+                    return Ok(json!({ "project": found, "already_existed": true }));
+                }
+
+                let proj_id = format!("proj-{}", &uuid::Uuid::new_v4().to_string()[..8]);
+                let sprint_id = format!("sp-{}", &uuid::Uuid::new_v4().to_string()[..8]);
+                let project = Project {
+                    id: proj_id.clone(),
+                    workspace_id: "ws-default".into(),
+                    name: proj_name.into(),
+                    slug,
+                    key,
+                    repo_path,
+                    default_branch: "main".into(),
+                    active_sprint_id: Some(sprint_id.clone()),
+                    description,
+                };
+                self.storage.upsert_project(&project)?;
+                let sprint = Sprint {
+                    id: sprint_id,
+                    project_id: proj_id.clone(),
+                    name: "Sprint 01".into(),
+                    date_range: "Active".into(),
+                    goal: format!("Active development for {proj_name}"),
+                    active: true,
+                };
+                self.storage.upsert_sprint(&sprint)?;
+                let _ = self.storage.record_activity(
+                    &proj_id,
+                    ActivityKind::Planning,
+                    format!("Created project {proj_name} via MCP ({})", c.name),
+                    &c.name,
+                );
+                let _ = self
+                    .storage
+                    .record_audit(name, &proj_id, &c.name, AuditResult::Success);
+                Ok(json!({ "project": project, "sprint": sprint }))
+            }
             "create_issue" => {
                 let project_id = args
                     .get("project_id")
@@ -337,14 +426,30 @@ impl McpServer {
                     name,
                     title,
                 )?;
-                let id = self.storage.next_issue_id(project_id, "PF")?;
+                let prefix = self
+                    .storage
+                    .list_projects(None)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|p| p.id == project_id)
+                    .map(|p| p.key)
+                    .unwrap_or_else(|| "NX".into());
+                let id = self.storage.next_issue_id(project_id, &prefix)?;
+                let default_sprint = self
+                    .storage
+                    .list_sprints(project_id)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|sp| sp.active)
+                    .map(|sp| sp.id);
                 let issue = Issue {
                     id: id.clone(),
                     project_id: project_id.into(),
                     sprint_id: args
                         .get("sprint_id")
                         .and_then(|v| v.as_str())
-                        .map(|s| s.into()),
+                        .map(|s| s.into())
+                        .or(default_sprint),
                     title: title.into(),
                     description: args
                         .get("description")
@@ -547,6 +652,7 @@ impl McpServer {
         vec![
             json!({ "name": "list_workspaces", "description": "List all Naxios workspaces", "inputSchema": { "type": "object", "properties": {} } }),
             json!({ "name": "list_projects", "description": "List all projects in the workspace", "inputSchema": { "type": "object", "properties": {} } }),
+            json!({ "name": "create_project", "description": "Create a new project with an initial active sprint and optional local Git repo path", "inputSchema": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string" }, "key": { "type": "string" }, "repo_path": { "type": "string" }, "description": { "type": "string" } } } }),
             json!({ "name": "get_project_context", "description": "Get full project context including sprints, issues, and docs", "inputSchema": { "type": "object", "properties": { "project_id": { "type": "string" } } } }),
             json!({ "name": "list_issues", "description": "List issues for a project", "inputSchema": { "type": "object", "properties": { "project_id": { "type": "string" } } } }),
             json!({ "name": "create_issue", "description": "Create a new issue in a project", "inputSchema": { "type": "object", "required": ["title"], "properties": { "project_id": { "type": "string" }, "title": { "type": "string" }, "description": { "type": "string" }, "priority": { "type": "string" }, "estimate_hours": { "type": "integer" } } } }),
