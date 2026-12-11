@@ -284,6 +284,26 @@ impl GitService {
         Self::run_git(repo_path, &["checkout", "-b", name.trim()])
     }
 
+    /// Creates a local branch reference without switching away from the current branch.
+    /// Succeeds silently if the branch already exists.
+    pub fn create_branch_ref(repo_path: &Path, name: &str) -> CoreResult<()> {
+        let out = Command::new("git")
+            .current_dir(repo_path)
+            .args(["branch", name.trim()])
+            .output()
+            .map_err(|e| CoreError::Git(format!("Failed to run git branch: {e}")))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            let err = String::from_utf8_lossy(&out.stderr);
+            if err.contains("already exists") {
+                Ok(())
+            } else {
+                Err(CoreError::Git(err.trim().to_string()))
+            }
+        }
+    }
+
     pub fn switch_branch(repo_path: &Path, name: &str) -> CoreResult<String> {
         Self::run_git(repo_path, &["checkout", name.trim()])
     }
@@ -375,6 +395,85 @@ impl GitService {
                 String::from_utf8_lossy(&output.stderr).trim().to_string(),
             ))
         }
+    }
+
+    /// Deletes a GitHub issue via `gh issue delete --yes`, falling back to closing it
+    /// as "not planned" if the account lacks permanent delete permissions.
+    pub fn delete_github_issue(repo_path: &Path, number: u64) -> CoreResult<String> {
+        let num_s = number.to_string();
+        let del = Command::new("gh")
+            .current_dir(repo_path)
+            .args(["issue", "delete", &num_s, "--yes"])
+            .output()
+            .map_err(|e| CoreError::Git(format!("Failed to run gh CLI: {e}")))?;
+        if del.status.success() {
+            return Ok(format!("Deleted GitHub issue #{number}"));
+        }
+        let close = Command::new("gh")
+            .current_dir(repo_path)
+            .args(["issue", "close", &num_s, "--reason", "not planned"])
+            .output()
+            .map_err(|e| CoreError::Git(format!("Failed to run gh CLI: {e}")))?;
+        if close.status.success() {
+            Ok(format!("Closed GitHub issue #{number} (not planned)"))
+        } else {
+            Err(CoreError::Git(
+                String::from_utf8_lossy(&del.stderr).trim().to_string(),
+            ))
+        }
+    }
+
+    /// Pushes a feature branch, opens a PR, squash-merges & deletes the branch,
+    /// then switches back to `base_branch` and pulls.
+    pub fn ship_pr_and_merge(
+        repo_path: &Path,
+        branch: &str,
+        title: &str,
+        body: &str,
+        base_branch: &str,
+    ) -> CoreResult<String> {
+        if branch == base_branch || branch == "main" || branch == "master" {
+            return Err(CoreError::Git(
+                "Checkout a feature branch before creating a Pull Request.".into(),
+            ));
+        }
+        Self::run_git(repo_path, &["push", "-u", "origin", branch])?;
+        let pr = Command::new("gh")
+            .current_dir(repo_path)
+            .args([
+                "pr",
+                "create",
+                "--title",
+                title,
+                "--body",
+                body,
+                "--base",
+                base_branch,
+                "--head",
+                branch,
+            ])
+            .output()
+            .map_err(|e| CoreError::Git(format!("Failed to run gh pr create: {e}")))?;
+        if !pr.status.success() {
+            return Err(CoreError::Git(
+                String::from_utf8_lossy(&pr.stderr).trim().to_string(),
+            ));
+        }
+        let pr_url = String::from_utf8_lossy(&pr.stdout).trim().to_string();
+
+        let merge = Command::new("gh")
+            .current_dir(repo_path)
+            .args(["pr", "merge", branch, "--squash", "--delete-branch"])
+            .output()
+            .map_err(|e| CoreError::Git(format!("Failed to run gh pr merge: {e}")))?;
+        if !merge.status.success() {
+            return Err(CoreError::Git(
+                String::from_utf8_lossy(&merge.stderr).trim().to_string(),
+            ));
+        }
+        let _ = Self::run_git(repo_path, &["checkout", base_branch]);
+        let _ = Self::run_git(repo_path, &["pull", "origin", base_branch]);
+        Ok(pr_url)
     }
 
     pub fn list_github_issues(repo_path: &Path) -> CoreResult<Vec<GitHubIssue>> {

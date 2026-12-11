@@ -182,6 +182,9 @@ export default function App() {
   // Git & Sprints & MCP & Guide
   const [repoInput, setRepoInput] = useState('')
   const [commitMsg, setCommitMsg] = useState('')
+  const [gitLinkedIssueId, setGitLinkedIssueId] = useState<string>('')
+  const [deleteConfirmIssue, setDeleteConfirmIssue] = useState<Issue | null>(null)
+  const [shippingPr, setShippingPr] = useState(false)
   const [newBranch, setNewBranch] = useState('')
   const [chkName, setChkName] = useState('')
   const [chkCmd, setChkCmd] = useState('')
@@ -215,6 +218,27 @@ export default function App() {
   useEffect(() => {
     void loadState()
   }, [loadState])
+
+  // Auto-refresh local Git status every 4s while viewing Git tab (zero network calls!)
+  useEffect(() => {
+    if (route !== 'project' || tab !== 'git') return
+    const id = window.setInterval(() => {
+      void api.getState().then(setSnap)
+    }, 4000)
+    return () => clearInterval(id)
+  }, [route, tab])
+
+  // Rate-limit-safe automatic GitHub sync every 90s (40 req/hr << 5,000 req/hr GitHub limit)
+  useEffect(() => {
+    if (!snap?.using_real_repo) return
+    const id = window.setInterval(() => {
+      void api
+        .syncGitHubIssues()
+        .then(([nextSnap]) => setSnap(nextSnap))
+        .catch(() => {})
+    }, 90_000)
+    return () => clearInterval(id)
+  }, [snap?.using_real_repo, snap?.active_project_id])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -963,12 +987,7 @@ export default function App() {
                       size="sm"
                       material="tinted"
                       className={btnRose}
-                      onClick={() =>
-                        void api.deleteIssue(selectedIssue.id).then((s) => {
-                          setSnap(s)
-                          setSelectedIssueId(null)
-                        })
-                      }
+                      onClick={() => setDeleteConfirmIssue(selectedIssue)}
                     >
                       <Trash2 className="mr-1.5 size-3.5" /> Delete issue
                     </GlassButton>
@@ -1537,11 +1556,153 @@ export default function App() {
                 </GlassButton>
               </GlassPanel>
 
-              {gitTab === 'changes' && (
+              {gitTab === 'changes' && (() => {
+                const openIssues = snap.issues.filter((i) => i.status !== 'Done')
+                const linkedIssue =
+                  openIssues.find((i) => i.id === gitLinkedIssueId) ?? openIssues[0] ?? null
+                const targetBranch = linkedIssue?.branch ?? null
+                const onTargetBranch =
+                  targetBranch != null && snap.repo_status.branch === targetBranch
+                const onFeatureBranch =
+                  snap.repo_status.branch !== 'main' && snap.repo_status.branch !== 'master'
+
+                return (
+                <div className="flex flex-col gap-4">
+                  {/* Link Git Changes to a Task + Checkout Issue Branch + Acceptance Criteria + Ship PR */}
+                  <GlassPanel className="flex flex-col gap-3 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-semibold opacity-65">Working on task:</span>
+                        <select
+                          value={linkedIssue?.id ?? ''}
+                          onChange={(e) => {
+                            const id = e.target.value
+                            setGitLinkedIssueId(id)
+                            const found = openIssues.find((i) => i.id === id)
+                            if (found) {
+                              const ref = found.github_issue_number
+                                ? ` (#${found.github_issue_number})`
+                                : ` (${found.id})`
+                              setCommitMsg(`feat: ${found.title}${ref}`)
+                            }
+                          }}
+                          className={`rounded-xl px-3 py-1.5 text-xs font-medium outline-none ${
+                            dark
+                              ? 'bg-[#1c1f2e] text-slate-100'
+                              : 'bg-white/75 text-slate-900'
+                          }`}
+                        >
+                          {openIssues.length === 0 && (
+                            <option value="">No open tasks</option>
+                          )}
+                          {openIssues.map((i) => (
+                            <option key={i.id} value={i.id}>
+                              {i.id} · {i.title}
+                            </option>
+                          ))}
+                        </select>
+                        {targetBranch && (
+                          <span className="flex items-center gap-1 rounded-lg bg-black/6 px-2.5 py-1 font-mono text-[11px] dark:bg-white/10">
+                            <GitBranch className="size-3" />
+                            {targetBranch}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {targetBranch && !onTargetBranch && (
+                          <GlassButton
+                            size="sm"
+                            material="tinted"
+                            className={btnSky}
+                            onClick={() =>
+                              void api
+                                .switchBranch(targetBranch)
+                                .then(([s, m]) => {
+                                  setSnap(s)
+                                  notify(m)
+                                })
+                                .catch(() =>
+                                  void api
+                                    .createBranch(targetBranch)
+                                    .then(([s, m]) => {
+                                      setSnap(s)
+                                      notify(m)
+                                    })
+                                    .catch((err) => notify(String(err))),
+                                )
+                            }
+                          >
+                            <GitBranch className="mr-1.5 size-3.5" /> Checkout issue branch
+                          </GlassButton>
+                        )}
+                        {linkedIssue && (
+                          <GlassButton
+                            size="sm"
+                            material="tinted"
+                            className={btnEmerald}
+                            disabled={shippingPr || !onFeatureBranch}
+                            onClick={() => {
+                              setShippingPr(true)
+                              void api
+                                .shipIssuePr(linkedIssue.id)
+                                .then(([s, m]) => {
+                                  setSnap(s)
+                                  notify(m)
+                                })
+                                .catch((e) => notify(String(e)))
+                                .finally(() => setShippingPr(false))
+                            }}
+                          >
+                            <Rocket className="mr-1.5 size-3.5" />
+                            {shippingPr
+                              ? 'Shipping PR...'
+                              : onFeatureBranch
+                                ? 'Ship PR & Close Issue'
+                                : 'Checkout branch to Ship PR'}
+                          </GlassButton>
+                        )}
+                      </div>
+                    </div>
+
+                    {linkedIssue && linkedIssue.criteria.length > 0 && (
+                      <div className="flex flex-col gap-1.5 border-t border-black/8 pt-2.5 dark:border-white/10">
+                        <div className="flex items-center justify-between text-[11px] font-semibold opacity-65">
+                          <span>Acceptance criteria for {linkedIssue.id}</span>
+                          <span className="font-mono">
+                            {linkedIssue.criteria.filter((c) => c.completed).length} /{' '}
+                            {linkedIssue.criteria.length}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-x-5 gap-y-1.5">
+                          {linkedIssue.criteria.map((cr) => (
+                            <label
+                              key={cr.id}
+                              className="flex cursor-pointer items-center gap-2 text-xs"
+                            >
+                              <Checkbox
+                                size="sm"
+                                checked={cr.completed}
+                                theme={dark ? 'dark' : 'light'}
+                                onChange={() =>
+                                  void api.toggleCriterion(linkedIssue.id, cr.id).then(setSnap)
+                                }
+                              />
+                              <span className={cr.completed ? 'line-through opacity-55' : ''}>
+                                {cr.text}
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </GlassPanel>
+
                 <div className="grid grid-cols-12 gap-4">
                   <GlassPanel className="col-span-4 flex flex-col gap-2 p-4">
-                    <div className="text-xs font-semibold opacity-65">
-                      Changed files ({snap.repo_status.files.length})
+                    <div className="flex items-center justify-between text-xs font-semibold opacity-65">
+                      <span>Changed files ({snap.repo_status.files.length})</span>
+                      <span className="font-mono text-[10px] opacity-75">Auto-refresh 4s</span>
                     </div>
                     {snap.repo_status.files.length === 0 ? (
                       <div className="py-6 text-center text-xs opacity-55">
@@ -1631,7 +1792,9 @@ export default function App() {
                     </div>
                   </GlassPanel>
                 </div>
-              )}
+                </div>
+                )
+              })()}
 
               {gitTab === 'conflicts' && (
                 <GlassPanel className="flex flex-col gap-3 p-5">
@@ -2244,6 +2407,53 @@ export default function App() {
               }
             >
               Create
+            </GlassButton>
+          </GlassDialogFooter>
+        </GlassDialogContent>
+      </GlassDialog>
+
+      {/* ===== DELETE ISSUE CONFIRMATION DIALOG (also deletes/closes on GitHub) ===== */}
+      <GlassDialog
+        open={deleteConfirmIssue !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleteConfirmIssue(null)
+        }}
+      >
+        <GlassDialogContent className="max-w-md">
+          <GlassDialogTitle>Delete {deleteConfirmIssue?.id}?</GlassDialogTitle>
+          <GlassDialogDescription>
+            {deleteConfirmIssue?.github_issue_number
+              ? `This will permanently delete "${deleteConfirmIssue.title}" locally AND delete/close GitHub Issue #${deleteConfirmIssue.github_issue_number} so it will never reappear on sync.`
+              : `This will permanently delete "${deleteConfirmIssue?.title ?? ''}" from your local SQLite workspace.`}
+          </GlassDialogDescription>
+          <GlassDialogFooter>
+            <GlassButton
+              size="sm"
+              material={btnSurfaceMat}
+              className={btnSurface}
+              onClick={() => setDeleteConfirmIssue(null)}
+            >
+              Cancel
+            </GlassButton>
+            <GlassButton
+              size="sm"
+              material="tinted"
+              className={btnRose}
+              onClick={() => {
+                if (!deleteConfirmIssue) return
+                const targetId = deleteConfirmIssue.id
+                setDeleteConfirmIssue(null)
+                void api
+                  .deleteIssue(targetId, true)
+                  .then(([s, msg]) => {
+                    setSnap(s)
+                    setSelectedIssueId(null)
+                    notify(msg)
+                  })
+                  .catch((e) => notify(String(e)))
+              }}
+            >
+              <Trash2 className="mr-1.5 size-3.5" /> Delete
             </GlassButton>
           </GlassDialogFooter>
         </GlassDialogContent>

@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -17,6 +18,54 @@ struct BackendState {
     active_project_id: String,
     selected_diff_file: Option<String>,
     cached_prs: Vec<PullRequestSummary>,
+    dismissed_gh: HashSet<u64>,
+}
+
+fn dismissed_gh_path() -> Option<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .or_else(|| std::env::var_os("XDG_CONFIG_HOME"))
+        .or_else(|| std::env::var_os("HOME"))?;
+    Some(PathBuf::from(base).join("Naxios").join("dismissed_gh.txt"))
+}
+
+fn load_dismissed_gh() -> HashSet<u64> {
+    dismissed_gh_path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map(|raw| {
+            raw.lines()
+                .filter_map(|l| l.trim().parse::<u64>().ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn save_dismissed_gh(set: &HashSet<u64>) {
+    if let Some(p) = dismissed_gh_path() {
+        if let Some(parent) = p.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let body: String = set.iter().map(|n| format!("{n}\n")).collect();
+        let _ = std::fs::write(p, body);
+    }
+}
+
+fn slugify_branch(key: &str, title: &str) -> String {
+    let slug: String = title
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .split('-')
+        .filter(|s| !s.is_empty())
+        .take(5)
+        .collect::<Vec<_>>()
+        .join("-");
+    let clean_key = key.to_lowercase();
+    if slug.is_empty() {
+        format!("feat/{clean_key}")
+    } else {
+        format!("feat/{clean_key}-{slug}")
+    }
 }
 
 struct AppState(Mutex<BackendState>);
@@ -113,6 +162,7 @@ impl BackendState {
             active_project_id,
             selected_diff_file: None,
             cached_prs: vec![],
+            dismissed_gh: load_dismissed_gh(),
         }
     }
 
@@ -419,6 +469,15 @@ fn create_issue(
             (None, None)
         };
 
+        // Automatically create a dedicated local feature branch for this issue
+        let branch_key = gh_num
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| id.clone());
+        let branch_name = slugify_branch(&branch_key, &t);
+        if let Some(repo) = s.active_repo_path() {
+            let _ = GitService::create_branch_ref(&repo, &branch_name);
+        }
+
         let issue = Issue {
             id: id.clone(),
             project_id: s.active_project_id.clone(),
@@ -431,7 +490,7 @@ fn create_issue(
             estimate_hours: estimate_hours.max(1),
             assignee: "You".into(),
             epic: None,
-            branch: None,
+            branch: Some(branch_name),
             agent: None,
             labels: vec![],
             criteria: vec![],
@@ -500,10 +559,121 @@ fn update_issue(
 }
 
 #[tauri::command]
-fn delete_issue(state: State<'_, AppState>, issue_id: String) -> AppSnapshot {
-    let mut s = state.0.lock().unwrap();
-    let _ = s.storage.delete_issue(&issue_id);
-    s.snapshot()
+fn delete_issue(
+    state: State<'_, AppState>,
+    issue_id: String,
+    delete_on_github: Option<bool>,
+) -> Result<(AppSnapshot, String), String> {
+    let (repo, gh_num) = {
+        let mut s = state.0.lock().unwrap();
+        let gh_num = s
+            .storage
+            .list_issues(&s.active_project_id)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|i| i.id == issue_id)
+            .and_then(|i| i.github_issue_number);
+        let repo = s.active_repo_path();
+        let _ = s.storage.delete_issue(&issue_id);
+        if let Some(n) = gh_num {
+            s.dismissed_gh.insert(n);
+            save_dismissed_gh(&s.dismissed_gh);
+        }
+        (repo, gh_num)
+    };
+
+    let mut msg = format!("Deleted {issue_id}");
+    if delete_on_github.unwrap_or(true) {
+        if let (Some(r), Some(n)) = (repo, gh_num) {
+            match GitService::delete_github_issue(&r, n) {
+                Ok(gh_msg) => msg = format!("Deleted {issue_id} · {gh_msg}"),
+                Err(e) => msg = format!("Deleted {issue_id} locally (GitHub: {e})"),
+            }
+        }
+    }
+    let snap = state.0.lock().unwrap().snapshot();
+    Ok((snap, msg))
+}
+
+#[tauri::command]
+fn ship_issue_pr(
+    state: State<'_, AppState>,
+    issue_id: String,
+) -> Result<(AppSnapshot, String), String> {
+    let (repo, issue, base_branch, checks) = {
+        let s = state.0.lock().unwrap();
+        let Some(repo) = s.active_repo_path() else {
+            return Err("No Git repository linked to this project.".into());
+        };
+        let issue = s
+            .storage
+            .list_issues(&s.active_project_id)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|i| i.id == issue_id)
+            .ok_or_else(|| format!("Issue {issue_id} not found"))?;
+        let base_branch = s
+            .storage
+            .list_projects(None)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|p| p.id == s.active_project_id)
+            .map(|p| p.default_branch)
+            .unwrap_or_else(|| "main".into());
+        let checks = s
+            .storage
+            .list_checks(&s.active_project_id)
+            .unwrap_or_default();
+        (repo, issue, base_branch, checks)
+    };
+
+    // Gate on required Pre-Push Checks
+    for mut chk in checks {
+        if chk.enabled && chk.required_before_push {
+            let (ok, out) = GitService::run_shell_check(&repo, &chk.command);
+            chk.last_status = if ok {
+                CheckStatus::Passed
+            } else {
+                CheckStatus::Failed
+            };
+            chk.last_output = out;
+            let _ = state.0.lock().unwrap().storage.upsert_check(&chk);
+            if !ok {
+                return Err(format!("Ship blocked: check '{}' failed.", chk.name));
+            }
+        }
+    }
+
+    let current_branch = GitService::status(&repo)
+        .map(|st| st.branch)
+        .unwrap_or_else(|_| issue.branch.clone().unwrap_or_else(|| "main".into()));
+    let pr_title = format!("feat: {} ({})", issue.title, issue.id);
+    let pr_body = if let Some(gh_num) = issue.github_issue_number {
+        format!("Closes #{gh_num}\n\nShipped directly from Naxios ({}).", issue.id)
+    } else {
+        format!("Shipped directly from Naxios ({}).", issue.id)
+    };
+
+    let pr_url = GitService::ship_pr_and_merge(&repo, &current_branch, &pr_title, &pr_body, &base_branch)
+        .map_err(|e| e.to_string())?;
+
+    // Move issue to Done and close on GitHub if needed
+    {
+        let s = state.0.lock().unwrap();
+        let _ = s.storage.move_issue(&issue.id, IssueStatus::Done);
+        if let Some(gh_num) = issue.github_issue_number {
+            let _ = GitService::close_github_issue(&repo, gh_num);
+        }
+        let _ = s.storage.record_activity(
+            &s.active_project_id,
+            ActivityKind::Git,
+            format!("Shipped & merged PR for {}: {}", issue.id, issue.title),
+            &issue.id,
+        );
+    }
+
+    let snap = state.0.lock().unwrap().snapshot();
+    Ok((snap, format!("Merged PR & marked {} Done ({pr_url})", issue.id)))
 }
 
 #[tauri::command]
@@ -674,9 +844,10 @@ fn sync_github_issues(state: State<'_, AppState>) -> Result<(AppSnapshot, String
         .map(|sp| sp.id);
     let mut imported = 0usize;
     for gh in gh_issues {
-        if existing
-            .iter()
-            .any(|i| i.github_issue_number == Some(gh.number))
+        if s.dismissed_gh.contains(&gh.number)
+            || existing
+                .iter()
+                .any(|i| i.github_issue_number == Some(gh.number))
         {
             continue;
         }
@@ -966,6 +1137,7 @@ fn main() {
             move_issue,
             update_issue,
             delete_issue,
+            ship_issue_pr,
             assign_issue_sprint,
             toggle_criterion,
             add_criterion,
