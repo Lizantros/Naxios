@@ -1,6 +1,6 @@
 pub mod icons;
 
-use iced::widget::{button, container, text_input};
+use iced::widget::{button, container, scrollable, text_input};
 use iced::{Background, Border, Color, Gradient, Shadow, Theme, Vector};
 
 pub const fn hex(v: u32) -> Color {
@@ -170,46 +170,48 @@ pub fn canvas_style(_theme: &Theme) -> container::Style {
 pub fn floating_rail_style(theme: &Theme) -> container::Style {
     if is_dark(theme) {
         container::Style {
-            background: Some(Background::Color(rgba(0xFFFFFF, 0.08))),
+            background: Some(Background::Color(rgba(0x1E2136, 0.84))),
             border: Border {
-                color: rgba(0xFFFFFF, 0.16),
-                width: 1.0,
                 radius: 12.0.into(),
+                ..Default::default()
             },
             shadow: Shadow {
-                color: rgba(0x000000, 0.30),
-                offset: Vector::new(0.0, 8.0),
-                blur_radius: 24.0,
+                color: rgba(0x000000, 0.28),
+                offset: Vector::new(0.0, 6.0),
+                blur_radius: 18.0,
             },
             ..Default::default()
         }
     } else {
         container::Style {
-            background: Some(Background::Color(rgba(0xFFFFFF, 0.56))),
+            background: Some(Background::Color(rgba(0xFFFFFF, 0.74))),
             border: Border {
-                color: rgba(0xFFFFFF, 0.85),
-                width: 1.0,
                 radius: 12.0.into(),
+                ..Default::default()
             },
             shadow: Shadow {
-                color: rgba(0x232645, 0.10),
-                offset: Vector::new(0.0, 8.0),
-                blur_radius: 22.0,
+                color: rgba(0x232645, 0.08),
+                offset: Vector::new(0.0, 6.0),
+                blur_radius: 18.0,
             },
             ..Default::default()
         }
     }
 }
 
-/// Refined 2026 Linear/Apple architectural surface — crisp 12px radius, hairline border, no muddy shadow.
+/// Borderless tonal surface — separates cleanly by background nuance, ZERO white outline.
 pub fn card_style(theme: &Theme) -> container::Style {
     if is_dark(theme) {
         container::Style {
-            background: Some(Background::Color(rgba(0x161826, 0.72))),
+            background: Some(Background::Color(rgba(0x1C1F34, 0.88))),
             border: Border {
-                color: rgba(0xFFFFFF, 0.10),
-                width: 1.0,
-                radius: 10.0.into(),
+                radius: 12.0.into(),
+                ..Default::default()
+            },
+            shadow: Shadow {
+                color: rgba(0x000000, 0.22),
+                offset: Vector::new(0.0, 4.0),
+                blur_radius: 16.0,
             },
             ..Default::default()
         }
@@ -217,14 +219,13 @@ pub fn card_style(theme: &Theme) -> container::Style {
         container::Style {
             background: Some(Background::Color(rgba(0xFFFFFF, 0.78))),
             border: Border {
-                color: rgba(0x181B2C, 0.10),
-                width: 1.0,
-                radius: 10.0.into(),
+                radius: 12.0.into(),
+                ..Default::default()
             },
             shadow: Shadow {
-                color: rgba(0x181B2C, 0.04),
-                offset: Vector::new(0.0, 2.0),
-                blur_radius: 8.0,
+                color: rgba(0x181B2C, 0.05),
+                offset: Vector::new(0.0, 3.0),
+                blur_radius: 14.0,
             },
             ..Default::default()
         }
@@ -293,34 +294,37 @@ pub fn hero_medallion_inner_style(theme: &Theme) -> container::Style {
 }
 
 pub fn elevated_box_style(theme: &Theme) -> container::Style {
-    let (bg, border) = if is_dark(theme) {
-        (rgba(0xFFFFFF, 0.08), rgba(0xFFFFFF, 0.15))
+    let bg = if is_dark(theme) {
+        rgba(0x262B45, 0.86)
     } else {
-        (rgba(0xFFFFFF, 0.68), rgba(0x181B2C, 0.12))
+        rgba(0xEFEFF7, 0.88)
     };
     container::Style {
         background: Some(Background::Color(bg)),
         border: Border {
-            color: border,
-            width: 1.0,
-            radius: 6.0.into(),
+            radius: 8.0.into(),
+            ..Default::default()
         },
         ..Default::default()
     }
 }
 
 pub fn glass_pill_style(theme: &Theme) -> container::Style {
-    let (bg, border) = if is_dark(theme) {
-        (rgba(0xFFFFFF, 0.09), rgba(0xFFFFFF, 0.18))
+    let bg = if is_dark(theme) {
+        rgba(0x232740, 0.86)
     } else {
-        (rgba(0xFFFFFF, 0.72), rgba(0x181B2C, 0.12))
+        rgba(0xFFFFFF, 0.76)
     };
     container::Style {
         background: Some(Background::Color(bg)),
         border: Border {
-            color: border,
-            width: 1.0,
             radius: 8.0.into(),
+            ..Default::default()
+        },
+        shadow: Shadow {
+            color: rgba(0x181B2C, 0.06),
+            offset: Vector::new(0.0, 2.0),
+            blur_radius: 8.0,
         },
         ..Default::default()
     }
@@ -448,17 +452,16 @@ pub fn avatar_box_style(theme: &Theme) -> container::Style {
 }
 
 pub fn pill_badge_style(theme: &Theme) -> container::Style {
-    let (bg, border) = if is_dark(theme) {
-        (rgba(0xFFFFFF, 0.10), rgba(0xFFFFFF, 0.18))
+    let bg = if is_dark(theme) {
+        rgba(0xFFFFFF, 0.10)
     } else {
-        (rgba(0x1E2238, 0.07), rgba(0x1E2238, 0.14))
+        rgba(0x1E2238, 0.07)
     };
     container::Style {
         background: Some(Background::Color(bg)),
         border: Border {
-            color: border,
-            width: 1.0,
             radius: 6.0.into(),
+            ..Default::default()
         },
         ..Default::default()
     }
@@ -646,39 +649,84 @@ pub fn tab_button(active: bool) -> impl Fn(&Theme, button::Status) -> button::St
 
 pub fn card_button(theme: &Theme, status: button::Status) -> button::Style {
     if is_dark(theme) {
-        let (bg, border_color) = match status {
-            button::Status::Hovered | button::Status::Pressed => {
-                (rgba(0x1E2136, 0.88), rgba(0xFFFFFF, 0.24))
-            }
-            _ => (rgba(0x161826, 0.72), rgba(0xFFFFFF, 0.10)),
+        let (bg, shadow_y, blur) = match status {
+            button::Status::Hovered => (rgba(0x272C48, 0.96), 6.0, 18.0),
+            button::Status::Pressed => (rgba(0x20243C, 0.98), 2.0, 8.0),
+            _ => (rgba(0x1C1F34, 0.88), 3.0, 12.0),
         };
         button::Style {
             background: Some(Background::Color(bg)),
             text_color: hex(0xF4F5FA),
             border: Border {
-                color: border_color,
-                width: 1.0,
-                radius: 11.0.into(),
+                radius: 10.0.into(),
+                ..Default::default()
+            },
+            shadow: Shadow {
+                color: rgba(0x000000, 0.24),
+                offset: Vector::new(0.0, shadow_y),
+                blur_radius: blur,
             },
             ..Default::default()
         }
     } else {
-        let (bg, border_color) = match status {
-            button::Status::Hovered | button::Status::Pressed => {
-                (rgba(0xFFFFFF, 0.96), rgba(0x181B2C, 0.20))
-            }
-            _ => (rgba(0xFFFFFF, 0.78), rgba(0x181B2C, 0.09)),
+        let (bg, shadow_y, blur) = match status {
+            button::Status::Hovered => (rgba(0xFFFFFF, 0.96), 5.0, 16.0),
+            button::Status::Pressed => (rgba(0xF5F6FB, 0.98), 1.0, 6.0),
+            _ => (rgba(0xFFFFFF, 0.80), 2.0, 10.0),
         };
         button::Style {
             background: Some(Background::Color(bg)),
             text_color: hex(0x181B2C),
             border: Border {
-                color: border_color,
-                width: 1.0,
-                radius: 11.0.into(),
+                radius: 10.0.into(),
+                ..Default::default()
+            },
+            shadow: Shadow {
+                color: rgba(0x181B2C, 0.07),
+                offset: Vector::new(0.0, shadow_y),
+                blur_radius: blur,
             },
             ..Default::default()
         }
+    }
+}
+
+/// Sleek modern overlay scrollbar: transparent track + thin rounded thumb that brightens on hover.
+pub fn modern_scrollbar(theme: &Theme, status: scrollable::Status) -> scrollable::Style {
+    let dark = is_dark(theme);
+    let hovered = matches!(
+        status,
+        scrollable::Status::Hovered { .. } | scrollable::Status::Dragged { .. }
+    );
+    let thumb_color = if dark {
+        if hovered {
+            rgba(0xFFFFFF, 0.34)
+        } else {
+            rgba(0xFFFFFF, 0.14)
+        }
+    } else if hovered {
+        rgba(0x181B2C, 0.28)
+    } else {
+        rgba(0x181B2C, 0.12)
+    };
+
+    let rail = scrollable::Rail {
+        background: None,
+        border: Border::default(),
+        scroller: scrollable::Scroller {
+            color: thumb_color,
+            border: Border {
+                radius: 999.0.into(),
+                ..Default::default()
+            },
+        },
+    };
+
+    scrollable::Style {
+        container: container::Style::default(),
+        vertical_rail: rail,
+        horizontal_rail: rail,
+        gap: None,
     }
 }
 

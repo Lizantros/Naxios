@@ -1,12 +1,13 @@
 use iced::widget::{button, column, container, horizontal_space, row, text, text_input};
 use iced::{Alignment, Element, Font, Length};
 use naxios_core::{Issue, IssueStatus, Priority};
-use naxios_design::{self as ds, icons, palette};
+use naxios_design::{self as ds, icons};
 
 use crate::views::overview::status_indicator;
 use crate::{bold_font, Message, NaxiosApp};
 
 pub fn view_board(app: &NaxiosApp) -> Element<'_, Message> {
+    let c = app.colors();
     let sprint_name = app
         .active_sprint()
         .map(|s| s.name.as_str())
@@ -14,7 +15,6 @@ pub fn view_board(app: &NaxiosApp) -> Element<'_, Message> {
 
     let filtered_count = filtered_issues(app).len();
 
-    let c = app.colors();
     let header = row![
         text(sprint_name)
             .size(20)
@@ -79,9 +79,9 @@ pub fn view_board(app: &NaxiosApp) -> Element<'_, Message> {
                 icons::KANBAN,
                 14.0,
                 if !app.board_list_mode {
-                    palette::LIME
+                    c.text_primary
                 } else {
-                    palette::TEXT_MUTED
+                    c.text_muted
                 }
             ))
             .padding([7, 10])
@@ -91,16 +91,16 @@ pub fn view_board(app: &NaxiosApp) -> Element<'_, Message> {
                 icons::LIST,
                 14.0,
                 if app.board_list_mode {
-                    palette::LIME
+                    c.text_primary
                 } else {
-                    palette::TEXT_MUTED
+                    c.text_muted
                 }
             ))
             .padding([7, 10])
             .style(ds::secondary_button)
             .on_press(Message::ToggleBoardViewMode(true)),
         ]
-        .spacing(4),
+        .spacing(6),
     ]
     .spacing(10)
     .align_y(Alignment::Center);
@@ -144,60 +144,55 @@ fn filtered_issues(app: &NaxiosApp) -> Vec<&Issue> {
 }
 
 fn view_kanban_column(app: &NaxiosApp, status: IssueStatus) -> Element<'_, Message> {
+    let c = app.colors();
     let items: Vec<&Issue> = filtered_issues(app)
         .into_iter()
         .filter(|i| i.status == status)
         .collect();
-    let (dot, dot_color) = status_indicator(status);
+    let (dot, dot_color) = status_indicator(status, c);
 
     let col_header = row![
         text(dot).size(12).color(dot_color),
         text(status.label())
             .size(13)
+            .font(bold_font())
             .color(if status == IssueStatus::Done {
-                palette::SUCCESS
+                c.success
             } else {
-                palette::TEXT_PRIMARY
+                c.text_primary
             }),
         horizontal_space(),
         text(items.len().to_string())
             .size(12)
             .font(Font::MONOSPACE)
-            .color(palette::TEXT_MUTED),
-        text("⋯").size(14).color(palette::TEXT_MUTED),
+            .color(c.text_muted),
     ]
     .spacing(6)
+    .padding([4, 2])
     .align_y(Alignment::Center);
 
-    let mut col = column![
-        col_header,
-        container(horizontal_space())
-            .height(1)
-            .width(Length::Fill)
-            .style(ds::divider_style),
-    ]
-    .spacing(10);
+    let mut col = column![col_header].spacing(10);
 
     if items.is_empty() {
         col = col.push(
             container(
                 text(format!("No issues in {}", status.label().to_lowercase()))
                     .size(12)
-                    .color(palette::TEXT_MUTED),
+                    .color(c.text_muted),
             )
-            .padding([8, 2]),
+            .padding([8, 4]),
         );
     } else {
         for issue in items {
-            col = col.push(view_board_card(issue));
+            col = col.push(view_board_card(issue, c));
         }
     }
 
     col = col.push(
         button(
             row![
-                text("Add issue").size(12).color(palette::TEXT_MUTED),
-                text("+").size(13).color(palette::TEXT_MUTED),
+                icons::icon(icons::PLUS, 13.0, c.text_muted),
+                text("Add issue").size(12).color(c.text_muted),
             ]
             .spacing(6)
             .align_y(Alignment::Center),
@@ -210,8 +205,8 @@ fn view_kanban_column(app: &NaxiosApp, status: IssueStatus) -> Element<'_, Messa
     container(col).width(Length::FillPortion(1)).into()
 }
 
-fn view_board_card(issue: &Issue) -> Element<'_, Message> {
-    let prio_color = priority_color(issue.priority);
+fn view_board_card(issue: &Issue, c: ds::Colors) -> Element<'_, Message> {
+    let prio_color = priority_color(issue.priority, c);
     let next_status = issue.status.next();
 
     let mut labels_row = row![].spacing(4);
@@ -221,7 +216,7 @@ fn view_board_card(issue: &Issue) -> Element<'_, Message> {
                 text(format!("GH #{gh_num}"))
                     .size(10)
                     .font(Font::MONOSPACE)
-                    .color(palette::SUCCESS),
+                    .color(c.success),
             )
             .padding([2, 6])
             .style(ds::pill_badge_style),
@@ -229,7 +224,7 @@ fn view_board_card(issue: &Issue) -> Element<'_, Message> {
     }
     for lbl in issue.labels.iter().take(3) {
         labels_row = labels_row.push(
-            container(text(lbl).size(10).color(palette::INFO_PURPLE))
+            container(text(lbl).size(10).color(c.info_purple))
                 .padding([2, 7])
                 .style(ds::pill_badge_style),
         );
@@ -240,9 +235,9 @@ fn view_board_card(issue: &Issue) -> Element<'_, Message> {
             text(&issue.id)
                 .size(11)
                 .font(Font::MONOSPACE)
-                .color(palette::TEXT_MUTED),
+                .color(c.text_muted),
             horizontal_space(),
-            button(text("→").size(11).color(palette::TEXT_MUTED))
+            button(text("→").size(11).color(c.text_muted))
                 .padding([1, 5])
                 .style(ds::ghost_button)
                 .on_press(Message::MoveIssue(issue.id.clone(), next_status)),
@@ -251,20 +246,17 @@ fn view_board_card(issue: &Issue) -> Element<'_, Message> {
         text(&issue.title)
             .size(14)
             .font(bold_font())
-            .color(palette::TEXT_PRIMARY),
+            .color(c.text_primary),
         labels_row,
-        container(horizontal_space())
-            .height(1)
-            .width(Length::Fill)
-            .style(ds::divider_style),
         row![
             text(issue.priority.label()).size(12).color(prio_color),
             horizontal_space(),
             text(format!("{} h", issue.estimate_hours))
                 .size(12)
                 .font(Font::MONOSPACE)
-                .color(palette::TEXT_SECONDARY),
+                .color(c.text_secondary),
         ]
+        .padding([4, 0])
         .align_y(Alignment::Center),
     ]
     .spacing(8);
@@ -278,25 +270,22 @@ fn view_board_card(issue: &Issue) -> Element<'_, Message> {
 }
 
 pub fn view_issues_list(app: &NaxiosApp) -> Element<'_, Message> {
+    let c = app.colors();
     let mut list = column![
         row![
-            container(text("ID").size(12).color(palette::TEXT_MUTED)).width(84),
-            container(text("Issue").size(12).color(palette::TEXT_MUTED)).width(Length::Fill),
-            container(text("Status").size(12).color(palette::TEXT_MUTED)).width(140),
-            container(text("Priority").size(12).color(palette::TEXT_MUTED)).width(90),
-            container(text("Estimate").size(12).color(palette::TEXT_MUTED)).width(64),
+            container(text("ID").size(12).color(c.text_muted)).width(92),
+            container(text("Issue").size(12).color(c.text_muted)).width(Length::Fill),
+            container(text("Status").size(12).color(c.text_muted)).width(140),
+            container(text("Priority").size(12).color(c.text_muted)).width(90),
+            container(text("Estimate").size(12).color(c.text_muted)).width(64),
         ]
-        .padding([8, 12]),
-        container(horizontal_space())
-            .height(1)
-            .width(Length::Fill)
-            .style(ds::divider_style),
+        .padding([6, 12]),
     ]
-    .spacing(2);
+    .spacing(6);
 
     for issue in filtered_issues(app) {
-        let (dot, dot_color) = status_indicator(issue.status);
-        let p_color = priority_color(issue.priority);
+        let (dot, dot_color) = status_indicator(issue.status, c);
+        let p_color = priority_color(issue.priority, c);
         list = list.push(
             button(
                 row![
@@ -304,17 +293,17 @@ pub fn view_issues_list(app: &NaxiosApp) -> Element<'_, Message> {
                         text(&issue.id)
                             .size(12)
                             .font(Font::MONOSPACE)
-                            .color(palette::TEXT_MUTED)
+                            .color(c.text_muted)
                     )
-                    .width(84),
-                    container(text(&issue.title).size(13).color(palette::TEXT_PRIMARY))
+                    .width(92),
+                    container(text(&issue.title).size(13).color(c.text_primary))
                         .width(Length::Fill),
                     container(
                         row![
                             text(dot).size(12).color(dot_color),
                             text(issue.status.label())
                                 .size(12)
-                                .color(palette::TEXT_SECONDARY),
+                                .color(c.text_secondary),
                         ]
                         .spacing(6)
                         .align_y(Alignment::Center)
@@ -325,33 +314,31 @@ pub fn view_issues_list(app: &NaxiosApp) -> Element<'_, Message> {
                         text(format!("{} h", issue.estimate_hours))
                             .size(12)
                             .font(Font::MONOSPACE)
-                            .color(palette::TEXT_SECONDARY)
+                            .color(c.text_secondary)
                     )
                     .width(64),
                 ]
                 .align_y(Alignment::Center),
             )
             .width(Length::Fill)
-            .padding([10, 12])
+            .padding([11, 12])
             .style(ds::row_button(false))
             .on_press(Message::OpenIssue(issue.id.clone())),
         );
-        list = list.push(
-            container(horizontal_space())
-                .height(1)
-                .width(Length::Fill)
-                .style(ds::divider_style),
-        );
     }
 
-    list.into()
+    container(list)
+        .padding(16)
+        .width(Length::Fill)
+        .style(ds::card_style)
+        .into()
 }
 
-pub fn priority_color(priority: Priority) -> iced::Color {
+pub fn priority_color(priority: Priority, c: ds::Colors) -> iced::Color {
     match priority {
-        Priority::Urgent => palette::DANGER,
-        Priority::High => palette::WARNING,
-        Priority::Medium => palette::INFO_PURPLE,
-        Priority::Low => palette::TEXT_MUTED,
+        Priority::Urgent => c.danger,
+        Priority::High => c.warning,
+        Priority::Medium => c.info_purple,
+        Priority::Low => c.text_muted,
     }
 }

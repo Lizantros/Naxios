@@ -1,20 +1,22 @@
 use iced::widget::{button, column, container, horizontal_space, row, text};
 use iced::{Alignment, Element, Font, Length};
 use naxios_core::{ApprovalStatus, AuditResult, Capability, PermissionLevel};
-use naxios_design::{self as ds, palette};
+use naxios_design as ds;
 
 use crate::{bold_font, Message, NaxiosApp};
 
 pub fn view_mcp_agents(app: &NaxiosApp) -> Element<'_, Message> {
+    let c = app.colors();
+
     let header = row![
         column![
             text("MCP & Agents")
-                .size(34)
+                .size(28)
                 .font(bold_font())
-                .color(palette::TEXT_PRIMARY),
+                .color(c.text_primary),
             text("Connections and permissions for your local server.")
                 .size(13)
-                .color(palette::TEXT_MUTED),
+                .color(c.text_secondary),
         ]
         .spacing(4),
         horizontal_space(),
@@ -23,10 +25,10 @@ pub fn view_mcp_agents(app: &NaxiosApp) -> Element<'_, Message> {
             .style(ds::secondary_button)
             .on_press(Message::SelectRoute(crate::SidebarRoute::Settings)),
     ]
-    .padding([22, 0])
+    .padding([8, 0])
     .align_y(Alignment::Center);
 
-    let rw_count = app.mcp_clients.iter().filter(|c| c.is_read_write()).count();
+    let rw_count = app.mcp_clients.iter().filter(|cl| cl.is_read_write()).count();
     let ro_count = app.mcp_clients.len().saturating_sub(rw_count);
     let pending_approvals: Vec<_> = app
         .approvals
@@ -34,64 +36,50 @@ pub fn view_mcp_agents(app: &NaxiosApp) -> Element<'_, Message> {
         .filter(|a| a.status == ApprovalStatus::Pending)
         .collect();
 
-    // Top 3-column status summary card matching Figma 04 · MCP & Agents
     let status_card = container(
         row![
             column![
                 row![
-                    text("●").size(10).color(palette::SUCCESS),
+                    text("●").size(10).color(c.success),
                     text("Server online")
                         .size(14)
                         .font(bold_font())
-                        .color(palette::TEXT_PRIMARY),
+                        .color(c.text_primary),
                 ]
                 .spacing(8)
                 .align_y(Alignment::Center),
                 text("stdio · local")
                     .size(12)
                     .font(Font::MONOSPACE)
-                    .color(palette::TEXT_MUTED),
+                    .color(c.text_muted),
             ]
-            .spacing(10)
+            .spacing(8)
             .width(Length::FillPortion(1)),
-            container(horizontal_space())
-                .width(1)
-                .height(48)
-                .style(ds::divider_style),
             column![
                 text(app.mcp_clients.len().to_string())
                     .size(26)
                     .font(bold_font())
-                    .color(palette::TEXT_PRIMARY),
+                    .color(c.text_primary),
                 row![
                     text("Connected clients")
                         .size(12)
-                        .color(palette::TEXT_SECONDARY),
+                        .color(c.text_secondary),
                     text(format!("{rw_count} read / write · {ro_count} read only"))
                         .size(12)
-                        .color(palette::TEXT_MUTED),
+                        .color(c.text_muted),
                 ]
                 .spacing(12),
             ]
             .spacing(4)
             .width(Length::FillPortion(1)),
-            container(horizontal_space())
-                .width(1)
-                .height(48)
-                .style(ds::divider_style),
             column![
                 text(pending_approvals.len().to_string())
                     .size(26)
                     .font(bold_font())
-                    .color(palette::WARNING),
-                row![
-                    text("Approval pending")
-                        .size(12)
-                        .color(palette::TEXT_SECONDARY),
-                    horizontal_space(),
-                    text("Review →").size(12).color(palette::WARNING),
-                ]
-                .align_y(Alignment::Center),
+                    .color(c.warning),
+                text("Approval pending")
+                    .size(12)
+                    .color(c.text_secondary),
             ]
             .spacing(4)
             .width(Length::FillPortion(1)),
@@ -103,7 +91,6 @@ pub fn view_mcp_agents(app: &NaxiosApp) -> Element<'_, Message> {
     .width(Length::Fill)
     .style(ds::card_style);
 
-    // Pending approvals interactive strip (if any)
     let mut approvals_section = column![].spacing(8);
     for req in &pending_approvals {
         approvals_section = approvals_section.push(
@@ -114,16 +101,16 @@ pub fn view_mcp_agents(app: &NaxiosApp) -> Element<'_, Message> {
                             text("Approval required:")
                                 .size(12)
                                 .font(bold_font())
-                                .color(palette::WARNING),
+                                .color(c.warning),
                             text(format!("{} · {}", req.action, req.target))
                                 .size(12)
                                 .font(Font::MONOSPACE)
-                                .color(palette::TEXT_PRIMARY),
+                                .color(c.text_primary),
                         ]
                         .spacing(8),
                         text(format!("{} — {}", req.client_name, req.reason))
                             .size(12)
-                            .color(palette::TEXT_MUTED),
+                            .color(c.text_muted),
                     ]
                     .spacing(4),
                     horizontal_space(),
@@ -145,18 +132,13 @@ pub fn view_mcp_agents(app: &NaxiosApp) -> Element<'_, Message> {
         );
     }
 
-    // Left panel: Connected clients
     let mut clients_col = column![
         text("Connected clients")
             .size(14)
             .font(bold_font())
-            .color(palette::TEXT_PRIMARY),
-        container(horizontal_space())
-            .height(1)
-            .width(Length::Fill)
-            .style(ds::divider_style),
+            .color(c.text_primary),
     ]
-    .spacing(6);
+    .spacing(8);
 
     for client in &app.mcp_clients {
         let selected = client.id == app.selected_mcp_client_id;
@@ -164,7 +146,7 @@ pub fn view_mcp_agents(app: &NaxiosApp) -> Element<'_, Message> {
             text(&client.initials)
                 .size(12)
                 .font(bold_font())
-                .color(palette::TEXT_PRIMARY),
+                .color(c.text_primary),
         )
         .width(28)
         .height(28)
@@ -180,15 +162,14 @@ pub fn view_mcp_agents(app: &NaxiosApp) -> Element<'_, Message> {
                         text(&client.name)
                             .size(13)
                             .font(bold_font())
-                            .color(palette::TEXT_PRIMARY),
+                            .color(c.text_primary),
                         text(&client.mode_label)
                             .size(12)
-                            .color(palette::TEXT_MUTED),
+                            .color(c.text_muted),
                     ]
                     .spacing(2),
                     horizontal_space(),
-                    text("●").size(8).color(palette::SUCCESS),
-                    text("›").size(14).color(palette::TEXT_MUTED),
+                    text("●").size(8).color(c.success),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center),
@@ -201,31 +182,30 @@ pub fn view_mcp_agents(app: &NaxiosApp) -> Element<'_, Message> {
     }
 
     let clients_card = container(clients_col)
-        .padding(16)
+        .padding(18)
         .width(Length::FillPortion(4))
         .style(ds::card_style);
 
-    // Right panel: Permissions table (click any policy to cycle Allowed -> Approval -> Blocked)
     let active_client = app
         .mcp_clients
         .iter()
-        .find(|c| c.id == app.selected_mcp_client_id)
+        .find(|cl| cl.id == app.selected_mcp_client_id)
         .or_else(|| app.mcp_clients.first());
 
-    let mut perms_col = column![].spacing(2);
+    let mut perms_col = column![].spacing(4);
     if let Some(client) = active_client {
         perms_col = perms_col.push(
             row![
                 text(format!("{} · Permissions", client.name))
                     .size(14)
                     .font(bold_font())
-                    .color(palette::TEXT_PRIMARY),
+                    .color(c.text_primary),
                 horizontal_space(),
-                text("Access policy (click to toggle)")
+                text("Click any rule to toggle")
                     .size(12)
-                    .color(palette::TEXT_MUTED),
+                    .color(c.text_muted),
             ]
-            .padding([4, 4])
+            .padding([0, 4])
             .align_y(Alignment::Center),
         );
 
@@ -236,21 +216,15 @@ pub fn view_mcp_agents(app: &NaxiosApp) -> Element<'_, Message> {
                 .copied()
                 .unwrap_or(PermissionLevel::Blocked);
             let lvl_color = match level {
-                PermissionLevel::Allowed => palette::SUCCESS,
-                PermissionLevel::Approval => palette::WARNING,
-                PermissionLevel::Blocked => palette::DANGER,
+                PermissionLevel::Allowed => c.success,
+                PermissionLevel::Approval => c.warning,
+                PermissionLevel::Blocked => c.danger,
             };
 
             perms_col = perms_col.push(
-                container(horizontal_space())
-                    .height(1)
-                    .width(Length::Fill)
-                    .style(ds::divider_style),
-            );
-            perms_col = perms_col.push(
                 button(
                     row![
-                        text(cap.label()).size(13).color(palette::TEXT_SECONDARY),
+                        text(cap.label()).size(13).color(c.text_secondary),
                         horizontal_space(),
                         text(level.label())
                             .size(12)
@@ -260,7 +234,7 @@ pub fn view_mcp_agents(app: &NaxiosApp) -> Element<'_, Message> {
                     .align_y(Alignment::Center),
                 )
                 .width(Length::Fill)
-                .padding([10, 6])
+                .padding([9, 8])
                 .style(ds::row_button(false))
                 .on_press(Message::CyclePermission(client.id.clone(), cap)),
             );
@@ -268,76 +242,9 @@ pub fn view_mcp_agents(app: &NaxiosApp) -> Element<'_, Message> {
     }
 
     let perms_card = container(perms_col)
-        .padding(16)
+        .padding(18)
         .width(Length::FillPortion(7))
         .style(ds::card_style);
-
-    // Audit log table matching Figma 04 · MCP & Agents
-    let mut audit_col = column![
-        text("Audit log")
-            .size(15)
-            .font(bold_font())
-            .color(palette::TEXT_PRIMARY),
-        row![
-            container(text("Time").size(12).color(palette::TEXT_MUTED)).width(120),
-            container(text("Action").size(12).color(palette::TEXT_MUTED)).width(Length::Fill),
-            container(text("Client").size(12).color(palette::TEXT_MUTED)).width(160),
-            container(text("Result").size(12).color(palette::TEXT_MUTED)).width(90),
-        ]
-        .padding([8, 4]),
-        container(horizontal_space())
-            .height(1)
-            .width(Length::Fill)
-            .style(ds::divider_style),
-    ]
-    .spacing(2);
-
-    for entry in app.audit_log.iter().take(10) {
-        let res_color = match entry.result {
-            AuditResult::Success => palette::SUCCESS,
-            AuditResult::Pending => palette::WARNING,
-            AuditResult::Denied => palette::DANGER,
-        };
-        audit_col = audit_col.push(
-            row![
-                container(
-                    text(&entry.time_label)
-                        .size(12)
-                        .font(Font::MONOSPACE)
-                        .color(palette::TEXT_MUTED)
-                )
-                .width(120),
-                container(
-                    text(format!("{} · {}", entry.action, entry.target))
-                        .size(12)
-                        .font(Font::MONOSPACE)
-                        .color(palette::TEXT_PRIMARY)
-                )
-                .width(Length::Fill),
-                container(
-                    text(&entry.client_name)
-                        .size(13)
-                        .color(palette::TEXT_SECONDARY)
-                )
-                .width(160),
-                container(
-                    text(entry.result.label())
-                        .size(12)
-                        .font(bold_font())
-                        .color(res_color)
-                )
-                .width(90),
-            ]
-            .padding([10, 4])
-            .align_y(Alignment::Center),
-        );
-        audit_col = audit_col.push(
-            container(horizontal_space())
-                .height(1)
-                .width(Length::Fill)
-                .style(ds::divider_style),
-        );
-    }
 
     let config_card = container(
         column![
@@ -345,11 +252,11 @@ pub fn view_mcp_agents(app: &NaxiosApp) -> Element<'_, Message> {
                 text("Client configuration (stdio)")
                     .size(14)
                     .font(bold_font())
-                    .color(palette::TEXT_PRIMARY),
+                    .color(c.text_primary),
                 horizontal_space(),
                 text("Claude Code · Codex · Gemini CLI")
                     .size(12)
-                    .color(palette::TEXT_MUTED),
+                    .color(c.text_muted),
             ]
             .align_y(Alignment::Center),
             container(
@@ -358,7 +265,7 @@ pub fn view_mcp_agents(app: &NaxiosApp) -> Element<'_, Message> {
                 )
                 .size(12)
                 .font(Font::MONOSPACE)
-                .color(palette::LIME)
+                .color(c.text_primary)
             )
             .padding(14)
             .width(Length::Fill)
@@ -366,9 +273,70 @@ pub fn view_mcp_agents(app: &NaxiosApp) -> Element<'_, Message> {
         ]
         .spacing(10),
     )
-    .padding(16)
+    .padding(18)
     .width(Length::Fill)
     .style(ds::card_style);
+
+    let mut audit_col = column![
+        text("Audit log")
+            .size(15)
+            .font(bold_font())
+            .color(c.text_primary),
+        row![
+            container(text("Time").size(12).color(c.text_muted)).width(110),
+            container(text("Action").size(12).color(c.text_muted)).width(Length::Fill),
+            container(text("Client").size(12).color(c.text_muted)).width(150),
+            container(text("Result").size(12).color(c.text_muted)).width(90),
+        ]
+        .padding([6, 4]),
+    ]
+    .spacing(4);
+
+    for entry in app.audit_log.iter().take(10) {
+        let res_color = match entry.result {
+            AuditResult::Success => c.success,
+            AuditResult::Pending => c.warning,
+            AuditResult::Denied => c.danger,
+        };
+        audit_col = audit_col.push(
+            row![
+                container(
+                    text(&entry.time_label)
+                        .size(12)
+                        .font(Font::MONOSPACE)
+                        .color(c.text_muted)
+                )
+                .width(110),
+                container(
+                    text(format!("{} · {}", entry.action, entry.target))
+                        .size(12)
+                        .font(Font::MONOSPACE)
+                        .color(c.text_primary)
+                )
+                .width(Length::Fill),
+                container(
+                    text(&entry.client_name)
+                        .size(13)
+                        .color(c.text_secondary)
+                )
+                .width(150),
+                container(
+                    text(entry.result.label())
+                        .size(12)
+                        .font(bold_font())
+                        .color(res_color)
+                )
+                .width(90),
+            ]
+            .padding([8, 4])
+            .align_y(Alignment::Center),
+        );
+    }
+
+    let audit_card = container(audit_col)
+        .padding(18)
+        .width(Length::Fill)
+        .style(ds::card_style);
 
     column![
         header,
@@ -378,8 +346,8 @@ pub fn view_mcp_agents(app: &NaxiosApp) -> Element<'_, Message> {
             .spacing(20)
             .align_y(Alignment::Start),
         config_card,
-        audit_col,
+        audit_card,
     ]
-    .spacing(20)
+    .spacing(18)
     .into()
 }

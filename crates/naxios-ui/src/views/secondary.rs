@@ -1,7 +1,7 @@
 use iced::widget::{button, column, container, horizontal_space, row, text, text_input};
 use iced::{Alignment, Element, Font, Length};
 use naxios_core::{IssueStatus, Language, Strings};
-use naxios_design::{self as ds, icons, palette};
+use naxios_design::{self as ds, icons};
 
 use crate::{bold_font, Message, NaxiosApp, ProjectTab};
 
@@ -114,14 +114,15 @@ pub fn view_projects_directory(app: &NaxiosApp) -> Element<'_, Message> {
 }
 
 pub fn view_inbox(app: &NaxiosApp) -> Element<'_, Message> {
+    let c = app.colors();
     let mut items = column![
         text("Smart Inbox")
-            .size(32)
+            .size(28)
             .font(bold_font())
-            .color(palette::TEXT_PRIMARY),
-        text("Local Git changes, AI recommendations, and pending MCP approvals.")
+            .color(c.text_primary),
+        text("Local Git changes, activity, and pending MCP approvals.")
             .size(13)
-            .color(palette::TEXT_MUTED),
+            .color(c.text_secondary),
     ]
     .spacing(12);
 
@@ -132,96 +133,101 @@ pub fn view_inbox(app: &NaxiosApp) -> Element<'_, Message> {
                     text("3 local changes detected on feature/PF-024")
                         .size(14)
                         .font(bold_font())
-                        .color(palette::TEXT_PRIMARY),
+                        .color(c.text_primary),
                     text("Suggested commit: feat: implement price comparison")
                         .size(12)
                         .font(Font::MONOSPACE)
-                        .color(palette::TEXT_MUTED),
+                        .color(c.text_muted),
                 ]
                 .spacing(4),
                 horizontal_space(),
                 button(text("Open Git").size(12).font(bold_font()))
-                    .padding([7, 14])
+                    .padding([8, 16])
                     .style(ds::primary_button)
                     .on_press(Message::SelectProjectTab(ProjectTab::Git)),
             ]
             .align_y(Alignment::Center),
         )
-        .padding(16)
+        .padding(18)
         .width(Length::Fill)
         .style(ds::card_style),
     );
 
+    let mut feed = column![].spacing(6);
     for ev in &app.activity {
-        items = items.push(
-            container(
-                row![
-                    text(&ev.time_label)
-                        .size(12)
-                        .font(Font::MONOSPACE)
-                        .color(palette::TEXT_MUTED),
-                    text(&ev.summary).size(13).color(palette::TEXT_PRIMARY),
-                    horizontal_space(),
-                    text(&ev.source).size(12).color(palette::TEXT_MUTED),
-                ]
-                .spacing(14)
-                .align_y(Alignment::Center),
-            )
-            .padding([12, 16])
-            .width(Length::Fill)
-            .style(ds::card_style),
+        feed = feed.push(
+            row![
+                text(&ev.time_label)
+                    .size(12)
+                    .font(Font::MONOSPACE)
+                    .color(c.text_muted),
+                text(&ev.summary).size(13).color(c.text_primary),
+                horizontal_space(),
+                text(&ev.source).size(12).color(c.text_muted),
+            ]
+            .spacing(14)
+            .padding([8, 6])
+            .align_y(Alignment::Center),
         );
     }
 
-    container(items).padding([22, 0]).into()
-}
-
-pub fn view_roadmap(_app: &NaxiosApp) -> Element<'_, Message> {
-    let milestones = [
-        ("Week 1", "Architecture & Local-First Core", "Done", palette::SUCCESS),
-        ("Week 2", "Retailer API Integration", "Done", palette::SUCCESS),
-        ("Week 3", "Price Comparison Engine (Sprint 03)", "In progress", palette::LIME),
-        ("Week 4", "User Favorites, Dark Mode & Export", "Planned", palette::TEXT_MUTED),
-    ];
-
-    let mut col = column![
-        text("Roadmap")
-            .size(24)
-            .font(bold_font())
-            .color(palette::TEXT_PRIMARY),
-        text("4-week delivery milestones and sprint alignment.")
-            .size(13)
-            .color(palette::TEXT_MUTED),
-    ]
-    .spacing(12);
-
-    for (week, title, state, color) in milestones {
-        col = col.push(
-            container(
-                row![
-                    container(
-                        text(week)
-                            .size(12)
-                            .font(Font::MONOSPACE)
-                            .color(palette::TEXT_MUTED)
-                    )
-                    .width(80),
-                    text(title)
-                        .size(14)
-                        .font(bold_font())
-                        .color(palette::TEXT_PRIMARY),
-                    horizontal_space(),
-                    text(state).size(12).font(bold_font()).color(color),
-                ]
-                .align_y(Alignment::Center),
-            )
+    items = items.push(
+        container(feed)
             .padding(16)
             .width(Length::Fill)
             .style(ds::card_style),
+    );
+
+    container(items).padding([8, 0]).into()
+}
+
+pub fn view_roadmap(app: &NaxiosApp) -> Element<'_, Message> {
+    let c = app.colors();
+    let milestones = [
+        ("Week 1", "Architecture & Local-First Core", "Done", c.success),
+        ("Week 2", "Retailer API Integration", "Done", c.success),
+        ("Week 3", "Price Comparison Engine (Sprint 03)", "In progress", c.info_purple),
+        ("Week 4", "User Favorites, Dark Mode & Export", "Planned", c.text_muted),
+    ];
+
+    let mut rows = column![].spacing(10);
+    for (week, title, state, color) in milestones {
+        rows = rows.push(
+            row![
+                container(
+                    text(week)
+                        .size(12)
+                        .font(Font::MONOSPACE)
+                        .color(c.text_muted)
+                )
+                .width(80),
+                text(title)
+                    .size(14)
+                    .font(bold_font())
+                    .color(c.text_primary),
+                horizontal_space(),
+                text(state).size(12).font(bold_font()).color(color),
+            ]
+            .padding([8, 4])
+            .align_y(Alignment::Center),
         );
     }
 
-    col.into()
+    column![
+        text("Roadmap")
+            .size(24)
+            .font(bold_font())
+            .color(c.text_primary),
+        text("4-week delivery milestones and sprint alignment.")
+            .size(13)
+            .color(c.text_secondary),
+        container(rows)
+            .padding(20)
+            .width(Length::Fill)
+            .style(ds::card_style),
+    ]
+    .spacing(12)
+    .into()
 }
 
 pub fn view_sprints(app: &NaxiosApp) -> Element<'_, Message> {
@@ -319,11 +325,12 @@ pub fn view_sprints(app: &NaxiosApp) -> Element<'_, Message> {
 }
 
 pub fn view_docs(app: &NaxiosApp) -> Element<'_, Message> {
+    let c = app.colors();
     let mut col = column![
         text("Documentation & Decisions")
             .size(22)
             .font(bold_font())
-            .color(palette::TEXT_PRIMARY),
+            .color(c.text_primary),
     ]
     .spacing(14);
 
@@ -335,18 +342,16 @@ pub fn view_docs(app: &NaxiosApp) -> Element<'_, Message> {
                         text(&doc.title)
                             .size(15)
                             .font(bold_font())
-                            .color(palette::TEXT_PRIMARY),
+                            .color(c.text_primary),
                         horizontal_space(),
-                        container(text(&doc.category).size(11).color(palette::LIME))
+                        container(text(&doc.category).size(11).color(c.info_purple))
                             .padding([2, 8])
                             .style(ds::pf_badge_style),
-                        text(&doc.updated_at).size(12).color(palette::TEXT_MUTED),
+                        text(&doc.updated_at).size(12).color(c.text_muted),
                     ]
                     .spacing(10)
                     .align_y(Alignment::Center),
-                    text(&doc.content)
-                        .size(13)
-                        .color(palette::TEXT_SECONDARY),
+                    text(&doc.content).size(13).color(c.text_secondary),
                 ]
                 .spacing(8),
             )

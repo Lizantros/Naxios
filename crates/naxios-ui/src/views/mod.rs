@@ -5,4 +5,5 @@ pub mod mcp_agents;
 pub mod overview;
 #[allow(dead_code)]
 pub mod planning;
+pub mod ring;
 pub mod secondary;
