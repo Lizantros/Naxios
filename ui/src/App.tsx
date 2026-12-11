@@ -47,7 +47,7 @@ import {
 // Use snappy Emil Kowalski timings so topbar tabs, dropdowns & buttons feel instant!
 setGlassTempo(QUICK)
 
-/** Zero-lag GPU-composited frosted glass panel for content tiles & Kanban cards. */
+/** Zero-lag GPU-composited borderless frosted glass panel (NO white outlines!). */
 function GlassPanel({
   children,
   className = '',
@@ -57,7 +57,7 @@ function GlassPanel({
 }) {
   return (
     <div
-      className={`rounded-[22px] border border-white/65 bg-white/55 shadow-[0_8px_28px_rgba(24,27,44,0.06)] backdrop-blur-xl dark:border-white/[0.12] dark:bg-white/[0.06] dark:shadow-[0_12px_32px_rgba(0,0,0,0.35)] ${className}`}
+      className={`rounded-[22px] bg-white/55 shadow-[0_8px_28px_rgba(24,27,44,0.06)] backdrop-blur-xl dark:bg-white/[0.055] dark:shadow-[0_12px_32px_rgba(0,0,0,0.35)] ${className}`}
     >
       {children}
     </div>
@@ -360,13 +360,16 @@ export default function App() {
 
   const nextLang: Language = lang === 'Fr' ? 'De' : lang === 'De' ? 'En' : 'Fr'
 
-  // Soft pastel Liquid Glass palette in Light Mode; rich smoked accents in Dark Mode
+  // Soft pastel Liquid Glass palette in Light Mode; unified smoked dark glass (#1c1f2e) in Dark Mode
   const btnPrimary = dark ? 'bg-indigo-500/85 text-white' : 'bg-indigo-400/90 text-white'
   const btnSky = dark ? 'bg-sky-500/85 text-white' : 'bg-sky-400/90 text-white'
   const btnEmerald = dark ? 'bg-emerald-500/85 text-white' : 'bg-emerald-400/90 text-white'
   const btnRose = dark ? 'bg-rose-500/85 text-white' : 'bg-rose-400/90 text-white'
-  const btnSurface = dark ? 'bg-slate-800/80 text-slate-100' : ''
+  const btnSurface = dark ? 'bg-[#1c1f2e] text-slate-100' : ''
   const btnSurfaceMat = dark ? ('tinted' as const) : ('clear' as const)
+  const inputDarkProps = dark
+    ? { material: 'tinted' as const, className: 'w-full bg-[#1c1f2e] text-slate-100', inputClassName: 'text-slate-100 placeholder:text-slate-400' }
+    : { material: 'clear' as const, className: 'w-full' }
 
   // Distraction-free Focus Mode
   if (focusMode && selectedIssue) {
@@ -380,7 +383,7 @@ export default function App() {
         <div className="mx-auto flex max-w-2xl flex-col gap-6">
           <div className="flex items-center justify-between">
             <GlassBadge>FOCUS MODE</GlassBadge>
-            <GlassButton size="sm" onClick={() => setFocusMode(false)}>
+            <GlassButton size="sm" material={btnSurfaceMat} className={btnSurface} onClick={() => setFocusMode(false)}>
               Exit Focus Mode
             </GlassButton>
           </div>
@@ -533,7 +536,7 @@ export default function App() {
             ]}
           />
 
-          {/* Right Utility Group using VERBATIM GlassButtonGroup */}
+          {/* Right Utility Group — exact same dark glass color as Project Switcher! */}
           <GlassButtonGroup
             size="sm"
             material={btnSurfaceMat}
@@ -623,10 +626,10 @@ export default function App() {
                     <span className="font-mono">{selectedIssue.id}</span>
                   </button>
                   <div className="flex items-center gap-2">
-                    <GlassButton size="sm" onClick={() => setFocusMode(true)}>
+                    <GlassButton size="sm" material={btnSurfaceMat} className={btnSurface} onClick={() => setFocusMode(true)}>
                       <Target className="mr-1.5 size-3.5" /> Focus
                     </GlassButton>
-                    <GlassButton size="sm" onClick={() => setEditing((v) => !v)}>
+                    <GlassButton size="sm" material={btnSurfaceMat} className={btnSurface} onClick={() => setEditing((v) => !v)}>
                       {editing ? 'Cancel' : 'Edit issue'}
                     </GlassButton>
                   </div>
@@ -635,11 +638,13 @@ export default function App() {
                 {editing ? (
                   <GlassPanel className="flex flex-col gap-3 p-5">
                     <GlassInput
+                      {...inputDarkProps}
                       value={editTitle}
                       onValueChange={setEditTitle}
                       placeholder="Issue title"
                     />
                     <GlassInput
+                      {...inputDarkProps}
                       value={editDesc}
                       onValueChange={setEditDesc}
                       placeholder="Description"
@@ -649,6 +654,8 @@ export default function App() {
                         <span className="text-xs opacity-70">Estimate (h):</span>
                         <GlassButton
                           size="sm"
+                          material={btnSurfaceMat}
+                          className={btnSurface}
                           onClick={() => setEditHours((h) => Math.max(1, h - 1))}
                         >
                           <Minus className="size-3.5" />
@@ -658,6 +665,8 @@ export default function App() {
                         </span>
                         <GlassButton
                           size="sm"
+                          material={btnSurfaceMat}
+                          className={btnSurface}
                           onClick={() => setEditHours((h) => Math.min(999, h + 1))}
                         >
                           <Plus className="size-3.5" />
@@ -746,6 +755,7 @@ export default function App() {
                   >
                     <div className="flex-1">
                       <GlassInput
+                        {...inputDarkProps}
                         value={newLabel}
                         onValueChange={setNewLabel}
                         placeholder="Add custom tag (e.g. hotfix, backend)..."
@@ -801,6 +811,7 @@ export default function App() {
                   >
                     <div className="flex-1">
                       <GlassInput
+                        {...inputDarkProps}
                         value={newCrit}
                         onValueChange={setNewCrit}
                         placeholder="Add acceptance criterion..."
@@ -848,6 +859,7 @@ export default function App() {
                   >
                     <div className="flex-1">
                       <GlassInput
+                        {...inputDarkProps}
                         value={newComment}
                         onValueChange={setNewComment}
                         placeholder="Write a comment..."
@@ -977,7 +989,7 @@ export default function App() {
                       <span className="text-3xl font-bold">{remainingHours} h</span>
                       <span className="text-xs opacity-60">{t.remaining}</span>
                     </div>
-                    <GlassButton size="sm" onClick={() => setTab('board')}>
+                    <GlassButton size="sm" material={btnSurfaceMat} className={btnSurface} onClick={() => setTab('board')}>
                       {t.board} <ArrowRight className="ml-1.5 size-3.5" />
                     </GlassButton>
                   </GlassPanel>
@@ -999,7 +1011,7 @@ export default function App() {
                         </button>
                       ))}
                     </div>
-                    <GlassButton size="sm" onClick={() => setTab('issues')}>
+                    <GlassButton size="sm" material={btnSurfaceMat} className={btnSurface} onClick={() => setTab('issues')}>
                       {t.issues} <ArrowRight className="ml-1.5 size-3.5" />
                     </GlassButton>
                   </GlassPanel>
@@ -1010,7 +1022,7 @@ export default function App() {
                       <span className="font-mono">{snap.repo_status.branch}</span>
                     </div>
                     <div className="text-3xl font-bold">{snap.repo_status.files.length}</div>
-                    <GlassButton size="sm" onClick={() => setTab('git')}>
+                    <GlassButton size="sm" material={btnSurfaceMat} className={btnSurface} onClick={() => setTab('git')}>
                       {t.git} <ArrowRight className="ml-1.5 size-3.5" />
                     </GlassButton>
                   </GlassPanel>
@@ -1026,7 +1038,7 @@ export default function App() {
                       </div>
                       <div className="text-xs opacity-65">{pendingApprovals} pending approvals</div>
                     </div>
-                    <GlassButton size="sm" onClick={() => setRoute('mcp')}>
+                    <GlassButton size="sm" material={btnSurfaceMat} className={btnSurface} onClick={() => setRoute('mcp')}>
                       {t.mcp} <ArrowRight className="ml-1.5 size-3.5" />
                     </GlassButton>
                   </GlassPanel>
@@ -1074,7 +1086,7 @@ export default function App() {
                 <GlassPanel className="col-span-5 flex flex-col gap-3 p-5">
                   <div className="flex items-center justify-between">
                     <h2 className="text-sm font-semibold">Recent activity</h2>
-                    <GlassButton size="sm" onClick={() => setRoute('guide')}>
+                    <GlassButton size="sm" material={btnSurfaceMat} className={btnSurface} onClick={() => setRoute('guide')}>
                       <BookOpen className="mr-1.5 size-3.5" /> {t.guide}
                     </GlassButton>
                   </div>
@@ -1138,6 +1150,7 @@ export default function App() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="w-64">
                   <GlassInput
+                    {...inputDarkProps}
                     value={search}
                     onValueChange={setSearch}
                     placeholder="Filter issues..."
@@ -1155,7 +1168,7 @@ export default function App() {
                   ]}
                 />
                 {tab === 'board' && (
-                  <GlassButtonGroup size="sm">
+                  <GlassButtonGroup size="sm" material={btnSurfaceMat} className={btnSurface}>
                     <GlassButtonGroupItem onClick={() => setBoardListMode(false)}>
                       <LayoutGrid className="size-3.5" />
                     </GlassButtonGroupItem>
@@ -1167,12 +1180,12 @@ export default function App() {
               </div>
 
               {tab === 'issues' || boardListMode ? (
-                <GlassPanel className="flex flex-col divide-y divide-black/5 p-3 dark:divide-white/8">
+                <GlassPanel className="flex flex-col gap-1 p-3">
                   {filteredIssues.map((iss) => (
                     <button
                       key={iss.id}
                       onClick={() => openIssue(iss)}
-                      className="flex cursor-pointer items-center gap-4 px-3 py-2.5 text-left text-sm hover:bg-black/4 dark:hover:bg-white/6"
+                      className="flex cursor-pointer items-center gap-4 rounded-xl px-3.5 py-2.5 text-left text-sm transition-colors hover:bg-black/5 dark:hover:bg-white/8"
                     >
                       <span className="w-20 font-mono text-xs opacity-60">{iss.id}</span>
                       <span className="flex-1 font-medium">{iss.title}</span>
@@ -1292,10 +1305,10 @@ export default function App() {
             <div className="flex flex-col gap-5">
               <GlassPanel className="flex items-center gap-3 p-4">
                 <div className="w-56">
-                  <GlassInput value={spName} onValueChange={setSpName} placeholder="Sprint name" />
+                  <GlassInput {...inputDarkProps} value={spName} onValueChange={setSpName} placeholder="Sprint name" />
                 </div>
                 <div className="flex-1">
-                  <GlassInput value={spGoal} onValueChange={setSpGoal} placeholder="Sprint goal" />
+                  <GlassInput {...inputDarkProps} value={spGoal} onValueChange={setSpGoal} placeholder="Sprint goal" />
                 </div>
                 <GlassButton
                   size="sm"
@@ -1324,6 +1337,8 @@ export default function App() {
                     ) : (
                       <GlassButton
                         size="sm"
+                        material={btnSurfaceMat}
+                        className={btnSurface}
                         onClick={() => void api.activateSprint(sp.id).then(setSnap)}
                       >
                         Set active
@@ -1398,6 +1413,7 @@ export default function App() {
               <GlassPanel className="flex items-center gap-3 p-3.5">
                 <div className="flex-1">
                   <GlassInput
+                    {...inputDarkProps}
                     value={repoInput}
                     onValueChange={setRepoInput}
                     placeholder="Local Git repository path (e.g. C:\Users\...\MyRepo)"
@@ -1454,6 +1470,7 @@ export default function App() {
                     )}
                     <div className="mt-2 flex flex-col gap-2 border-t border-black/10 pt-3 dark:border-white/10">
                       <GlassInput
+                        {...inputDarkProps}
                         value={commitMsg}
                         onValueChange={setCommitMsg}
                         placeholder="Commit message..."
@@ -1569,10 +1586,11 @@ export default function App() {
                 <div className="flex flex-col gap-4">
                   <GlassPanel className="flex items-center gap-3 p-4">
                     <div className="w-52">
-                      <GlassInput value={chkName} onValueChange={setChkName} placeholder="Check name" />
+                      <GlassInput {...inputDarkProps} value={chkName} onValueChange={setChkName} placeholder="Check name" />
                     </div>
                     <div className="flex-1">
                       <GlassInput
+                        {...inputDarkProps}
                         value={chkCmd}
                         onValueChange={setChkCmd}
                         placeholder="Shell command (e.g. cargo test --workspace)"
@@ -1634,6 +1652,8 @@ export default function App() {
                           </label>
                           <GlassButton
                             size="sm"
+                            material={btnSurfaceMat}
+                            className={btnSurface}
                             onClick={() => void api.runCheck(chk.id).then(setSnap)}
                           >
                             <Play className="size-3.5" />
@@ -1671,6 +1691,7 @@ export default function App() {
                   <div className="flex gap-2">
                     <div className="flex-1">
                       <GlassInput
+                        {...inputDarkProps}
                         value={newBranch}
                         onValueChange={setNewBranch}
                         placeholder="New branch (e.g. feat/login)"
@@ -1678,6 +1699,8 @@ export default function App() {
                     </div>
                     <GlassButton
                       size="sm"
+                      material={btnSurfaceMat}
+                      className={btnSurface}
                       onClick={() =>
                         void api
                           .createBranch(newBranch)
@@ -1701,6 +1724,8 @@ export default function App() {
                         ) : (
                           <GlassButton
                             size="sm"
+                            material={btnSurfaceMat}
+                            className={btnSurface}
                             onClick={() =>
                               void api
                                 .switchBranch(b)
@@ -1771,6 +1796,8 @@ export default function App() {
                       {p.id !== snap.active_project_id && (
                         <GlassButton
                           size="sm"
+                          material={btnSurfaceMat}
+                          className={btnSurface}
                           onClick={() =>
                             void api.selectProject(p.id).then((s) => {
                               setSnap(s)
@@ -1842,20 +1869,22 @@ export default function App() {
                     <GlassButton
                       key={cap}
                       size="sm"
+                      material={btnSurfaceMat}
+                      className={btnSurface}
                       onClick={() =>
                         void api.cyclePermission(selectedClientId, cap).then(setSnap)
                       }
                     >
                       <span className="flex w-full items-center justify-between gap-3 text-xs">
-                        <span className="font-mono">{cap}</span>
+                        <span className="font-mono font-medium">{cap}</span>
                         <span
-                          className={
+                          className={`font-semibold ${
                             lvl === 'Allowed'
-                              ? 'text-emerald-500'
+                              ? 'text-emerald-600 dark:text-emerald-400'
                               : lvl === 'Approval'
-                                ? 'text-amber-500'
-                                : 'text-rose-500'
-                          }
+                                ? 'text-amber-600 dark:text-amber-300'
+                                : 'text-rose-600 dark:text-rose-400'
+                          }`}
                         >
                           {lvl}
                         </span>
@@ -1951,7 +1980,7 @@ export default function App() {
                   <div className="font-semibold">{t.replaySplash}</div>
                   <div className="text-xs opacity-65">1080p Blender MP4 (2 loops)</div>
                 </div>
-                <GlassButton size="sm" onClick={() => setShowSplash(true)}>
+                <GlassButton size="sm" material={btnSurfaceMat} className={btnSurface} onClick={() => setShowSplash(true)}>
                   <Play className="mr-1.5 size-3.5" /> Play
                 </GlassButton>
               </GlassPanel>
@@ -1966,6 +1995,7 @@ export default function App() {
           <GlassDialogTitle>Command Palette</GlassDialogTitle>
           <div className="mt-3">
             <GlassInput
+              {...inputDarkProps}
               value={cmdQuery}
               onValueChange={setCmdQuery}
               placeholder="Search issues or jump to view..."
@@ -2007,8 +2037,9 @@ export default function App() {
             Creates a local SQLite issue (and syncs to GitHub if linked).
           </GlassDialogDescription>
           <div className="mt-3 flex flex-col gap-3">
-            <GlassInput value={niTitle} onValueChange={setNiTitle} placeholder="Issue title" />
+            <GlassInput {...inputDarkProps} value={niTitle} onValueChange={setNiTitle} placeholder="Issue title" />
             <GlassInput
+              {...inputDarkProps}
               value={niDesc}
               onValueChange={setNiDesc}
               placeholder="Description (optional)"
@@ -2023,18 +2054,18 @@ export default function App() {
             <div className="flex items-center justify-between">
               <span className="text-xs opacity-70">Estimate (h)</span>
               <div className="flex items-center gap-2">
-                <GlassButton size="sm" onClick={() => setNiHours((h) => Math.max(1, h - 1))}>
+                <GlassButton size="sm" material={btnSurfaceMat} className={btnSurface} onClick={() => setNiHours((h) => Math.max(1, h - 1))}>
                   <Minus className="size-3.5" />
                 </GlassButton>
                 <span className="w-8 text-center font-mono text-sm font-semibold">{niHours}</span>
-                <GlassButton size="sm" onClick={() => setNiHours((h) => Math.min(999, h + 1))}>
+                <GlassButton size="sm" material={btnSurfaceMat} className={btnSurface} onClick={() => setNiHours((h) => Math.min(999, h + 1))}>
                   <Plus className="size-3.5" />
                 </GlassButton>
               </div>
             </div>
           </div>
           <GlassDialogFooter>
-            <GlassButton size="sm" onClick={() => setNewIssueOpen(false)}>
+            <GlassButton size="sm" material={btnSurfaceMat} className={btnSurface} onClick={() => setNewIssueOpen(false)}>
               Cancel
             </GlassButton>
             <GlassButton
@@ -2064,23 +2095,26 @@ export default function App() {
           <GlassDialogTitle>{t.newProject}</GlassDialogTitle>
           <div className="mt-3 flex flex-col gap-3">
             <GlassInput
+              {...inputDarkProps}
               value={npName}
               onValueChange={setNpName}
               placeholder="Project name (e.g. Naxios Mobile)"
             />
             <GlassInput
+              {...inputDarkProps}
               value={npKey}
               onValueChange={setNpKey}
               placeholder="Issue key prefix (e.g. NM)"
             />
             <GlassInput
+              {...inputDarkProps}
               value={npRepo}
               onValueChange={setNpRepo}
               placeholder="Local Git repo path (optional)"
             />
           </div>
           <GlassDialogFooter>
-            <GlassButton size="sm" onClick={() => setNewProjOpen(false)}>
+            <GlassButton size="sm" material={btnSurfaceMat} className={btnSurface} onClick={() => setNewProjOpen(false)}>
               Cancel
             </GlassButton>
             <GlassButton
