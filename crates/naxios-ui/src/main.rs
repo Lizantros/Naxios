@@ -144,6 +144,7 @@ pub struct NaxiosApp {
     pub tutorial_step: Option<usize>,
     pub guide_chapter: usize,
     pub anim_t: f32,
+    pub splash_t: f32,
     pub project_menu_open: bool,
     pub menu_anim_t: f32,
     pub hovered_rail: Option<usize>,
@@ -235,6 +236,7 @@ pub enum Message {
     AddComment(String),
     NewLabelChanged(String),
     AddLabel(String),
+    AddPresetLabel(String, &'static str),
     RemoveLabel(String, String),
     DeleteIssue(String),
     NewSprintNameChanged(String),
@@ -381,6 +383,7 @@ impl NaxiosApp {
             tutorial_step: None,
             guide_chapter: 0,
             anim_t: 0.0,
+            splash_t: 0.0,
             project_menu_open: false,
             menu_anim_t: 0.0,
             hovered_rail: None,
@@ -601,7 +604,8 @@ impl NaxiosApp {
             _ => None,
         });
         let tick = time::every(Duration::from_secs(3)).map(|_| Message::LiveTick);
-        let needs_anim = self.anim_t < 1.0
+        let needs_anim = self.splash_t < 1.0
+            || self.anim_t < 1.0
             || (self.project_menu_open && self.menu_anim_t < 1.0)
             || self.rail_hover_t.iter().enumerate().any(|(i, &v)| {
                 let target = if self.hovered_rail == Some(i) { 1.0 } else { 0.0 };
@@ -896,7 +900,7 @@ impl NaxiosApp {
             }
             Message::NewLabelChanged(v) => self.new_label_input = v,
             Message::AddLabel(issue_id) => {
-                let lbl = self.new_label_input.trim().to_lowercase();
+                let lbl = self.new_label_input.trim().to_string();
                 if !lbl.is_empty() {
                     if let Ok(mut issue) = self.storage.get_issue(&issue_id) {
                         if !issue.labels.contains(&lbl) {
@@ -905,6 +909,16 @@ impl NaxiosApp {
                             self.reload_project_data();
                         }
                         self.new_label_input.clear();
+                    }
+                }
+            }
+            Message::AddPresetLabel(issue_id, label) => {
+                if let Ok(mut issue) = self.storage.get_issue(&issue_id) {
+                    let lbl = label.to_string();
+                    if !issue.labels.contains(&lbl) {
+                        issue.labels.push(lbl);
+                        let _ = self.storage.upsert_issue(&issue);
+                        self.reload_project_data();
                     }
                 }
             }
@@ -1126,6 +1140,13 @@ impl NaxiosApp {
                 self.audit_log = self.storage.list_audit_log(30).unwrap_or_default();
             }
             Message::AnimTick => {
+                if self.splash_t < 1.0 {
+                    self.splash_t = (self.splash_t + 0.022).min(1.0);
+                    if self.splash_t >= 1.0 {
+                        self.anim_t = 0.0;
+                    }
+                    return Task::none();
+                }
                 self.anim_t = (self.anim_t + 0.065).min(1.0);
                 if self.project_menu_open {
                     self.menu_anim_t = (self.menu_anim_t + 0.11).min(1.0);
@@ -1450,6 +1471,9 @@ impl NaxiosApp {
     }
 
     fn view(&self) -> Element<'_, Message> {
+        if self.splash_t < 1.0 {
+            return self.view_splash_screen();
+        }
         let s = strings(self.language);
         let sidebar = self.view_floating_rail();
         let topbar = self.view_topbar(&s);
@@ -1548,6 +1572,67 @@ impl NaxiosApp {
         } else {
             base.into()
         }
+    }
+
+    /// Stylish 60fps animated boot splash screen with orbital Canvas ring and live status steps.
+    fn view_splash_screen(&self) -> Element<'_, Message> {
+        let c = self.colors();
+        let eased = 1.0 - (1.0 - self.splash_t).powi(3);
+        let stage_label = if self.splash_t < 0.35 {
+            "Opening local SQLite workspace..."
+        } else if self.splash_t < 0.70 {
+            "Connecting Git & live file watcher..."
+        } else if self.splash_t < 0.92 {
+            "Starting local MCP server..."
+        } else {
+            "Ready"
+        };
+
+        let ring_center = container(
+            column![
+                icons::brand_logo(52.0),
+                text("Naxios")
+                    .size(22)
+                    .font(bold_font())
+                    .color(c.text_primary),
+            ]
+            .spacing(10)
+            .align_x(Alignment::Center),
+        )
+        .width(248)
+        .height(248)
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center);
+
+        let bar_filled = ((eased * 220.0) as u16).max(8);
+
+        container(
+            column![
+                stack![
+                    views::ring::view_sprint_ring(eased, self.dark_glass),
+                    ring_center,
+                ],
+                vertical_space().height(16),
+                container(
+                    container(horizontal_space())
+                        .width(Length::Fixed(bar_filled as f32))
+                        .height(4)
+                        .style(ds::segment_done_style)
+                )
+                .width(Length::Fixed(220.0))
+                .height(4)
+                .style(ds::segment_todo_style),
+                text(stage_label).size(12).color(c.text_muted),
+            ]
+            .spacing(12)
+            .align_x(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center)
+        .style(ds::aurora_canvas_style(self.dark_glass))
+        .into()
     }
 
     /// Ultra-slim floating glass icon rail — Workspace-level destinations ONLY (zero duplication with top bar).

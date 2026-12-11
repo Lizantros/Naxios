@@ -209,23 +209,23 @@ fn view_board_card(issue: &Issue, c: ds::Colors) -> Element<'_, Message> {
     let prio_color = priority_color(issue.priority, c);
     let next_status = issue.status.next();
 
-    let mut labels_row = row![].spacing(4);
+    let mut labels_row = row![].spacing(6);
     if let Some(gh_num) = issue.github_issue_number {
         labels_row = labels_row.push(
             container(
                 text(format!("GH #{gh_num}"))
-                    .size(10)
+                    .size(11)
                     .font(Font::MONOSPACE)
                     .color(c.success),
             )
-            .padding([2, 6])
+            .padding([4, 8])
             .style(ds::pill_badge_style),
         );
     }
     for lbl in issue.labels.iter().take(3) {
         labels_row = labels_row.push(
-            container(text(lbl).size(10).color(c.info_purple))
-                .padding([2, 7])
+            container(text(lbl).size(11).color(c.info_purple))
+                .padding([4, 9])
                 .style(ds::pill_badge_style),
         );
     }

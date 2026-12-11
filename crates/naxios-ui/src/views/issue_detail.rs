@@ -264,22 +264,48 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
         .into()
     };
 
-    let mut labels_row = row![].spacing(6).align_y(Alignment::Center);
+    let mut labels_row = row![].spacing(8).align_y(Alignment::Center);
     for lbl in &issue.labels {
         labels_row = labels_row.push(
             button(
                 row![
-                    text(lbl).size(11).color(c.info_purple),
-                    text("×").size(11).color(c.text_muted),
+                    text(lbl).size(12).font(bold_font()).color(c.info_purple),
+                    text("×").size(12).color(c.text_muted),
                 ]
-                .spacing(4)
+                .spacing(6)
                 .align_y(Alignment::Center),
             )
-            .padding([3, 10])
+            .padding([6, 12])
             .style(ds::secondary_button)
             .on_press(Message::RemoveLabel(issue.id.clone(), lbl.clone())),
         );
     }
+
+    let emoji_presets = row![
+        text("Quick tags:").size(12).color(c.text_muted),
+        button(text("🐛 bug").size(12))
+            .padding([6, 11])
+            .style(ds::secondary_button)
+            .on_press(Message::AddPresetLabel(issue.id.clone(), "🐛 bug")),
+        button(text("🚀 feat").size(12))
+            .padding([6, 11])
+            .style(ds::secondary_button)
+            .on_press(Message::AddPresetLabel(issue.id.clone(), "🚀 feat")),
+        button(text("🎨 ui").size(12))
+            .padding([6, 11])
+            .style(ds::secondary_button)
+            .on_press(Message::AddPresetLabel(issue.id.clone(), "🎨 ui")),
+        button(text("⚡ perf").size(12))
+            .padding([6, 11])
+            .style(ds::secondary_button)
+            .on_press(Message::AddPresetLabel(issue.id.clone(), "⚡ perf")),
+        button(text("🔒 security").size(12))
+            .padding([6, 11])
+            .style(ds::secondary_button)
+            .on_press(Message::AddPresetLabel(issue.id.clone(), "🔒 security")),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
 
     let labels_section = column![
         text("Labels")
@@ -287,21 +313,22 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
             .font(bold_font())
             .color(c.text_primary),
         labels_row,
+        emoji_presets,
         row![
-            text_input("Add label (e.g. api, bug, ux)...", &app.new_label_input)
+            text_input("Custom tag with emoji (e.g. 🔥 hotfix)...", &app.new_label_input)
                 .on_input(Message::NewLabelChanged)
-                .padding([7, 10])
-                .size(12)
+                .padding([10, 14])
+                .size(13)
                 .style(ds::input_style),
             button(text("Add").size(12).font(bold_font()))
-                .padding([7, 14])
+                .padding([10, 16])
                 .style(ds::secondary_button)
                 .on_press(Message::AddLabel(issue.id.clone())),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
     ]
-    .spacing(8);
+    .spacing(10);
 
     let mut comments_col = column![
         text(format!("Comments ({})", app.issue_comments.len()))
@@ -401,13 +428,20 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
             ),
             prop_row("Agent", issue.agent.as_deref().unwrap_or("Unassigned"), c.text_primary, c.text_muted, false),
             container(
-                button(text("Delete issue").size(12).color(c.danger))
-                    .padding([8, 14])
-                    .width(Length::Fill)
-                    .style(ds::secondary_button)
-                    .on_press(Message::DeleteIssue(issue.id.clone()))
+                button(
+                    row![
+                        icons::icon(icons::TRASH, 14.0, c.danger),
+                        text("Delete issue").size(13).font(bold_font()),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center)
+                )
+                .padding([10, 16])
+                .width(Length::Fill)
+                .style(ds::danger_button)
+                .on_press(Message::DeleteIssue(issue.id.clone()))
             )
-            .padding([12, 0]),
+            .padding([14, 0]),
         ]
         .spacing(6),
     )

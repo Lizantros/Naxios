@@ -784,42 +784,60 @@ pub fn link_lime_button(theme: &Theme, status: button::Status) -> button::Style 
     }
 }
 
+pub fn danger_button(theme: &Theme, status: button::Status) -> button::Style {
+    let dark = is_dark(theme);
+    let bg = match status {
+        button::Status::Hovered => rgba(0xE11D48, if dark { 0.24 } else { 0.16 }),
+        button::Status::Pressed => rgba(0xE11D48, if dark { 0.32 } else { 0.22 }),
+        _ => rgba(0xE11D48, if dark { 0.14 } else { 0.09 }),
+    };
+    button::Style {
+        background: Some(Background::Color(bg)),
+        text_color: if dark { hex(0xFDA4AF) } else { hex(0xBE123C) },
+        border: Border {
+            radius: 8.0.into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
 pub fn input_style(theme: &Theme, status: text_input::Status) -> text_input::Style {
     if is_dark(theme) {
-        let border_color = match status {
-            text_input::Status::Focused => rgba(0xFFFFFF, 0.55),
-            text_input::Status::Hovered => rgba(0xFFFFFF, 0.30),
-            _ => rgba(0xFFFFFF, 0.16),
+        let (bg, border_color, width) = match status {
+            text_input::Status::Focused => (rgba(0xFFFFFF, 0.07), hex(0xFFFFFF), 1.5),
+            text_input::Status::Hovered => (rgba(0xFFFFFF, 0.05), rgba(0xFFFFFF, 0.45), 1.2),
+            _ => (rgba(0xFFFFFF, 0.03), rgba(0xFFFFFF, 0.24), 1.2),
         };
         text_input::Style {
-            background: Background::Color(rgba(0x0D0F1C, 0.55)),
+            background: Background::Color(bg),
             border: Border {
                 color: border_color,
-                width: 1.0,
-                radius: 12.0.into(),
+                width,
+                radius: 10.0.into(),
             },
-            icon: hex(0x8D94B0),
+            icon: hex(0xA6AEC8),
             placeholder: hex(0x8D94B0),
             value: hex(0xF4F5FA),
-            selection: rgba(0xFFFFFF, 0.22),
+            selection: rgba(0x9A8CFF, 0.35),
         }
     } else {
-        let border_color = match status {
-            text_input::Status::Focused => hex(0x1E2238),
-            text_input::Status::Hovered => rgba(0x181B2C, 0.30),
-            _ => rgba(0x181B2C, 0.16),
+        let (bg, border_color, width) = match status {
+            text_input::Status::Focused => (rgba(0xFFFFFF, 0.36), hex(0x1E2238), 1.6),
+            text_input::Status::Hovered => (rgba(0xFFFFFF, 0.26), rgba(0x181B2C, 0.42), 1.3),
+            _ => (rgba(0xFFFFFF, 0.16), rgba(0x181B2C, 0.24), 1.2),
         };
         text_input::Style {
-            background: Background::Color(rgba(0xFFFFFF, 0.78)),
+            background: Background::Color(bg),
             border: Border {
                 color: border_color,
-                width: 1.0,
-                radius: 12.0.into(),
+                width,
+                radius: 10.0.into(),
             },
-            icon: hex(0x5E6480),
+            icon: hex(0x4B506B),
             placeholder: hex(0x5E6480),
             value: hex(0x181B2C),
-            selection: rgba(0x1E2238, 0.16),
+            selection: rgba(0x1E2238, 0.18),
         }
     }
 }
