@@ -173,6 +173,7 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark)
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
     localStorage.setItem('naxios_theme', dark ? 'dark' : 'light')
   }, [dark])
 
