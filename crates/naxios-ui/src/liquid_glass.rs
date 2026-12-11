@@ -570,20 +570,20 @@ fn bevel_height(dist: f32, bevel: f32) -> f32 {
     return sqrt(max((2.0 - x) * x, 0.0));
 }
 
-// Luminous environment behind the glass (refracted through the bezel lens)
+// Neutral crystal / smoked obsidian glass environment (zero weird purple tint in dark mode!)
 fn sample_backdrop(uv: vec2<f32>, dark: f32, t: f32) -> vec3<f32> {
-    let p1 = vec2<f32>(0.18 + 0.06 * sin(t * 0.4), 0.16 + 0.05 * cos(t * 0.35));
-    let p2 = vec2<f32>(0.84 + 0.06 * cos(t * 0.32), 0.80 + 0.06 * sin(t * 0.45));
-    let g1 = exp(-dot(uv - p1, uv - p1) * 4.2);
-    let g2 = exp(-dot(uv - p2, uv - p2) * 3.6);
+    let p1 = vec2<f32>(0.22 + 0.05 * sin(t * 0.35), 0.16 + 0.04 * cos(t * 0.30));
+    let p2 = vec2<f32>(0.80 + 0.05 * cos(t * 0.28), 0.82 + 0.05 * sin(t * 0.38));
+    let g1 = exp(-dot(uv - p1, uv - p1) * 4.5);
+    let g2 = exp(-dot(uv - p2, uv - p2) * 4.0);
 
-    // Light Aurora glass backdrop
-    let l_base = mix(vec3<f32>(0.86, 0.88, 0.98), vec3<f32>(0.96, 0.90, 0.97), uv.x * 0.6 + uv.y * 0.4);
-    let light_c = l_base + vec3<f32>(0.10, 0.14, 0.22) * g1 + vec3<f32>(0.16, 0.09, 0.16) * g2;
+    // Light Mode: clean neutral frosted crystal with soft alabaster sheen
+    let l_base = mix(vec3<f32>(0.92, 0.93, 0.97), vec3<f32>(0.97, 0.95, 0.98), uv.x * 0.55 + uv.y * 0.45);
+    let light_c = l_base + vec3<f32>(0.05, 0.05, 0.06) * g1 + vec3<f32>(0.04, 0.04, 0.05) * g2;
 
-    // Dark Obsidian glass backdrop
-    let d_base = mix(vec3<f32>(0.08, 0.10, 0.17), vec3<f32>(0.14, 0.12, 0.24), uv.x * 0.55 + uv.y * 0.45);
-    let dark_c = d_base + vec3<f32>(0.08, 0.20, 0.36) * g1 + vec3<f32>(0.22, 0.10, 0.36) * g2;
+    // Dark Mode: pure neutral smoked obsidian graphite (NO purple/violet cast!)
+    let d_base = mix(vec3<f32>(0.10, 0.11, 0.14), vec3<f32>(0.14, 0.15, 0.19), uv.x * 0.5 + uv.y * 0.5);
+    let dark_c = d_base + vec3<f32>(0.07, 0.08, 0.10) * g1 + vec3<f32>(0.05, 0.06, 0.08) * g2;
 
     return mix(light_c, dark_c, dark);
 }
@@ -672,13 +672,13 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         let aimed = facing * facing * 0.95 + away * away * 0.55;
         let rim_dir = mix(studio, aimed, U.cursor_active * 0.55);
 
-        let rim_color = mix(vec3<f32>(1.0, 1.0, 1.0), vec3<f32>(0.78, 0.90, 1.0), U.dark);
-        let rim_alpha = clamp((rim_line * (0.35 + 0.65 * rim_dir) + fresnel * 0.45) * mix(0.92, 0.72, U.dark), 0.0, 0.96);
+        let rim_color = mix(vec3<f32>(1.0, 1.0, 1.0), vec3<f32>(0.92, 0.94, 0.98), U.dark);
+        let rim_alpha = clamp((rim_line * (0.35 + 0.65 * rim_dir) + fresnel * 0.45) * mix(0.92, 0.68, U.dark), 0.0, 0.96);
         glass = mix(glass, rim_color, rim_alpha);
 
-        // Subtle warm caustic opposite the cursor / light source
-        let caustic = away * away * (1.0 - x) * mix(0.08, 0.12, U.dark);
-        glass += vec3<f32>(0.65, 0.78, 1.0) * caustic;
+        // Subtle neutral crystal caustic opposite the cursor / light source
+        let caustic = away * away * (1.0 - x) * mix(0.06, 0.08, U.dark);
+        glass += vec3<f32>(0.88, 0.91, 0.96) * caustic;
 
         let final_a = clamp(U.tint_alpha + rim_alpha * 0.30 + (1.0 - x) * 0.08, 0.0, 0.97) * mask;
         out_col = vec4<f32>(clamp(glass, vec3<f32>(0.0), vec3<f32>(1.0)) * final_a, final_a)

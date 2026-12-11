@@ -678,7 +678,7 @@ pub fn card_button(theme: &Theme, status: button::Status) -> button::Style {
             background: Some(Background::Color(bg)),
             text_color: hex(0x181B2C),
             border: Border {
-                radius: 10.0.into(),
+                radius: 999.0.into(),
                 ..Default::default()
             },
             shadow: Shadow {
