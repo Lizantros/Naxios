@@ -315,6 +315,36 @@ impl GitService {
             .collect()
     }
 
+    /// Demo commits for initial preview when no local repository is attached.
+    pub fn demo_commits() -> Vec<CommitEntry> {
+        vec![
+            CommitEntry {
+                hash: "917136c".into(),
+                subject: "feat(design,ui): Spatial Liquid Glass redesign & i18n".into(),
+                author: "Lizantros".into(),
+                relative_time: "12 minutes ago".into(),
+            },
+            CommitEntry {
+                hash: "32ecbef".into(),
+                subject: "feat(git,ui): add live file watcher, branches, and PRs".into(),
+                author: "Lizantros".into(),
+                relative_time: "28 minutes ago".into(),
+            },
+            CommitEntry {
+                hash: "f5f6503".into(),
+                subject: "feat(ui): inline issue editing, filters, and Focus Mode".into(),
+                author: "Lizantros".into(),
+                relative_time: "42 minutes ago".into(),
+            },
+            CommitEntry {
+                hash: "6920c53".into(),
+                subject: "feat(design): custom Naxios SVG logo and Lucide icons".into(),
+                author: "Lizantros".into(),
+                relative_time: "1 hour ago".into(),
+            },
+        ]
+    }
+
     /// Demo status matching Figma screens 01 & 03 when no dirty files exist in a demo project.
     pub fn demo_status() -> (RepoStatus, FileDiff) {
         let files = vec![

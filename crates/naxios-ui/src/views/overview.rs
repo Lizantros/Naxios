@@ -1,16 +1,16 @@
 use iced::widget::{button, column, container, horizontal_space, row, text, vertical_space};
 use iced::{Alignment, Element, Font, Length};
 use naxios_core::{IssueStatus, Strings};
-use naxios_design::{self as ds, icons, palette};
+use naxios_design::{self as ds, icons};
 use naxios_git::FileChangeKind;
 
 use crate::{bold_font, Message, NaxiosApp, ProjectTab, SidebarRoute};
 
-/// Airy Spatial Liquid Glass Overview matching the reference aesthetic:
-/// - Left: Hero frosted circular Sprint Progress Medallion + calm editorial summary
-/// - Right: 2×2 Frosted Glass Bento Grid (Sprint Progress, Active Issues, Working Tree, Local MCP)
-/// - Bottom: Calm hint + Luminous white pill CTA
+/// Balanced, high-contrast Spatial Liquid Glass Overview (8px grid):
+/// - Left (5/12): Hero frosted circular Sprint Progress Medallion + centered calm summary
+/// - Right (7/12): Perfectly aligned 2×2 Frosted Glass Bento Grid (identical 200px height)
 pub fn view_overview<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message> {
+    let c = app.colors();
     let sprint = app.active_sprint();
     let sprint_name = sprint.map(|sp| sp.name.as_str()).unwrap_or("Sprint 03");
     let sprint_dates = sprint.map(|sp| sp.date_range.as_str()).unwrap_or("7–18 Dec");
@@ -42,58 +42,61 @@ pub fn view_overview<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message
     let medallion_inner = container(
         column![
             text(format!("{pct}%"))
-                .size(56)
-                .color(palette::TEXT_PRIMARY),
+                .size(54)
+                .font(bold_font())
+                .color(c.text_primary),
             text(s.sprint_health)
                 .size(13)
-                .color(palette::TEXT_SECONDARY),
+                .font(bold_font())
+                .color(c.text_secondary),
             text(format!("{done_issues} / {total_issues} {}", s.issues_done_suffix))
-                .size(11)
-                .color(palette::TEXT_MUTED),
+                .size(12)
+                .color(c.text_muted),
         ]
         .spacing(4)
         .align_x(Alignment::Center),
     )
-    .width(214)
-    .height(214)
+    .width(208)
+    .height(208)
     .align_x(Alignment::Center)
     .align_y(Alignment::Center)
     .style(ds::hero_medallion_inner_style);
 
     let medallion_outer = container(medallion_inner)
-        .width(276)
-        .height(276)
+        .width(264)
+        .height(264)
         .align_x(Alignment::Center)
         .align_y(Alignment::Center)
         .style(ds::hero_medallion_outer_style);
 
     let left_hero = column![
-        vertical_space().height(16),
         container(medallion_outer)
             .width(Length::Fill)
             .align_x(Alignment::Center),
-        vertical_space().height(28),
+        vertical_space().height(24),
         column![
             text(format!("{sprint_name} · {sprint_dates}"))
                 .size(12)
-                .color(palette::TEXT_MUTED),
+                .font(Font::MONOSPACE)
+                .color(c.text_muted),
             text(s.calm_summary_ok)
-                .size(22)
-                .color(palette::TEXT_PRIMARY),
+                .size(20)
+                .font(bold_font())
+                .color(c.text_primary),
             text(s.calm_summary_hint)
                 .size(13)
-                .color(palette::TEXT_SECONDARY),
+                .color(c.text_secondary),
         ]
         .spacing(8)
-        .padding([0, 12]),
+        .padding([0, 8]),
     ]
     .width(Length::FillPortion(5));
 
-    // ---- Right Column: 2×2 Airy Frosted Glass Bento Grid ----
+    // ---- Right Column: Perfectly Aligned 2×2 Frosted Glass Bento Grid ----
 
     // Card 1: Sprint Progress
     let segment_count = total_issues.max(1);
-    let mut progress_segments = row![].spacing(5).width(Length::Fill);
+    let mut progress_segments = row![].spacing(4).width(Length::Fill);
     for idx in 0..segment_count {
         progress_segments = progress_segments.push(
             container(horizontal_space())
@@ -110,21 +113,32 @@ pub fn view_overview<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message
     let card_sprint = container(
         column![
             row![
-                text(s.sprint_health).size(13).color(palette::TEXT_SECONDARY),
+                text(s.sprint_health)
+                    .size(13)
+                    .font(bold_font())
+                    .color(c.text_secondary),
                 horizontal_space(),
-                text(sprint_dates).size(11).color(palette::TEXT_MUTED),
-            ],
-            text(format!("{remaining_hours} h"))
-                .size(34)
-                .color(palette::TEXT_PRIMARY),
-            text(s.remaining).size(12).color(palette::TEXT_MUTED),
-            vertical_space().height(12),
+                text(sprint_dates).size(11).color(c.text_muted),
+            ]
+            .align_y(Alignment::Center),
+            row![
+                text(format!("{remaining_hours} h"))
+                    .size(32)
+                    .font(bold_font())
+                    .color(c.text_primary),
+                text(s.remaining).size(13).color(c.text_muted),
+            ]
+            .spacing(8)
+            .align_y(Alignment::End),
             progress_segments,
-            vertical_space().height(8),
+            vertical_space(),
             button(
                 row![
-                    text(s.open_board).size(12).color(palette::TEXT_PRIMARY),
-                    icons::icon(icons::ARROW_RIGHT, 13.0, palette::TEXT_PRIMARY),
+                    text(s.open_board)
+                        .size(12)
+                        .font(bold_font())
+                        .color(c.text_primary),
+                    icons::icon(icons::ARROW_RIGHT, 13.0, c.text_primary),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center)
@@ -133,15 +147,15 @@ pub fn view_overview<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message
             .style(ds::plain_button)
             .on_press(Message::SelectProjectTab(ProjectTab::Board)),
         ]
-        .spacing(6),
+        .spacing(10),
     )
-    .padding(24)
+    .padding(22)
     .width(Length::FillPortion(1))
-    .height(210)
+    .height(204)
     .style(ds::card_style);
 
     // Card 2: Active Issues
-    let mut active_list = column![].spacing(6);
+    let mut active_list = column![].spacing(4);
     for issue in in_progress.iter().take(2) {
         active_list = active_list.push(
             button(
@@ -149,10 +163,10 @@ pub fn view_overview<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message
                     text(&issue.id)
                         .size(11)
                         .font(Font::MONOSPACE)
-                        .color(palette::TEXT_MUTED),
-                    text(&issue.title).size(13).color(palette::TEXT_PRIMARY),
+                        .color(c.text_muted),
+                    text(&issue.title).size(13).color(c.text_primary),
                     horizontal_space(),
-                    icons::icon(icons::CHEVRON_RIGHT, 13.0, palette::TEXT_MUTED),
+                    icons::icon(icons::CHEVRON_RIGHT, 13.0, c.text_muted),
                 ]
                 .spacing(8)
                 .align_y(Alignment::Center),
@@ -166,27 +180,49 @@ pub fn view_overview<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message
 
     let card_issues = container(
         column![
-            text(s.active_issues).size(13).color(palette::TEXT_SECONDARY),
-            text(format!("{}", in_progress.len()))
-                .size(34)
-                .color(palette::TEXT_PRIMARY),
-            vertical_space().height(6),
+            row![
+                text(s.active_issues)
+                    .size(13)
+                    .font(bold_font())
+                    .color(c.text_secondary),
+                horizontal_space(),
+                text(format!("{}", in_progress.len()))
+                    .size(13)
+                    .font(Font::MONOSPACE)
+                    .color(c.text_muted),
+            ]
+            .align_y(Alignment::Center),
             active_list,
+            vertical_space(),
+            button(
+                row![
+                    text(s.all_issues)
+                        .size(12)
+                        .font(bold_font())
+                        .color(c.text_primary),
+                    icons::icon(icons::ARROW_RIGHT, 13.0, c.text_primary),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center)
+            )
+            .padding([4, 0])
+            .style(ds::plain_button)
+            .on_press(Message::SelectProjectTab(ProjectTab::Issues)),
         ]
-        .spacing(6),
+        .spacing(10),
     )
-    .padding(24)
+    .padding(22)
     .width(Length::FillPortion(1))
-    .height(210)
+    .height(204)
     .style(ds::card_style);
 
     // Card 3: Working Tree (Git)
     let mut git_preview = column![].spacing(4);
     for f in app.repo_status.files.iter().take(2) {
         let code_color = match f.kind {
-            FileChangeKind::Added | FileChangeKind::Untracked => palette::SUCCESS,
-            FileChangeKind::Deleted => palette::DANGER,
-            _ => palette::WARNING,
+            FileChangeKind::Added | FileChangeKind::Untracked => c.success,
+            FileChangeKind::Deleted => c.danger,
+            _ => c.warning,
         };
         git_preview = git_preview.push(
             row![
@@ -197,7 +233,7 @@ pub fn view_overview<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message
                 text(&f.file_name)
                     .size(12)
                     .font(Font::MONOSPACE)
-                    .color(palette::TEXT_SECONDARY),
+                    .color(c.text_primary),
             ]
             .spacing(8),
         );
@@ -206,25 +242,32 @@ pub fn view_overview<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message
     let card_git = container(
         column![
             row![
-                text(s.working_tree).size(13).color(palette::TEXT_SECONDARY),
+                text(s.working_tree)
+                    .size(13)
+                    .font(bold_font())
+                    .color(c.text_secondary),
                 horizontal_space(),
-                icons::icon(icons::GIT_BRANCH, 13.0, palette::TEXT_MUTED),
+                icons::icon(icons::GIT_BRANCH, 12.0, c.text_muted),
                 text(&app.repo_status.branch)
                     .size(11)
                     .font(Font::MONOSPACE)
-                    .color(palette::TEXT_MUTED),
+                    .color(c.text_muted),
             ]
             .spacing(5)
             .align_y(Alignment::Center),
             text(format!("{}", app.repo_status.files.len()))
-                .size(34)
-                .color(palette::TEXT_PRIMARY),
+                .size(28)
+                .font(bold_font())
+                .color(c.text_primary),
             git_preview,
             vertical_space(),
             button(
                 row![
-                    text(s.open_git).size(12).color(palette::TEXT_PRIMARY),
-                    icons::icon(icons::ARROW_RIGHT, 13.0, palette::TEXT_PRIMARY),
+                    text(s.open_git)
+                        .size(12)
+                        .font(bold_font())
+                        .color(c.text_primary),
+                    icons::icon(icons::ARROW_RIGHT, 13.0, c.text_primary),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center)
@@ -233,11 +276,11 @@ pub fn view_overview<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message
             .style(ds::plain_button)
             .on_press(Message::SelectProjectTab(ProjectTab::Git)),
         ]
-        .spacing(6),
+        .spacing(8),
     )
-    .padding(24)
+    .padding(22)
     .width(Length::FillPortion(1))
-    .height(210)
+    .height(204)
     .style(ds::card_style);
 
     // Card 4: Local MCP Status
@@ -250,34 +293,41 @@ pub fn view_overview<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message
     let card_mcp = container(
         column![
             row![
-                text(s.local_mcp).size(13).color(palette::TEXT_SECONDARY),
+                text(s.local_mcp)
+                    .size(13)
+                    .font(bold_font())
+                    .color(c.text_secondary),
                 horizontal_space(),
-                text("●").size(9).color(palette::SUCCESS),
-                text(s.server_online).size(12).color(palette::SUCCESS),
+                text("●").size(9).color(c.success),
+                text(s.server_online)
+                    .size(12)
+                    .font(bold_font())
+                    .color(c.success),
             ]
             .spacing(6)
             .align_y(Alignment::Center),
             text(format!("{} {}", app.mcp_clients.len(), s.connected_clients))
                 .size(18)
-                .color(palette::TEXT_PRIMARY),
+                .font(bold_font())
+                .color(c.text_primary),
             text(format!("{pending_count} {}", s.approval_pending))
                 .size(12)
                 .color(if pending_count > 0 {
-                    palette::WARNING
+                    c.warning
                 } else {
-                    palette::TEXT_MUTED
+                    c.text_muted
                 }),
             vertical_space(),
             button(text(s.open_mcp).size(12).font(bold_font()))
-                .padding([9, 18])
+                .padding([8, 18])
                 .style(ds::primary_button)
                 .on_press(Message::SelectRoute(SidebarRoute::McpAgents)),
         ]
         .spacing(8),
     )
-    .padding(24)
+    .padding(22)
     .width(Length::FillPortion(1))
-    .height(210)
+    .height(204)
     .style(ds::card_style);
 
     let bento_grid = column![
@@ -285,36 +335,35 @@ pub fn view_overview<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message
         row![card_git, card_mcp].spacing(20),
     ]
     .spacing(20)
-    .width(Length::FillPortion(6));
+    .width(Length::FillPortion(7));
 
-    // Bottom luminous CTA bar (matching the bottom bar in reference image)
     let bottom_bar = row![
         horizontal_space(),
         button(text(s.new_issue).size(13).font(bold_font()))
-            .padding([11, 24])
+            .padding([10, 22])
             .style(ds::primary_button)
             .on_press(Message::OpenNewIssue(IssueStatus::Backlog)),
     ]
-    .padding([8, 4])
     .align_y(Alignment::Center);
 
     column![
         row![left_hero, bento_grid]
-            .spacing(36)
+            .spacing(32)
             .align_y(Alignment::Center),
         bottom_bar,
     ]
     .spacing(24)
-    .padding([12, 0])
+    .padding([16, 0])
     .into()
 }
 
 pub fn status_indicator(status: IssueStatus) -> (&'static str, iced::Color) {
+    let c = ds::Colors::aurora();
     match status {
-        IssueStatus::Backlog => ("•", palette::TEXT_MUTED),
-        IssueStatus::Todo => ("•", palette::TEXT_SECONDARY),
-        IssueStatus::InProgress => ("○", palette::INFO_PURPLE),
-        IssueStatus::InReview => ("•", palette::INFO_BLUE),
-        IssueStatus::Done => ("✓", palette::SUCCESS),
+        IssueStatus::Backlog => ("•", c.text_muted),
+        IssueStatus::Todo => ("•", c.text_secondary),
+        IssueStatus::InProgress => ("○", c.info_purple),
+        IssueStatus::InReview => ("•", c.info_blue),
+        IssueStatus::Done => ("✓", c.success),
     }
 }
