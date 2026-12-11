@@ -368,8 +368,17 @@ export default function App() {
   const btnSurface = dark ? 'bg-[#1c1f2e] text-slate-100' : ''
   const btnSurfaceMat = dark ? ('tinted' as const) : ('clear' as const)
   const inputDarkProps = dark
-    ? { material: 'tinted' as const, className: 'w-full bg-[#1c1f2e] text-slate-100', inputClassName: 'text-slate-100 placeholder:text-slate-400' }
-    : { material: 'clear' as const, className: 'w-full' }
+    ? {
+        material: 'tinted' as const,
+        optics: { shadow: 0 },
+        className: 'w-full shadow-none! bg-[#1c1f2e] text-slate-100',
+        inputClassName: 'text-slate-100 placeholder:text-slate-400',
+      }
+    : {
+        material: 'clear' as const,
+        optics: { shadow: 0 },
+        className: 'w-full shadow-none!',
+      }
 
   // Distraction-free Focus Mode
   if (focusMode && selectedIssue) {
@@ -719,6 +728,8 @@ export default function App() {
                       <GlassButton
                         key={lbl}
                         size="sm"
+                        material={btnSurfaceMat}
+                        className={btnSurface}
                         onClick={() =>
                           void api.removeLabel(selectedIssue.id, lbl).then(setSnap)
                         }
@@ -735,6 +746,8 @@ export default function App() {
                       <GlassButton
                         key={tag}
                         size="sm"
+                        material={btnSurfaceMat}
+                        className={btnSurface}
                         onClick={() => void api.addLabel(selectedIssue.id, tag).then(setSnap)}
                       >
                         <TagIcon label={tag} />
@@ -1901,6 +1914,8 @@ export default function App() {
             <div className="grid grid-cols-12 gap-5">
               <div className="col-span-4 flex flex-col gap-3">
                 <GlassButton
+                  material="tinted"
+                  className={btnPrimary}
                   onClick={() => {
                     setTourStep(0)
                     syncTourRoute(0)
@@ -2160,6 +2175,8 @@ export default function App() {
             <div className="flex justify-between pt-1">
               <GlassButton
                 size="sm"
+                material={btnSurfaceMat}
+                className={btnSurface}
                 onClick={() => {
                   const prev = Math.max(0, tourStep - 1)
                   setTourStep(prev)
