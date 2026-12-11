@@ -302,7 +302,7 @@ pub fn view_overview<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message
                     .font(bold_font())
                     .color(c.text_secondary),
                 horizontal_space(),
-                text("●").size(9).color(c.success),
+                icons::icon(icons::DOT, 8.0, c.success),
                 text(s.server_online)
                     .size(12)
                     .font(bold_font())
@@ -361,12 +361,14 @@ pub fn view_overview<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message
     .into()
 }
 
-pub fn status_indicator(status: IssueStatus, c: ds::Colors) -> (&'static str, iced::Color) {
-    match status {
-        IssueStatus::Backlog => ("•", c.text_muted),
-        IssueStatus::Todo => ("•", c.text_secondary),
-        IssueStatus::InProgress => ("○", c.info_purple),
-        IssueStatus::InReview => ("•", c.info_blue),
-        IssueStatus::Done => ("✓", c.success),
-    }
+/// Renders a real crisp Lucide SVG icon for every issue status (never relies on system font glyphs).
+pub fn status_icon<'a>(status: IssueStatus, c: ds::Colors) -> Element<'a, Message> {
+    let (svg, color) = match status {
+        IssueStatus::Backlog => (icons::CIRCLE_DASHED, c.text_muted),
+        IssueStatus::Todo => (icons::CIRCLE, c.text_secondary),
+        IssueStatus::InProgress => (icons::CIRCLE_DOT, c.info_purple),
+        IssueStatus::InReview => (icons::EYE, c.info_blue),
+        IssueStatus::Done => (icons::CHECK_CIRCLE, c.success),
+    };
+    icons::icon(svg, 14.0, color).into()
 }

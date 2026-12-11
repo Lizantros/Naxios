@@ -247,6 +247,8 @@ pub enum Message {
 
     // New project modal
     OpenNewProject,
+    DeleteProject(String),
+    DismissToasts,
     NewProjectNameChanged(String),
     NewProjectKeyChanged(String),
     NewProjectRepoChanged(String),
@@ -494,21 +496,18 @@ impl NaxiosApp {
         ds::Colors::for_mode(self.dark_glass)
     }
 
+    /// Strictly returns ONLY the active project's own Git repo path (never falls back to another project's path).
     fn active_repo_path(&self) -> Option<PathBuf> {
         let p = self
             .active_project()
             .and_then(|proj| proj.repo_path.as_deref())
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(self.repo_path_input.trim());
-        if p.is_empty() {
-            None
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())?;
+        let pb = PathBuf::from(p);
+        if GitService::is_git_repo(&pb) {
+            Some(pb)
         } else {
-            let pb = PathBuf::from(p);
-            if GitService::is_git_repo(&pb) {
-                Some(pb)
-            } else {
-                None
-            }
+            None
         }
     }
 
@@ -634,6 +633,14 @@ impl NaxiosApp {
                 self.route = SidebarRoute::ProjectDetail;
                 self.selected_issue_id = None;
                 self.project_menu_open = false;
+                self.sync_toast = None;
+                self.git_toast = None;
+                self.watcher = None;
+                self.repo_path_input = self
+                    .active_project()
+                    .and_then(|p| p.repo_path.clone())
+                    .unwrap_or_default();
+                self.refresh_real_git();
                 self.anim_t = 0.0;
                 self.reload_project_data();
             }
@@ -1032,7 +1039,31 @@ impl NaxiosApp {
                 self.new_project_key.clear();
                 self.new_project_repo.clear();
                 self.new_project_open = true;
+                self.project_menu_open = false;
                 self.command_palette_open = false;
+            }
+            Message::DeleteProject(id) => {
+                if self.projects.len() > 1 && self.storage.delete_project(&id).is_ok() {
+                    self.projects = self.storage.list_projects(None).unwrap_or_default();
+                    if self.active_project_id == id {
+                        if let Some(first) = self.projects.first() {
+                            self.active_project_id = first.id.clone();
+                        }
+                    }
+                    self.watcher = None;
+                    self.sync_toast = None;
+                    self.git_toast = None;
+                    self.repo_path_input = self
+                        .active_project()
+                        .and_then(|p| p.repo_path.clone())
+                        .unwrap_or_default();
+                    self.refresh_real_git();
+                    self.reload_project_data();
+                }
+            }
+            Message::DismissToasts => {
+                self.sync_toast = None;
+                self.git_toast = None;
             }
             Message::NewProjectNameChanged(v) => self.new_project_name = v,
             Message::NewProjectKeyChanged(v) => self.new_project_key = v,
@@ -1074,10 +1105,11 @@ impl NaxiosApp {
                     if self.storage.upsert_project(&project).is_ok() {
                         self.projects = self.storage.list_projects(None).unwrap_or_default();
                         self.active_project_id = id;
-                        if let Some(rp) = repo_path {
-                            self.repo_path_input = rp;
-                            self.refresh_real_git();
-                        }
+                        self.watcher = None;
+                        self.sync_toast = None;
+                        self.git_toast = None;
+                        self.repo_path_input = repo_path.unwrap_or_default();
+                        self.refresh_real_git();
                         self.new_project_open = false;
                         self.route = SidebarRoute::ProjectDetail;
                         self.project_tab = ProjectTab::Overview;
@@ -1869,7 +1901,7 @@ impl NaxiosApp {
                             .color(c.text_primary),
                         horizontal_space(),
                         if is_active {
-                            Element::from(text("●").size(9).color(c.success))
+                            Element::from(icons::icon(icons::DOT, 8.0, c.success))
                         } else {
                             Element::from(horizontal_space().width(0))
                         },
@@ -2251,7 +2283,7 @@ impl NaxiosApp {
                         .font(bold_font())
                         .color(c.text_primary),
                     horizontal_space(),
-                    button(text("✕").size(13).color(c.text_muted))
+                    button(icons::icon(icons::CLOSE, 14.0, c.text_muted))
                         .padding([4, 8])
                         .style(ds::ghost_button)
                         .on_press(Message::CloseModals),
@@ -2327,7 +2359,7 @@ impl NaxiosApp {
                         .font(bold_font())
                         .color(c.text_primary),
                     horizontal_space(),
-                    button(text("✕").size(13).color(c.text_muted))
+                    button(icons::icon(icons::CLOSE, 14.0, c.text_muted))
                         .padding([4, 8])
                         .style(ds::ghost_button)
                         .on_press(Message::CloseModals),

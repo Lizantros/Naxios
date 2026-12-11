@@ -1,7 +1,7 @@
 use iced::widget::{button, column, container, horizontal_space, row, text};
 use iced::{Alignment, Element, Font, Length};
 use naxios_core::{ApprovalStatus, AuditResult, Capability, PermissionLevel};
-use naxios_design as ds;
+use naxios_design::{self as ds, icons};
 
 use crate::{bold_font, Message, NaxiosApp};
 
@@ -40,7 +40,7 @@ pub fn view_mcp_agents(app: &NaxiosApp) -> Element<'_, Message> {
         row![
             column![
                 row![
-                    text("●").size(10).color(c.success),
+                    icons::icon(icons::DOT, 9.0, c.success),
                     text("Server online")
                         .size(14)
                         .font(bold_font())
@@ -169,7 +169,7 @@ pub fn view_mcp_agents(app: &NaxiosApp) -> Element<'_, Message> {
                     ]
                     .spacing(2),
                     horizontal_space(),
-                    text("●").size(8).color(c.success),
+                    icons::icon(icons::DOT, 8.0, c.success),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center),

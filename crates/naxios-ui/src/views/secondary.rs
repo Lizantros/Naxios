@@ -76,13 +76,23 @@ pub fn view_projects_directory(app: &NaxiosApp) -> Element<'_, Message> {
                             .size(12)
                             .font(Font::MONOSPACE)
                             .color(c.text_secondary),
-                        text(proj.repo_path.as_deref().unwrap_or("Local workspace"))
+                        text(proj.repo_path.as_deref().unwrap_or("Local only (no Git repo)"))
                             .size(11)
                             .font(Font::MONOSPACE)
                             .color(c.text_muted),
                     ]
                     .spacing(3)
                     .align_x(Alignment::End),
+                    if app.projects.len() > 1 {
+                        Element::from(
+                            button(icons::icon(icons::TRASH, 14.0, c.danger))
+                                .padding([6, 8])
+                                .style(ds::danger_button)
+                                .on_press(Message::DeleteProject(proj.id.clone())),
+                        )
+                    } else {
+                        Element::from(horizontal_space().width(0))
+                    },
                 ]
                 .spacing(14)
                 .align_y(Alignment::Center),

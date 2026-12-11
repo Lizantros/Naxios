@@ -4,7 +4,7 @@ use naxios_core::IssueStatus;
 use naxios_design::{self as ds, icons};
 
 use crate::views::board::priority_color;
-use crate::views::overview::status_indicator;
+use crate::views::overview::status_icon;
 use crate::{bold_font, Message, NaxiosApp, ProjectTab};
 
 pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'a, Message> {
@@ -27,7 +27,6 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
         .into();
     };
 
-    let (dot, dot_color) = status_indicator(issue.status, c);
     let prio_color = priority_color(issue.priority, c);
 
     let breadcrumb = button(
@@ -154,10 +153,12 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
                     .color(c.text_muted),
                 horizontal_space(),
                 button(
-                    text("View diff  →")
-                        .size(13)
-                        .font(bold_font())
-                        .color(c.info_purple)
+                    row![
+                        text("View diff").size(13).font(bold_font()).color(c.info_purple),
+                        icons::icon(icons::ARROW_RIGHT, 13.0, c.info_purple),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center)
                 )
                 .padding([2, 0])
                 .style(ds::link_lime_button)
@@ -229,12 +230,12 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
                     .color(c.text_primary),
                 row![
                     row![
-                        text(dot).size(12).color(dot_color),
+                        status_icon(issue.status, c),
                         text(issue.status.label())
                             .size(13)
                             .color(c.text_secondary),
                     ]
-                    .spacing(6)
+                    .spacing(8)
                     .align_y(Alignment::Center),
                     container(
                         text(format!("{} priority", issue.priority.label()))
@@ -270,7 +271,7 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
             button(
                 row![
                     text(lbl).size(12).font(bold_font()).color(c.info_purple),
-                    text("×").size(12).color(c.text_muted),
+                    icons::icon(icons::CLOSE, 11.0, c.text_muted),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
