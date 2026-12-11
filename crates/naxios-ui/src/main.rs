@@ -142,6 +142,7 @@ pub struct NaxiosApp {
     pub language: Language,
     pub focus_mode: bool,
     pub tutorial_step: Option<usize>,
+    pub guide_chapter: usize,
     pub anim_t: f32,
 
     // Filters & inline issue editing
@@ -210,6 +211,7 @@ pub enum Message {
     TutorialNext,
     TutorialPrev,
     CloseTutorial,
+    SelectGuideChapter(usize),
     ToggleFocusMode,
 
     // Filters & inline editing
@@ -371,6 +373,7 @@ impl NaxiosApp {
             language: Language::Fr,
             focus_mode: false,
             tutorial_step: None,
+            guide_chapter: 0,
             anim_t: 0.0,
             issue_search: String::new(),
             issue_priority_filter: None,
@@ -408,6 +411,7 @@ impl NaxiosApp {
     fn sync_tutorial_route(&mut self, step: usize) {
         self.focus_mode = false;
         self.editing_issue = false;
+        self.anim_t = 0.0;
         match step {
             0 => {
                 self.route = SidebarRoute::ProjectDetail;
@@ -415,11 +419,25 @@ impl NaxiosApp {
                 self.selected_issue_id = None;
             }
             1 => {
+                self.route = SidebarRoute::Projects;
+                self.selected_issue_id = None;
+            }
+            2 => {
+                self.route = SidebarRoute::ProjectDetail;
+                self.project_tab = ProjectTab::Overview;
+                self.selected_issue_id = None;
+            }
+            3 => {
+                self.route = SidebarRoute::ProjectDetail;
+                self.project_tab = ProjectTab::Sprints;
+                self.selected_issue_id = None;
+            }
+            4 => {
                 self.route = SidebarRoute::ProjectDetail;
                 self.project_tab = ProjectTab::Board;
                 self.selected_issue_id = None;
             }
-            2 => {
+            5 => {
                 self.route = SidebarRoute::ProjectDetail;
                 self.project_tab = ProjectTab::Issues;
                 let target = self
@@ -430,9 +448,26 @@ impl NaxiosApp {
                 self.issue_comments = self.storage.list_comments(&target).unwrap_or_default();
                 self.selected_issue_id = Some(target);
             }
-            3 => {
+            6 => {
+                self.route = SidebarRoute::ProjectDetail;
+                self.project_tab = ProjectTab::Issues;
+                let target = self
+                    .issues
+                    .first()
+                    .map(|i| i.id.clone())
+                    .unwrap_or_else(|| "PF-024".into());
+                self.selected_issue_id = Some(target);
+            }
+            7 => {
                 self.route = SidebarRoute::ProjectDetail;
                 self.project_tab = ProjectTab::Git;
+                self.git_sub_tab = GitSubTab::Changes;
+                self.selected_issue_id = None;
+            }
+            8 => {
+                self.route = SidebarRoute::ProjectDetail;
+                self.project_tab = ProjectTab::Git;
+                self.git_sub_tab = GitSubTab::Checks;
                 self.selected_issue_id = None;
             }
             _ => {
@@ -742,8 +777,9 @@ impl NaxiosApp {
                 self.sync_tutorial_route(0);
             }
             Message::TutorialNext => {
+                let total = tutorial_steps(self.language).len();
                 if let Some(step) = self.tutorial_step {
-                    if step + 1 >= 5 {
+                    if step + 1 >= total {
                         self.tutorial_step = None;
                         self.sync_tutorial_route(0);
                     } else {
@@ -762,6 +798,9 @@ impl NaxiosApp {
             }
             Message::CloseTutorial => {
                 self.tutorial_step = None;
+            }
+            Message::SelectGuideChapter(idx) => {
+                self.guide_chapter = idx;
             }
             Message::ToggleFocusMode => {
                 self.focus_mode = !self.focus_mode;
@@ -1676,15 +1715,18 @@ impl NaxiosApp {
 
     fn view_tutorial_modal<'a>(&'a self, step: usize, s: &Strings) -> Element<'a, Message> {
         let c = self.colors();
-        let idx = step.min(4);
-        let is_last = idx == 4;
+        let steps = tutorial_steps(self.language);
+        let total = steps.len();
+        let idx = step.min(total.saturating_sub(1));
+        let current = &steps[idx];
+        let is_last = idx + 1 == total;
 
-        let mut dots = row![].spacing(6).align_y(Alignment::Center);
-        for i in 0..5 {
+        let mut dots = row![].spacing(5).align_y(Alignment::Center);
+        for i in 0..total {
             dots = dots.push(
                 container(horizontal_space())
-                    .width(if i == idx { 22 } else { 7 })
-                    .height(7)
+                    .width(if i == idx { 20 } else { 6 })
+                    .height(6)
                     .style(if i == idx {
                         ds::segment_done_style
                     } else {
@@ -1696,8 +1738,8 @@ impl NaxiosApp {
         let modal = container(
             column![
                 row![
-                    icons::brand_logo(28.0),
-                    text(format!("{} / 5", idx + 1))
+                    icons::brand_logo(26.0),
+                    text(format!("{} / {total}", idx + 1))
                         .size(12)
                         .font(Font::MONOSPACE)
                         .color(c.text_muted),
@@ -1709,20 +1751,28 @@ impl NaxiosApp {
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center),
-                text(s.tut_step_titles[idx])
-                    .size(22)
+                text(current.title)
+                    .size(20)
                     .font(bold_font())
                     .color(c.text_primary),
-                text(s.tut_step_bodies[idx])
-                    .size(14)
+                text(current.body)
+                    .size(13)
                     .color(c.text_secondary),
+                container(
+                    text(current.tip)
+                        .size(12)
+                        .color(c.text_primary)
+                )
+                .padding([10, 14])
+                .width(Length::Fill)
+                .style(ds::elevated_box_style),
                 row![
                     dots,
                     horizontal_space(),
                     if idx > 0 {
                         Element::from(
                             button(text(s.tut_prev).size(13))
-                                .padding([9, 16])
+                                .padding([8, 16])
                                 .style(ds::secondary_button)
                                 .on_press(Message::TutorialPrev),
                         )
@@ -1734,24 +1784,24 @@ impl NaxiosApp {
                             .size(13)
                             .font(bold_font())
                     )
-                    .padding([9, 20])
+                    .padding([8, 20])
                     .style(ds::primary_button)
                     .on_press(Message::TutorialNext),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center),
             ]
-            .spacing(18),
+            .spacing(14),
         )
-        .width(540)
-        .padding(28)
+        .width(640)
+        .padding(24)
         .style(ds::glass_modal_style);
 
         // Anchor at bottom-center without a full-screen dark backdrop so the live page is clearly visible!
         container(modal)
             .width(Length::Fill)
             .height(Length::Fill)
-            .padding([24, 32])
+            .padding([20, 32])
             .align_x(Alignment::Center)
             .align_y(Alignment::End)
             .into()

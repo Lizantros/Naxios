@@ -366,61 +366,100 @@ pub fn view_docs(app: &NaxiosApp) -> Element<'_, Message> {
 
 pub fn view_guide<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message> {
     let c = app.colors();
-    let mut cards = column![
-        row![
-            column![
-                text(s.guide_title)
-                    .size(28)
-                    .font(bold_font())
-                    .color(c.text_primary),
-                text(s.guide_subtitle)
-                    .size(14)
-                    .color(c.text_secondary),
-            ]
-            .spacing(6),
-            horizontal_space(),
-            button(text(s.start_tutorial).size(13).font(bold_font()))
-                .padding([10, 22])
-                .style(ds::primary_button)
-                .on_press(Message::OpenTutorial),
-        ]
-        .align_y(Alignment::Center),
-    ]
-    .spacing(16);
+    let chapters = naxios_core::doc_chapters(app.language);
+    let active_idx = app.guide_chapter.min(chapters.len().saturating_sub(1));
+    let active_chapter = &chapters[active_idx];
 
-    let mut rows = column![].spacing(0);
-    for i in 0..5 {
-        rows = rows.push(
+    let header = row![
+        column![
+            text(s.guide_title)
+                .size(28)
+                .font(bold_font())
+                .color(c.text_primary),
+            text(s.guide_subtitle)
+                .size(14)
+                .color(c.text_secondary),
+        ]
+        .spacing(6),
+        horizontal_space(),
+        button(text(s.start_tutorial).size(13).font(bold_font()))
+            .padding([10, 20])
+            .style(ds::primary_button)
+            .on_press(Message::OpenTutorial),
+    ]
+    .align_y(Alignment::Center);
+
+    // Left chapter navigation (2-column Documentation Center)
+    let mut chapter_nav = column![].spacing(6);
+    for (i, ch) in chapters.iter().enumerate() {
+        let selected = i == active_idx;
+        chapter_nav = chapter_nav.push(
+            button(
+                column![
+                    text(ch.title)
+                        .size(13)
+                        .font(if selected { bold_font() } else { Font::DEFAULT })
+                        .color(if selected {
+                            c.text_primary
+                        } else {
+                            c.text_secondary
+                        }),
+                ]
+                .spacing(2),
+            )
+            .width(Length::Fill)
+            .padding([10, 12])
+            .style(ds::row_button(selected))
+            .on_press(Message::SelectGuideChapter(i)),
+        );
+    }
+
+    let nav_card = container(chapter_nav)
+        .padding(14)
+        .width(Length::FillPortion(3))
+        .style(ds::card_style);
+
+    // Right rich documentation reader
+    let mut article = column![
+        column![
+            text(active_chapter.title)
+                .size(22)
+                .font(bold_font())
+                .color(c.text_primary),
+            text(active_chapter.subtitle)
+                .size(13)
+                .color(c.text_muted),
+        ]
+        .spacing(4),
+    ]
+    .spacing(20);
+
+    for sec in active_chapter.sections {
+        article = article.push(
             column![
-                text(s.tut_step_titles[i])
+                text(sec.heading)
                     .size(15)
                     .font(bold_font())
                     .color(c.text_primary),
-                text(s.tut_step_bodies[i])
-                    .size(13)
-                    .color(c.text_secondary),
+                text(sec.body).size(13).color(c.text_secondary),
             ]
-            .spacing(6)
-            .padding([16, 4]),
+            .spacing(8),
         );
-        if i < 4 {
-            rows = rows.push(
-                container(horizontal_space())
-                    .height(1)
-                    .width(Length::Fill)
-                    .style(ds::divider_style),
-            );
-        }
     }
 
-    cards = cards.push(
-        container(rows)
-            .padding([8, 22])
-            .width(Length::Fill)
-            .style(ds::card_style),
-    );
+    let article_card = container(article)
+        .padding(26)
+        .width(Length::FillPortion(9))
+        .style(ds::card_style);
 
-    container(cards).padding([12, 0]).into()
+    column![
+        header,
+        row![nav_card, article_card]
+            .spacing(20)
+            .align_y(Alignment::Start),
+    ]
+    .spacing(20)
+    .into()
 }
 
 pub fn view_settings<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message> {
