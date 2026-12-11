@@ -1,0 +1,950 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use naxios_core::*;
+use naxios_git::{
+    CommitEntry, ConflictFile, ConflictResolution, FileDiff, GitService, PullRequestSummary,
+    RepoStatus,
+};
+use naxios_storage::Storage;
+use serde::Serialize;
+use tauri::State;
+
+struct BackendState {
+    storage: Storage,
+    active_project_id: String,
+    selected_diff_file: Option<String>,
+}
+
+struct AppState(Mutex<BackendState>);
+
+#[derive(Debug, Clone, Serialize)]
+struct DocSectionDto {
+    heading: String,
+    body: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct DocChapterDto {
+    id: String,
+    title: String,
+    subtitle: String,
+    sections: Vec<DocSectionDto>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct TutorialStepDto {
+    title: String,
+    body: String,
+    tip: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct AppSnapshot {
+    projects: Vec<Project>,
+    active_project_id: String,
+    sprints: Vec<Sprint>,
+    issues: Vec<Issue>,
+    activity: Vec<ActivityEvent>,
+    mcp_clients: Vec<McpClient>,
+    approvals: Vec<ApprovalRequest>,
+    audit_log: Vec<AuditEntry>,
+    pre_push_checks: Vec<PrePushCheck>,
+    repo_path: String,
+    using_real_repo: bool,
+    repo_status: RepoStatus,
+    selected_diff_file: Option<String>,
+    current_diff: FileDiff,
+    recent_commits: Vec<CommitEntry>,
+    pull_requests: Vec<PullRequestSummary>,
+    conflicts: Vec<ConflictFile>,
+    docs_fr: Vec<DocChapterDto>,
+    docs_en: Vec<DocChapterDto>,
+    docs_de: Vec<DocChapterDto>,
+    tutorial_fr: Vec<TutorialStepDto>,
+    tutorial_en: Vec<TutorialStepDto>,
+    tutorial_de: Vec<TutorialStepDto>,
+}
+
+fn map_docs(lang: Language) -> Vec<DocChapterDto> {
+    doc_chapters(lang)
+        .iter()
+        .map(|ch| DocChapterDto {
+            id: ch.id.to_string(),
+            title: ch.title.to_string(),
+            subtitle: ch.subtitle.to_string(),
+            sections: ch
+                .sections
+                .iter()
+                .map(|s| DocSectionDto {
+                    heading: s.heading.to_string(),
+                    body: s.body.to_string(),
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+fn map_tutorial(lang: Language) -> Vec<TutorialStepDto> {
+    tutorial_steps(lang)
+        .iter()
+        .map(|s| TutorialStepDto {
+            title: s.title.to_string(),
+            body: s.body.to_string(),
+            tip: s.tip.to_string(),
+        })
+        .collect()
+}
+
+impl BackendState {
+    fn new() -> Self {
+        let storage = Storage::open_default()
+            .unwrap_or_else(|_| Storage::open_in_memory().expect("in-memory sqlite"));
+        let projects = storage.list_projects(None).unwrap_or_default();
+        let active_project_id = projects
+            .first()
+            .map(|p| p.id.clone())
+            .unwrap_or_else(|| "proj-pf".into());
+        Self {
+            storage,
+            active_project_id,
+            selected_diff_file: None,
+        }
+    }
+
+    fn active_repo_path(&self) -> Option<PathBuf> {
+        let projects = self.storage.list_projects(None).unwrap_or_default();
+        let raw = projects
+            .iter()
+            .find(|p| p.id == self.active_project_id)
+            .and_then(|p| p.repo_path.as_deref())
+            .unwrap_or("")
+            .trim();
+        if raw.is_empty() {
+            None
+        } else {
+            let p = PathBuf::from(raw);
+            if GitService::is_git_repo(&p) {
+                Some(p)
+            } else {
+                None
+            }
+        }
+    }
+
+    fn snapshot(&mut self) -> AppSnapshot {
+        let projects = self.storage.list_projects(None).unwrap_or_default();
+        if !projects.iter().any(|p| p.id == self.active_project_id) {
+            if let Some(first) = projects.first() {
+                self.active_project_id = first.id.clone();
+            }
+        }
+        let repo_path = projects
+            .iter()
+            .find(|p| p.id == self.active_project_id)
+            .and_then(|p| p.repo_path.clone())
+            .unwrap_or_default();
+
+        let sprints = self
+            .storage
+            .list_sprints(&self.active_project_id)
+            .unwrap_or_default();
+        let issues = self
+            .storage
+            .list_issues(&self.active_project_id)
+            .unwrap_or_default();
+        let activity = self
+            .storage
+            .list_activity(&self.active_project_id, 20)
+            .unwrap_or_default();
+        let mcp_clients = self.storage.list_mcp_clients().unwrap_or_default();
+        let approvals = self.storage.list_approvals().unwrap_or_default();
+        let audit_log = self.storage.list_audit_log(30).unwrap_or_default();
+        let pre_push_checks = self
+            .storage
+            .list_checks(&self.active_project_id)
+            .unwrap_or_default();
+
+        let (using_real_repo, repo_status, current_diff, recent_commits, pull_requests, conflicts) =
+            if let Some(path) = self.active_repo_path() {
+                if let Ok(st) = GitService::status(&path) {
+                    let chosen = self
+                        .selected_diff_file
+                        .clone()
+                        .filter(|sel| st.files.iter().any(|f| &f.path == sel))
+                        .or_else(|| st.files.first().map(|f| f.path.clone()));
+                    self.selected_diff_file = chosen.clone();
+                    let diff = if let Some(sel) = &chosen {
+                        let staged = st
+                            .files
+                            .iter()
+                            .find(|f| &f.path == sel)
+                            .map(|f| f.staged)
+                            .unwrap_or(false);
+                        GitService::diff_file(&path, sel, staged).unwrap_or(FileDiff {
+                            path: sel.clone(),
+                            additions: 0,
+                            deletions: 0,
+                            lines: vec![],
+                        })
+                    } else {
+                        FileDiff {
+                            path: "Working tree clean".into(),
+                            additions: 0,
+                            deletions: 0,
+                            lines: vec![],
+                        }
+                    };
+                    let commits = GitService::recent_commits(&path, 20).unwrap_or_default();
+                    let prs = GitService::list_pull_requests(&path);
+                    let confs = GitService::list_conflicts(&path);
+                    (true, st, diff, commits, prs, confs)
+                } else {
+                    empty_git()
+                }
+            } else if self.active_project_id == "proj-pf" {
+                let (st, diff) = GitService::demo_status();
+                self.selected_diff_file = st.files.first().map(|f| f.path.clone());
+                (
+                    false,
+                    st,
+                    diff,
+                    GitService::demo_commits(),
+                    vec![],
+                    vec![],
+                )
+            } else {
+                self.selected_diff_file = None;
+                empty_git()
+            };
+
+        AppSnapshot {
+            projects,
+            active_project_id: self.active_project_id.clone(),
+            sprints,
+            issues,
+            activity,
+            mcp_clients,
+            approvals,
+            audit_log,
+            pre_push_checks,
+            repo_path,
+            using_real_repo,
+            repo_status,
+            selected_diff_file: self.selected_diff_file.clone(),
+            current_diff,
+            recent_commits,
+            pull_requests,
+            conflicts,
+            docs_fr: map_docs(Language::Fr),
+            docs_en: map_docs(Language::En),
+            docs_de: map_docs(Language::De),
+            tutorial_fr: map_tutorial(Language::Fr),
+            tutorial_en: map_tutorial(Language::En),
+            tutorial_de: map_tutorial(Language::De),
+        }
+    }
+}
+
+fn empty_git() -> (
+    bool,
+    RepoStatus,
+    FileDiff,
+    Vec<CommitEntry>,
+    Vec<PullRequestSummary>,
+    Vec<ConflictFile>,
+) {
+    (
+        false,
+        RepoStatus {
+            branch: "main".into(),
+            remote: "none".into(),
+            ahead: 0,
+            behind: 0,
+            files: vec![],
+            branches: vec!["main".into()],
+            suggestion: None,
+        },
+        FileDiff {
+            path: "No Git repository linked".into(),
+            additions: 0,
+            deletions: 0,
+            lines: vec![],
+        },
+        vec![],
+        vec![],
+        vec![],
+    )
+}
+
+#[tauri::command]
+fn get_state(state: State<'_, AppState>) -> AppSnapshot {
+    state.0.lock().unwrap().snapshot()
+}
+
+#[tauri::command]
+fn select_project(state: State<'_, AppState>, project_id: String) -> AppSnapshot {
+    let mut s = state.0.lock().unwrap();
+    s.active_project_id = project_id;
+    s.selected_diff_file = None;
+    s.snapshot()
+}
+
+#[tauri::command]
+fn create_project(
+    state: State<'_, AppState>,
+    name: String,
+    key: String,
+    repo_path: String,
+) -> AppSnapshot {
+    let mut s = state.0.lock().unwrap();
+    let trimmed = name.trim().to_string();
+    if !trimmed.is_empty() {
+        let slug = trimmed
+            .to_lowercase()
+            .replace(|ch: char| !ch.is_alphanumeric(), "-");
+        let clean_key = if key.trim().is_empty() {
+            trimmed
+                .chars()
+                .filter(|ch| ch.is_alphabetic())
+                .take(3)
+                .collect::<String>()
+                .to_uppercase()
+        } else {
+            key.trim().to_uppercase()
+        };
+        let id = format!("proj-{}", &uuid::Uuid::new_v4().to_string()[..8]);
+        let repo = if repo_path.trim().is_empty() {
+            None
+        } else {
+            Some(repo_path.trim().to_string())
+        };
+        let sprint_id = format!("sp-{}", &uuid::Uuid::new_v4().to_string()[..8]);
+        let proj = Project {
+            id: id.clone(),
+            workspace_id: "ws-default".into(),
+            name: trimmed.clone(),
+            slug,
+            key: if clean_key.is_empty() {
+                "NX".into()
+            } else {
+                clean_key
+            },
+            repo_path: repo,
+            default_branch: "main".into(),
+            active_sprint_id: Some(sprint_id.clone()),
+            description: format!("Local project {trimmed}"),
+        };
+        if s.storage.upsert_project(&proj).is_ok() {
+            let sprint = Sprint {
+                id: sprint_id,
+                project_id: id.clone(),
+                name: "Sprint 01".into(),
+                date_range: "Active".into(),
+                goal: format!("Initial delivery for {trimmed}"),
+                active: true,
+            };
+            let _ = s.storage.upsert_sprint(&sprint);
+            s.active_project_id = id;
+            s.selected_diff_file = None;
+        }
+    }
+    s.snapshot()
+}
+
+#[tauri::command]
+fn delete_project(state: State<'_, AppState>, project_id: String) -> AppSnapshot {
+    let mut s = state.0.lock().unwrap();
+    let _ = s.storage.delete_project(&project_id);
+    s.snapshot()
+}
+
+#[tauri::command]
+fn create_issue(
+    state: State<'_, AppState>,
+    title: String,
+    description: String,
+    status: IssueStatus,
+    priority: Priority,
+    estimate_hours: u32,
+) -> AppSnapshot {
+    let mut s = state.0.lock().unwrap();
+    let t = title.trim().to_string();
+    if !t.is_empty() {
+        let projects = s.storage.list_projects(None).unwrap_or_default();
+        let prefix = projects
+            .iter()
+            .find(|p| p.id == s.active_project_id)
+            .map(|p| p.key.clone())
+            .unwrap_or_else(|| "NX".into());
+        let id = s
+            .storage
+            .next_issue_id(&s.active_project_id, &prefix)
+            .unwrap_or_else(|_| format!("{prefix}-001"));
+        let sprint_id = s
+            .storage
+            .list_sprints(&s.active_project_id)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|sp| sp.active)
+            .map(|sp| sp.id);
+
+        let (gh_num, gh_url) = if let Some(repo) = s.active_repo_path() {
+            match GitService::create_github_issue(&repo, &format!("[{id}] {t}"), &description) {
+                Ok((n, u)) => (Some(n), Some(u)),
+                Err(_) => (None, None),
+            }
+        } else {
+            (None, None)
+        };
+
+        let issue = Issue {
+            id: id.clone(),
+            project_id: s.active_project_id.clone(),
+            sprint_id,
+            title: t.clone(),
+            description,
+            status,
+            priority,
+            difficulty: Difficulty::Medium,
+            estimate_hours: estimate_hours.max(1),
+            assignee: "You".into(),
+            epic: None,
+            branch: None,
+            agent: None,
+            labels: vec![],
+            criteria: vec![],
+            github_issue_number: gh_num,
+            github_url: gh_url,
+        };
+        if s.storage.upsert_issue(&issue).is_ok() {
+            let _ = s.storage.record_activity(
+                &s.active_project_id,
+                ActivityKind::Planning,
+                format!("Created {id}: {t}"),
+                &id,
+            );
+        }
+    }
+    s.snapshot()
+}
+
+#[tauri::command]
+fn move_issue(state: State<'_, AppState>, issue_id: String, status: IssueStatus) -> AppSnapshot {
+    let mut s = state.0.lock().unwrap();
+    let prev = s
+        .storage
+        .list_issues(&s.active_project_id)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|i| i.id == issue_id);
+    if s.storage.move_issue(&issue_id, status).is_ok() {
+        if let Some(iss) = prev {
+            if let (Some(gh_num), Some(repo)) = (iss.github_issue_number, s.active_repo_path()) {
+                if status == IssueStatus::Done && iss.status != IssueStatus::Done {
+                    let _ = GitService::close_github_issue(&repo, gh_num);
+                } else if status != IssueStatus::Done && iss.status == IssueStatus::Done {
+                    let _ = GitService::reopen_github_issue(&repo, gh_num);
+                }
+            }
+        }
+    }
+    s.snapshot()
+}
+
+#[tauri::command]
+fn update_issue(
+    state: State<'_, AppState>,
+    issue_id: String,
+    title: String,
+    description: String,
+    estimate_hours: u32,
+) -> AppSnapshot {
+    let mut s = state.0.lock().unwrap();
+    if let Some(mut iss) = s
+        .storage
+        .list_issues(&s.active_project_id)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|i| i.id == issue_id)
+    {
+        if !title.trim().is_empty() {
+            iss.title = title.trim().to_string();
+        }
+        iss.description = description;
+        iss.estimate_hours = estimate_hours.max(1);
+        let _ = s.storage.upsert_issue(&iss);
+    }
+    s.snapshot()
+}
+
+#[tauri::command]
+fn delete_issue(state: State<'_, AppState>, issue_id: String) -> AppSnapshot {
+    let mut s = state.0.lock().unwrap();
+    let _ = s.storage.delete_issue(&issue_id);
+    s.snapshot()
+}
+
+#[tauri::command]
+fn toggle_criterion(
+    state: State<'_, AppState>,
+    issue_id: String,
+    criterion_id: String,
+) -> AppSnapshot {
+    let mut s = state.0.lock().unwrap();
+    let _ = s.storage.toggle_criterion(&issue_id, &criterion_id);
+    s.snapshot()
+}
+
+#[tauri::command]
+fn add_criterion(state: State<'_, AppState>, issue_id: String, text: String) -> AppSnapshot {
+    let mut s = state.0.lock().unwrap();
+    let t = text.trim().to_string();
+    if !t.is_empty() {
+        if let Some(mut iss) = s
+            .storage
+            .list_issues(&s.active_project_id)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|i| i.id == issue_id)
+        {
+            iss.criteria.push(AcceptanceCriterion {
+                id: format!("c-{}", &uuid::Uuid::new_v4().to_string()[..8]),
+                text: t,
+                completed: false,
+            });
+            let _ = s.storage.upsert_issue(&iss);
+        }
+    }
+    s.snapshot()
+}
+
+#[tauri::command]
+fn add_label(state: State<'_, AppState>, issue_id: String, label: String) -> AppSnapshot {
+    let mut s = state.0.lock().unwrap();
+    let l = label.trim().to_string();
+    if !l.is_empty() {
+        if let Some(mut iss) = s
+            .storage
+            .list_issues(&s.active_project_id)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|i| i.id == issue_id)
+        {
+            if !iss.labels.iter().any(|x| x.eq_ignore_ascii_case(&l)) {
+                iss.labels.push(l);
+                let _ = s.storage.upsert_issue(&iss);
+            }
+        }
+    }
+    s.snapshot()
+}
+
+#[tauri::command]
+fn remove_label(state: State<'_, AppState>, issue_id: String, label: String) -> AppSnapshot {
+    let mut s = state.0.lock().unwrap();
+    if let Some(mut iss) = s
+        .storage
+        .list_issues(&s.active_project_id)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|i| i.id == issue_id)
+    {
+        iss.labels.retain(|x| x != &label);
+        let _ = s.storage.upsert_issue(&iss);
+    }
+    s.snapshot()
+}
+
+#[tauri::command]
+fn list_comments(state: State<'_, AppState>, issue_id: String) -> Vec<IssueComment> {
+    state
+        .0
+        .lock()
+        .unwrap()
+        .storage
+        .list_comments(&issue_id)
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn add_comment(state: State<'_, AppState>, issue_id: String, body: String) -> Vec<IssueComment> {
+    let s = state.0.lock().unwrap();
+    if !body.trim().is_empty() {
+        let _ = s.storage.add_comment(&issue_id, "You", body.trim());
+    }
+    s.storage.list_comments(&issue_id).unwrap_or_default()
+}
+
+#[tauri::command]
+fn create_sprint(state: State<'_, AppState>, name: String, goal: String) -> AppSnapshot {
+    let mut s = state.0.lock().unwrap();
+    if !name.trim().is_empty() {
+        let sp = Sprint {
+            id: format!("sp-{}", &uuid::Uuid::new_v4().to_string()[..8]),
+            project_id: s.active_project_id.clone(),
+            name: name.trim().to_string(),
+            date_range: "2 weeks".into(),
+            goal: goal.trim().to_string(),
+            active: false,
+        };
+        let _ = s.storage.upsert_sprint(&sp);
+    }
+    s.snapshot()
+}
+
+#[tauri::command]
+fn activate_sprint(state: State<'_, AppState>, sprint_id: String) -> AppSnapshot {
+    let mut s = state.0.lock().unwrap();
+    let sprints = s
+        .storage
+        .list_sprints(&s.active_project_id)
+        .unwrap_or_default();
+    for mut sp in sprints {
+        sp.active = sp.id == sprint_id;
+        let _ = s.storage.upsert_sprint(&sp);
+    }
+    s.snapshot()
+}
+
+#[tauri::command]
+fn sync_github_issues(state: State<'_, AppState>) -> Result<(AppSnapshot, String), String> {
+    let mut s = state.0.lock().unwrap();
+    let Some(repo) = s.active_repo_path() else {
+        return Err("Attach a local GitHub repository to this project first (Git tab).".into());
+    };
+    let gh_issues = GitService::list_github_issues(&repo).map_err(|e| e.to_string())?;
+    let existing = s
+        .storage
+        .list_issues(&s.active_project_id)
+        .unwrap_or_default();
+    let projects = s.storage.list_projects(None).unwrap_or_default();
+    let prefix = projects
+        .iter()
+        .find(|p| p.id == s.active_project_id)
+        .map(|p| p.key.clone())
+        .unwrap_or_else(|| "NX".into());
+    let mut imported = 0usize;
+    for gh in gh_issues {
+        if existing
+            .iter()
+            .any(|i| i.github_issue_number == Some(gh.number))
+        {
+            continue;
+        }
+        let id = s
+            .storage
+            .next_issue_id(&s.active_project_id, &prefix)
+            .unwrap_or_else(|_| format!("{prefix}-{}", gh.number));
+        let status = if gh.state.eq_ignore_ascii_case("CLOSED") {
+            IssueStatus::Done
+        } else {
+            IssueStatus::Todo
+        };
+        let issue = Issue {
+            id,
+            project_id: s.active_project_id.clone(),
+            sprint_id: None,
+            title: gh.title,
+            description: String::new(),
+            status,
+            priority: Priority::Medium,
+            difficulty: Difficulty::Medium,
+            estimate_hours: 2,
+            assignee: "You".into(),
+            epic: None,
+            branch: None,
+            agent: None,
+            labels: vec!["github".into()],
+            criteria: vec![],
+            github_issue_number: Some(gh.number),
+            github_url: Some(gh.url),
+        };
+        if s.storage.upsert_issue(&issue).is_ok() {
+            imported += 1;
+        }
+    }
+    let snap = s.snapshot();
+    Ok((snap, format!("Synced {imported} new GitHub issue(s).")))
+}
+
+#[tauri::command]
+fn attach_repo(state: State<'_, AppState>, path: String) -> AppSnapshot {
+    let mut s = state.0.lock().unwrap();
+    let _ = s
+        .storage
+        .attach_repository(&s.active_project_id, path.trim());
+    s.selected_diff_file = None;
+    s.snapshot()
+}
+
+#[tauri::command]
+fn select_diff_file(state: State<'_, AppState>, path: String) -> AppSnapshot {
+    let mut s = state.0.lock().unwrap();
+    s.selected_diff_file = Some(path);
+    s.snapshot()
+}
+
+#[tauri::command]
+fn stage_file(state: State<'_, AppState>, path: String) -> AppSnapshot {
+    let mut s = state.0.lock().unwrap();
+    if let Some(repo) = s.active_repo_path() {
+        let _ = GitService::stage_file(&repo, &path);
+    }
+    s.snapshot()
+}
+
+#[tauri::command]
+fn unstage_file(state: State<'_, AppState>, path: String) -> AppSnapshot {
+    let mut s = state.0.lock().unwrap();
+    if let Some(repo) = s.active_repo_path() {
+        let _ = GitService::unstage_file(&repo, &path);
+    }
+    s.snapshot()
+}
+
+#[tauri::command]
+fn commit_changes(
+    state: State<'_, AppState>,
+    message: String,
+) -> Result<(AppSnapshot, String), String> {
+    let mut s = state.0.lock().unwrap();
+    let Some(repo) = s.active_repo_path() else {
+        return Err("No Git repository linked to this project.".into());
+    };
+    let out = GitService::commit(&repo, message.trim()).map_err(|e| e.to_string())?;
+    Ok((s.snapshot(), out))
+}
+
+#[tauri::command]
+fn git_fetch(state: State<'_, AppState>) -> Result<(AppSnapshot, String), String> {
+    let mut s = state.0.lock().unwrap();
+    let Some(repo) = s.active_repo_path() else {
+        return Err("No Git repository linked.".into());
+    };
+    let out = GitService::fetch(&repo).map_err(|e| e.to_string())?;
+    Ok((s.snapshot(), out))
+}
+
+#[tauri::command]
+fn git_push(state: State<'_, AppState>) -> Result<(AppSnapshot, String), String> {
+    let mut s = state.0.lock().unwrap();
+    let Some(repo) = s.active_repo_path() else {
+        return Err("No Git repository linked.".into());
+    };
+    let checks = s
+        .storage
+        .list_checks(&s.active_project_id)
+        .unwrap_or_default();
+    for mut chk in checks {
+        if chk.enabled && chk.required_before_push {
+            let (ok, out) = GitService::run_shell_check(&repo, &chk.command);
+            chk.last_status = if ok {
+                CheckStatus::Passed
+            } else {
+                CheckStatus::Failed
+            };
+            chk.last_output = out;
+            let _ = s.storage.upsert_check(&chk);
+            if !ok {
+                return Err(format!("Push blocked: check '{}' failed.", chk.name));
+            }
+        }
+    }
+    let out = GitService::push(&repo).map_err(|e| e.to_string())?;
+    Ok((s.snapshot(), out))
+}
+
+#[tauri::command]
+fn switch_branch(
+    state: State<'_, AppState>,
+    branch: String,
+) -> Result<(AppSnapshot, String), String> {
+    let mut s = state.0.lock().unwrap();
+    let Some(repo) = s.active_repo_path() else {
+        return Err("No Git repository linked.".into());
+    };
+    GitService::switch_branch(&repo, &branch).map_err(|e| e.to_string())?;
+    Ok((s.snapshot(), format!("Switched to {branch}")))
+}
+
+#[tauri::command]
+fn create_branch(
+    state: State<'_, AppState>,
+    name: String,
+) -> Result<(AppSnapshot, String), String> {
+    let mut s = state.0.lock().unwrap();
+    let Some(repo) = s.active_repo_path() else {
+        return Err("No Git repository linked.".into());
+    };
+    GitService::create_branch(&repo, name.trim()).map_err(|e| e.to_string())?;
+    Ok((s.snapshot(), format!("Created & switched to {name}")))
+}
+
+#[tauri::command]
+fn resolve_conflict(
+    state: State<'_, AppState>,
+    path: String,
+    mode: String,
+) -> Result<(AppSnapshot, String), String> {
+    let mut s = state.0.lock().unwrap();
+    let Some(repo) = s.active_repo_path() else {
+        return Err("No Git repository linked.".into());
+    };
+    let res = match mode.as_str() {
+        "ours" => ConflictResolution::Ours,
+        "theirs" => ConflictResolution::Theirs,
+        _ => ConflictResolution::Both,
+    };
+    GitService::resolve_conflict(&repo, &path, res).map_err(|e| e.to_string())?;
+    Ok((s.snapshot(), format!("Resolved {path}")))
+}
+
+#[tauri::command]
+fn add_check(state: State<'_, AppState>, name: String, command: String) -> AppSnapshot {
+    let mut s = state.0.lock().unwrap();
+    if !name.trim().is_empty() && !command.trim().is_empty() {
+        let chk = PrePushCheck {
+            id: format!("chk-{}", &uuid::Uuid::new_v4().to_string()[..8]),
+            project_id: s.active_project_id.clone(),
+            name: name.trim().to_string(),
+            command: command.trim().to_string(),
+            enabled: true,
+            required_before_push: true,
+            last_status: CheckStatus::Idle,
+            last_output: String::new(),
+        };
+        let _ = s.storage.upsert_check(&chk);
+    }
+    s.snapshot()
+}
+
+#[tauri::command]
+fn toggle_check(state: State<'_, AppState>, id: String, field: String) -> AppSnapshot {
+    let mut s = state.0.lock().unwrap();
+    if let Some(mut chk) = s
+        .storage
+        .list_checks(&s.active_project_id)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|c| c.id == id)
+    {
+        if field == "enabled" {
+            chk.enabled = !chk.enabled;
+        } else {
+            chk.required_before_push = !chk.required_before_push;
+        }
+        let _ = s.storage.upsert_check(&chk);
+    }
+    s.snapshot()
+}
+
+#[tauri::command]
+fn delete_check(state: State<'_, AppState>, id: String) -> AppSnapshot {
+    let mut s = state.0.lock().unwrap();
+    let _ = s.storage.delete_check(&id);
+    s.snapshot()
+}
+
+#[tauri::command]
+fn run_check(state: State<'_, AppState>, id: Option<String>) -> AppSnapshot {
+    let mut s = state.0.lock().unwrap();
+    let repo = s
+        .active_repo_path()
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let checks = s
+        .storage
+        .list_checks(&s.active_project_id)
+        .unwrap_or_default();
+    for mut chk in checks {
+        let should_run = match &id {
+            Some(target) => &chk.id == target,
+            None => chk.enabled,
+        };
+        if should_run {
+            let (ok, out) = GitService::run_shell_check(&repo, &chk.command);
+            chk.last_status = if ok {
+                CheckStatus::Passed
+            } else {
+                CheckStatus::Failed
+            };
+            chk.last_output = out;
+            let _ = s.storage.upsert_check(&chk);
+        }
+    }
+    s.snapshot()
+}
+
+#[tauri::command]
+fn cycle_permission(
+    state: State<'_, AppState>,
+    client_id: String,
+    capability: Capability,
+) -> AppSnapshot {
+    let mut s = state.0.lock().unwrap();
+    if let Ok(mut client) = s.storage.get_mcp_client(&client_id) {
+        let cur = client
+            .permissions
+            .get(&capability)
+            .copied()
+            .unwrap_or(PermissionLevel::Blocked);
+        client.permissions.insert(capability, cur.cycle());
+        let _ = s.storage.upsert_mcp_client(&client);
+    }
+    s.snapshot()
+}
+
+#[tauri::command]
+fn resolve_approval(
+    state: State<'_, AppState>,
+    approval_id: String,
+    approved: bool,
+) -> AppSnapshot {
+    let mut s = state.0.lock().unwrap();
+    let _ = s.storage.resolve_approval(&approval_id, approved);
+    s.snapshot()
+}
+
+fn main() {
+    tauri::Builder::default()
+        .manage(AppState(Mutex::new(BackendState::new())))
+        .invoke_handler(tauri::generate_handler![
+            get_state,
+            select_project,
+            create_project,
+            delete_project,
+            create_issue,
+            move_issue,
+            update_issue,
+            delete_issue,
+            toggle_criterion,
+            add_criterion,
+            add_label,
+            remove_label,
+            list_comments,
+            add_comment,
+            create_sprint,
+            activate_sprint,
+            sync_github_issues,
+            attach_repo,
+            select_diff_file,
+            stage_file,
+            unstage_file,
+            commit_changes,
+            git_fetch,
+            git_push,
+            switch_branch,
+            create_branch,
+            resolve_conflict,
+            add_check,
+            toggle_check,
+            delete_check,
+            run_check,
+            cycle_permission,
+            resolve_approval,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Naxios Tauri desktop app");
+}

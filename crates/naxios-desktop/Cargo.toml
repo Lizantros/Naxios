@@ -1,0 +1,17 @@
+[package]
+name = "naxios-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+naxios-core = { path = "../naxios-core" }
+naxios-storage = { path = "../naxios-storage" }
+naxios-git = { path = "../naxios-git" }
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+tauri = { version = "2", features = [] }

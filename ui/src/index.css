@@ -1,0 +1,50 @@
+@import "tailwindcss";
+
+@keyframes floatCube {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes blinkCaret {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+
+.animate-float-cube {
+  animation: floatCube 3.2s ease-in-out infinite;
+}
+
+.animate-caret {
+  animation: blinkCaret 0.9s steps(1) infinite;
+}
+
+/* Spatial Aurora Light & Neutral Obsidian Dark backgrounds */
+.naxios-bg-light {
+  background: linear-gradient(135deg, #d7dbf3 0%, #e4ddf4 48%, #f2dce8 100%);
+  color: #161829;
+}
+
+.naxios-bg-dark {
+  background: radial-gradient(circle at 18% 18%, #1a1f32 0%, #10121c 48%, #0b0c12 100%);
+  color: #f3f5fa;
+}
+
+/* Modern sleek scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(120, 128, 150, 0.28);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(120, 128, 150, 0.5);
+}
