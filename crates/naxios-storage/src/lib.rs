@@ -386,6 +386,44 @@ impl Storage {
         Ok(())
     }
 
+    pub fn delete_sprint(&self, sprint_id: &str) -> CoreResult<()> {
+        let project_id: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT project_id FROM sprints WHERE id = ?1",
+                params![sprint_id],
+                |row| row.get(0),
+            )
+            .ok();
+
+        // Safely move issues in this sprint back to Backlog (unassigned)
+        self.conn
+            .execute(
+                "UPDATE issues SET sprint_id = NULL WHERE sprint_id = ?1",
+                params![sprint_id],
+            )
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+
+        self.conn
+            .execute("DELETE FROM sprints WHERE id = ?1", params![sprint_id])
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+
+        if let Some(pid) = project_id {
+            let remaining = self.list_sprints(&pid)?;
+            if !remaining.iter().any(|s| s.active) {
+                if let Some(first) = remaining.first() {
+                    let _ = self.set_active_sprint(&pid, &first.id);
+                } else {
+                    let _ = self.conn.execute(
+                        "UPDATE projects SET active_sprint_id = NULL WHERE id = ?1",
+                        params![pid],
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
     // ---- Issues ----
 
     pub fn list_issues(&self, project_id: &str) -> CoreResult<Vec<Issue>> {
