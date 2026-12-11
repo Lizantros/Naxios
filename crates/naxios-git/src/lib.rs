@@ -148,6 +148,10 @@ impl GitService {
             Ok(String::from_utf8_lossy(&output.stdout).to_string())
         } else {
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            if stderr.is_empty() && !stdout.trim().is_empty() {
+                return Err(CoreError::Git(stdout.trim().to_string()));
+            }
             Err(CoreError::Git(if stderr.is_empty() {
                 format!("git {:?} exited with {}", args, output.status)
             } else {
@@ -197,9 +201,14 @@ impl GitService {
     }
 
     pub fn status(repo_path: &Path) -> CoreResult<RepoStatus> {
-        let branch = Self::run_git(repo_path, &["rev-parse", "--abbrev-ref", "HEAD"])
+        let branch = Self::run_git(repo_path, &["symbolic-ref", "--short", "-q", "HEAD"])
             .map(|s| s.trim().to_string())
-            .unwrap_or_else(|_| "main".into());
+            .unwrap_or_else(|_| "HEAD".into());
+        let (ahead, behind) = Self::run_git(repo_path, &["rev-list", "--left-right", "--count", "HEAD...@{upstream}"])
+            .ok().and_then(|counts| {
+                let mut values = counts.split_whitespace();
+                Some((values.next()?.parse().ok()?, values.next()?.parse().ok()?))
+            }).unwrap_or_default();
 
         let remote = Self::run_git(repo_path, &["remote"])
             .ok()
@@ -209,22 +218,21 @@ impl GitService {
 
         let branches = Self::list_branches(repo_path).unwrap_or_else(|_| vec![branch.clone()]);
 
-        let porcelain = Self::run_git(repo_path, &["status", "--porcelain=v1"])?;
+        let porcelain = Self::run_git(repo_path, &["status", "--porcelain=v1", "-z", "--untracked-files=all"])?;
         let mut files = Vec::new();
-        for line in porcelain.lines() {
+        let mut records = porcelain.split_terminator('\0');
+        while let Some(line) = records.next() {
             if line.len() < 4 {
                 continue;
             }
             let bytes = line.as_bytes();
             let index_char = bytes[0] as char;
             let worktree_char = bytes[1] as char;
-            let raw_path = line[3..].trim();
-            let path = raw_path
-                .split(" -> ")
-                .last()
-                .unwrap_or(raw_path)
-                .trim_matches('"')
-                .to_string();
+            // With -z, the destination comes first and the source is a separate record.
+            let path = line[3..].to_string();
+            if matches!(index_char, 'R' | 'C') || matches!(worktree_char, 'R' | 'C') {
+                records.next();
+            }
 
             let (dir_name, file_name) = split_path(&path);
 
@@ -258,8 +266,8 @@ impl GitService {
         Ok(RepoStatus {
             branch,
             remote,
-            ahead: 0,
-            behind: 0,
+            ahead,
+            behind,
             files,
             branches,
             suggestion,
@@ -268,10 +276,12 @@ impl GitService {
 
     pub fn diff_file(repo_path: &Path, file_path: &str, staged: bool) -> CoreResult<FileDiff> {
         let raw = if staged {
-            Self::run_git(repo_path, &["diff", "--cached", "--", file_path])?
+            Self::run_git(repo_path, &["--literal-pathspecs", "diff", "--cached", "--", file_path])?
         } else {
-            let d = Self::run_git(repo_path, &["diff", "--", file_path])?;
-            if d.trim().is_empty() {
+            let d = Self::run_git(repo_path, &["--literal-pathspecs", "diff", "--", file_path])?;
+            if d.trim().is_empty() && !Self::run_git(repo_path, &[
+                "--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "-z", "--", file_path
+            ])?.is_empty() {
                 // Untracked file fallback: show contents as additions
                 let full = repo_path.join(file_path);
                 if let Ok(content) = std::fs::read_to_string(&full) {
@@ -294,7 +304,7 @@ impl GitService {
     }
 
     pub fn stage_file(repo_path: &Path, file_path: &str) -> CoreResult<()> {
-        Self::run_git(repo_path, &["add", "--", file_path])?;
+        Self::run_git(repo_path, &["--literal-pathspecs", "add", "--", file_path])?;
         Ok(())
     }
 
@@ -445,7 +455,8 @@ impl GitService {
     }
 
     pub fn unstage_file(repo_path: &Path, file_path: &str) -> CoreResult<()> {
-        Self::run_git(repo_path, &["reset", "HEAD", "--", file_path])?;
+        // The implicit reset target is an empty tree before the first commit.
+        Self::run_git(repo_path, &["--literal-pathspecs", "reset", "--", file_path])?;
         Ok(())
     }
 
@@ -457,11 +468,15 @@ impl GitService {
     }
 
     pub fn fetch(repo_path: &Path) -> CoreResult<String> {
-        Self::run_git(repo_path, &["fetch", "--all", "--prune"])
+        Self::run_git(repo_path, &["fetch", "--all", "--prune"])?;
+        Ok("Fetch complete.".into())
     }
 
     pub fn push(repo_path: &Path) -> CoreResult<String> {
-        Self::run_git(repo_path, &["push"])
+        Self::run_git(repo_path, &["symbolic-ref", "--quiet", "HEAD"])
+            .map_err(|_| CoreError::Git("Switch to a branch before pushing.".into()))?;
+        Self::run_git(repo_path, &["-c", "push.autoSetupRemote=true", "push"])?;
+        Ok("Push complete.".into())
     }
 
     pub fn list_branches(repo_path: &Path) -> CoreResult<Vec<String>> {
@@ -523,13 +538,16 @@ impl GitService {
     /// Returns `(conflict_count, message)` — if conflicts occur, markers are left
     /// in the working tree so Naxios's `Git -> Conflicts` resolver can fix them.
     pub fn merge_from_base(repo_path: &Path, base_branch: &str) -> CoreResult<(usize, String)> {
-        let _ = Self::run_git(repo_path, &["fetch", "origin", base_branch]);
+        Self::run_git(repo_path, &["check-ref-format", &format!("refs/heads/{base_branch}")])?;
         let target = format!("origin/{base_branch}");
+        let refspec = format!("refs/heads/{base_branch}:refs/remotes/{target}");
+        Self::run_git(repo_path, &["fetch", "origin", &refspec])?;
+        let fetched = Self::run_git(repo_path, &["rev-parse", "--verify", &format!("refs/remotes/{target}^{{commit}}")])?;
         let mut cmd = Command::new("git");
         no_window(&mut cmd);
         let out = cmd
             .current_dir(repo_path)
-            .args(["merge", "--no-edit", &target])
+            .args(["merge", "--no-edit", fetched.trim()])
             .output()
             .map_err(|e| CoreError::Git(format!("Failed to run git merge: {e}")))?;
 
@@ -561,23 +579,8 @@ impl GitService {
 
     pub fn switch_branch(repo_path: &Path, name: &str) -> CoreResult<String> {
         let target = name.trim();
-        match Self::run_git(repo_path, &["checkout", target]) {
-            Ok(out) => Ok(out),
-            Err(e) if e.to_string().contains("would be overwritten") => {
-                // Auto-stash dirty/partially-staged worktree changes so branch switch succeeds
-                let stashed = Self::run_git(
-                    repo_path,
-                    &["stash", "push", "-u", "-m", "naxios-auto-stash"],
-                )
-                .is_ok();
-                let res = Self::run_git(repo_path, &["checkout", target]);
-                if stashed {
-                    let _ = Self::run_git(repo_path, &["stash", "pop"]);
-                }
-                res
-            }
-            Err(e) => Err(e),
-        }
+        // Never transfer dirty work to another branch behind the user's back.
+        Self::run_git(repo_path, &["switch", "--", target])
     }
 
     /// Lists files already committed on the current branch relative to `base_branch`
@@ -758,6 +761,12 @@ impl GitService {
                 "Checkout a feature branch before creating a Pull Request.".into(),
             ));
         }
+        if Self::run_git(repo_path, &["symbolic-ref", "--short", "HEAD"])?.trim() != branch {
+            return Err(CoreError::Git("Current branch changed. Refresh before shipping.".into()));
+        }
+        if !Self::run_git(repo_path, &["status", "--porcelain"])?.is_empty() {
+            return Err(CoreError::Git("Commit or stash remaining work before shipping a PR.".into()));
+        }
         Self::run_git(repo_path, &["push", "-u", "origin", branch])?;
 
         let mut pr_cmd = Command::new("gh");
@@ -790,21 +799,6 @@ impl GitService {
             }
         };
 
-        // Auto-stash any unstaged changes (such as remaining lines after partial staging)
-        // before `gh pr merge --delete-branch` switches locally back to `base_branch`.
-        let dirty = Self::run_git(repo_path, &["status", "--porcelain"])
-            .map(|s| !s.trim().is_empty())
-            .unwrap_or(false);
-        let stashed = if dirty {
-            Self::run_git(
-                repo_path,
-                &["stash", "push", "-u", "-m", "naxios-auto-stash"],
-            )
-            .is_ok()
-        } else {
-            false
-        };
-
         let mut merge_cmd = Command::new("gh");
         no_window(&mut merge_cmd);
         let merge = merge_cmd
@@ -815,28 +809,12 @@ impl GitService {
 
         if !merge.status.success() {
             let err = String::from_utf8_lossy(&merge.stderr).trim().to_string();
-            if stashed {
-                let _ = Self::run_git(repo_path, &["stash", "pop"]);
-            }
-            if err.to_ascii_lowercase().contains("not mergeable")
-                || err.to_ascii_lowercase().contains("conflict")
-            {
-                if let Ok((cnt, _)) = Self::merge_from_base(repo_path, base_branch) {
-                    if cnt > 0 {
-                        return Err(CoreError::Git(format!(
-                            "Merge conflict in {cnt} file(s) with {base_branch} — open Git → Conflicts to resolve, then Commit & Ship again."
-                        )));
-                    }
-                }
-            }
             return Err(CoreError::Git(err));
         }
 
-        let _ = Self::run_git(repo_path, &["checkout", base_branch]);
-        let _ = Self::run_git(repo_path, &["pull", "origin", base_branch]);
-        if stashed {
-            let _ = Self::run_git(repo_path, &["stash", "pop"]);
-        }
+        Self::switch_branch(repo_path, base_branch)
+            .and_then(|_| Self::run_git(repo_path, &["pull", "--ff-only", "origin", base_branch]))
+            .map_err(|e| CoreError::Git(format!("PR merged ({pr_url}), but local sync failed: {e}")))?;
         Ok(pr_url)
     }
 
@@ -938,12 +916,11 @@ impl GitService {
     }
 
     pub fn list_conflicts(repo_path: &Path) -> Vec<ConflictFile> {
-        let Ok(out) = Self::run_git(repo_path, &["diff", "--name-only", "--diff-filter=U"]) else {
+        let Ok(out) = Self::run_git(repo_path, &["diff", "--name-only", "-z", "--diff-filter=U"]) else {
             return vec![];
         };
         let mut conflicts = Vec::new();
-        for line in out.lines() {
-            let path = line.trim();
+        for path in out.split_terminator('\0') {
             if path.is_empty() {
                 continue;
             }
@@ -966,12 +943,12 @@ impl GitService {
     ) -> CoreResult<()> {
         match strategy {
             ConflictResolution::Ours => {
-                Self::run_git(repo_path, &["checkout", "--ours", "--", file_path])?;
-                Self::run_git(repo_path, &["add", "--", file_path])?;
+                Self::run_git(repo_path, &["--literal-pathspecs", "checkout", "--ours", "--", file_path])?;
+                Self::run_git(repo_path, &["--literal-pathspecs", "add", "--", file_path])?;
             }
             ConflictResolution::Theirs => {
-                Self::run_git(repo_path, &["checkout", "--theirs", "--", file_path])?;
-                Self::run_git(repo_path, &["add", "--", file_path])?;
+                Self::run_git(repo_path, &["--literal-pathspecs", "checkout", "--theirs", "--", file_path])?;
+                Self::run_git(repo_path, &["--literal-pathspecs", "add", "--", file_path])?;
             }
             ConflictResolution::Both => {
                 let full = repo_path.join(file_path);
@@ -980,7 +957,7 @@ impl GitService {
                 let resolved = strip_conflict_markers_keep_both(&content);
                 std::fs::write(&full, resolved)
                     .map_err(|e| CoreError::Git(format!("Cannot write {file_path}: {e}")))?;
-                Self::run_git(repo_path, &["add", "--", file_path])?;
+                Self::run_git(repo_path, &["--literal-pathspecs", "add", "--", file_path])?;
             }
         }
         Ok(())
@@ -1307,6 +1284,45 @@ pub fn strip_conflict_markers_keep_both(content: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn staged_selection_first_push_and_failed_fetch() {
+        let root = std::env::temp_dir().join(format!("naxios-test-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let repo = root.join("work");
+        let remote = root.join("remote.git");
+        let run = |args: &[&str]| GitService::run_git(&repo, args).unwrap();
+        GitService::run_git(&root, &["init", "--bare", "remote.git"]).unwrap();
+        GitService::run_git(&root, &["init", "-b", "main", "work"]).unwrap();
+        run(&["config", "user.name", "Naxios Test"]);
+        run(&["config", "user.email", "test@example.invalid"]);
+        run(&["remote", "add", "origin", remote.to_str().unwrap()]);
+        let file = "été [1].txt";
+        std::fs::write(repo.join(file), "one").unwrap();
+        std::fs::write(repo.join("été 1.txt"), "two").unwrap();
+        GitService::stage_file(&repo, file).unwrap();
+        assert_eq!(GitService::status(&repo).unwrap().staged_files()[0].path, file);
+        GitService::unstage_file(&repo, file).unwrap();
+        assert!(GitService::status(&repo).unwrap().staged_files().is_empty());
+        GitService::stage_file(&repo, file).unwrap();
+        GitService::commit(&repo, "initial").unwrap();
+        assert_eq!(GitService::status(&repo).unwrap().unstaged_files().len(), 1);
+        GitService::push(&repo).unwrap();
+        run(&["branch", "topic"]);
+        GitService::stage_all(&repo).unwrap();
+        GitService::commit(&repo, "second").unwrap();
+        assert_eq!(GitService::status(&repo).unwrap().ahead, 1);
+        GitService::push(&repo).unwrap();
+        GitService::switch_branch(&repo, "topic").unwrap();
+        let before = run(&["rev-parse", "HEAD"]);
+        run(&["remote", "set-url", "origin", "../missing.git"]);
+        assert!(GitService::merge_from_base(&repo, "main").is_err());
+        assert_eq!(run(&["rev-parse", "HEAD"]), before);
+        run(&["remote", "set-url", "origin", remote.to_str().unwrap()]);
+        assert_eq!(GitService::merge_from_base(&repo, "main").unwrap().0, 0);
+        assert_eq!(run(&["rev-parse", "HEAD"]), run(&["rev-parse", "main"]));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn parses_github_issue_number_from_url() {
