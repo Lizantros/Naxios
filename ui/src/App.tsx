@@ -705,9 +705,20 @@ export default function App() {
                       aria-label="Issue status"
                       size="sm"
                       value={selectedIssue.status}
-                      onValueChange={(st) =>
-                        void api.moveIssue(selectedIssue.id, st).then(setSnap)
-                      }
+                      onValueChange={(st) => {
+                        const nextStatus = st as IssueStatus
+                        setSnap((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                issues: prev.issues.map((i) =>
+                                  i.id === selectedIssue.id ? { ...i, status: nextStatus } : i,
+                                ),
+                              }
+                            : prev,
+                        )
+                        void api.moveIssue(selectedIssue.id, nextStatus).then(setSnap)
+                      }}
                       options={STATUSES.map((st) => ({
                         value: st.id,
                         label: st.label,
