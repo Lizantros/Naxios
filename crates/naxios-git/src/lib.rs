@@ -77,6 +77,16 @@ pub struct ConflictFile {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GitHubIssue {
+    pub number: u64,
+    pub title: String,
+    pub body: String,
+    pub state: String,
+    pub url: String,
+    pub labels: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PullRequestSummary {
     pub number: u64,
     pub title: String,
@@ -295,6 +305,134 @@ impl GitService {
             }
         }
         Ok(commits)
+    }
+
+    pub fn has_github_remote(repo_path: &Path) -> bool {
+        Self::run_git(repo_path, &["remote", "-v"])
+            .map(|out| out.contains("github.com"))
+            .unwrap_or(false)
+    }
+
+    /// Creates a real GitHub Issue via `gh issue create` and returns `(issue_number, url)`.
+    pub fn create_github_issue(
+        repo_path: &Path,
+        title: &str,
+        body: &str,
+    ) -> CoreResult<(u64, String)> {
+        let effective_body = if body.trim().is_empty() {
+            "Created from Naxios desktop workspace."
+        } else {
+            body.trim()
+        };
+        let output = Command::new("gh")
+            .current_dir(repo_path)
+            .args(["issue", "create", "--title", title.trim(), "--body", effective_body])
+            .output()
+            .map_err(|e| CoreError::Git(format!("Failed to run gh CLI: {e}")))?;
+
+        if !output.status.success() {
+            let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(CoreError::Git(if err.is_empty() {
+                "gh issue create failed".into()
+            } else {
+                err
+            }));
+        }
+
+        let url = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let number = parse_github_issue_number(&url)
+            .ok_or_else(|| CoreError::Git(format!("Could not parse issue number from '{url}'")))?;
+        Ok((number, url))
+    }
+
+    pub fn close_github_issue(repo_path: &Path, number: u64) -> CoreResult<()> {
+        let num_s = number.to_string();
+        let output = Command::new("gh")
+            .current_dir(repo_path)
+            .args(["issue", "close", &num_s])
+            .output()
+            .map_err(|e| CoreError::Git(format!("Failed to run gh CLI: {e}")))?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(CoreError::Git(
+                String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            ))
+        }
+    }
+
+    pub fn reopen_github_issue(repo_path: &Path, number: u64) -> CoreResult<()> {
+        let num_s = number.to_string();
+        let output = Command::new("gh")
+            .current_dir(repo_path)
+            .args(["issue", "reopen", &num_s])
+            .output()
+            .map_err(|e| CoreError::Git(format!("Failed to run gh CLI: {e}")))?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(CoreError::Git(
+                String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            ))
+        }
+    }
+
+    pub fn list_github_issues(repo_path: &Path) -> CoreResult<Vec<GitHubIssue>> {
+        let output = Command::new("gh")
+            .current_dir(repo_path)
+            .args([
+                "issue",
+                "list",
+                "--state",
+                "all",
+                "--limit",
+                "50",
+                "--json",
+                "number,title,body,state,url,labels",
+            ])
+            .output()
+            .map_err(|e| CoreError::Git(format!("Failed to run gh CLI: {e}")))?;
+
+        if !output.status.success() {
+            return Err(CoreError::Git(
+                String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            ));
+        }
+
+        let raw = String::from_utf8_lossy(&output.stdout);
+        let vals: Vec<serde_json::Value> = serde_json::from_str(&raw)
+            .map_err(|e| CoreError::Git(format!("Invalid gh JSON: {e}")))?;
+
+        Ok(vals
+            .into_iter()
+            .filter_map(|v| {
+                let labels = v
+                    .get("labels")
+                    .and_then(|l| l.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|x| x.get("name").and_then(|n| n.as_str()).map(|s| s.to_string()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Some(GitHubIssue {
+                    number: v.get("number")?.as_u64()?,
+                    title: v.get("title")?.as_str()?.to_string(),
+                    body: v
+                        .get("body")
+                        .and_then(|b| b.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    state: v
+                        .get("state")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("OPEN")
+                        .to_string(),
+                    url: v.get("url")?.as_str()?.to_string(),
+                    labels,
+                })
+            })
+            .collect())
     }
 
     pub fn list_pull_requests(repo_path: &Path) -> Vec<PullRequestSummary> {
@@ -639,6 +777,10 @@ fn extract_issue_key(branch: &str) -> Option<String> {
     None
 }
 
+pub fn parse_github_issue_number(url: &str) -> Option<u64> {
+    url.trim().trim_end_matches('/').rsplit('/').next()?.parse::<u64>().ok()
+}
+
 pub fn parse_conflict_blocks(content: &str) -> Vec<ConflictBlock> {
     let mut blocks = Vec::new();
     let mut state = 0u8; // 0 = normal, 1 = ours, 2 = theirs
@@ -686,6 +828,14 @@ pub fn strip_conflict_markers_keep_both(content: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_github_issue_number_from_url() {
+        assert_eq!(
+            parse_github_issue_number("https://github.com/Lizantros/Naxios/issues/37"),
+            Some(37)
+        );
+    }
 
     #[test]
     fn parses_and_resolves_merge_conflicts() {

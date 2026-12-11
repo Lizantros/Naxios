@@ -79,6 +79,8 @@ pub fn seed_initial_data(storage: &Storage) -> CoreResult<()> {
                     completed: false,
                 },
             ],
+            github_issue_number: None,
+            github_url: None,
         },
         Issue {
             id: "PF-023".into(),
@@ -96,6 +98,8 @@ pub fn seed_initial_data(storage: &Storage) -> CoreResult<()> {
             agent: None,
             labels: vec!["ui".into()],
             criteria: vec![],
+            github_issue_number: None,
+            github_url: None,
         },
         Issue {
             id: "PF-026".into(),
@@ -113,6 +117,8 @@ pub fn seed_initial_data(storage: &Storage) -> CoreResult<()> {
             agent: None,
             labels: vec!["api".into()],
             criteria: vec![],
+            github_issue_number: None,
+            github_url: None,
         },
         Issue {
             id: "PF-025".into(),
@@ -130,6 +136,8 @@ pub fn seed_initial_data(storage: &Storage) -> CoreResult<()> {
             agent: None,
             labels: vec!["feature".into()],
             criteria: vec![],
+            github_issue_number: None,
+            github_url: None,
         },
         Issue {
             id: "PF-021".into(),
@@ -147,6 +155,8 @@ pub fn seed_initial_data(storage: &Storage) -> CoreResult<()> {
             agent: None,
             labels: vec!["ui".into()],
             criteria: vec![],
+            github_issue_number: None,
+            github_url: None,
         },
         Issue {
             id: "PF-022".into(),
@@ -164,6 +174,8 @@ pub fn seed_initial_data(storage: &Storage) -> CoreResult<()> {
             agent: None,
             labels: vec!["api".into()],
             criteria: vec![],
+            github_issue_number: None,
+            github_url: None,
         },
         Issue {
             id: "PF-027".into(),
@@ -181,6 +193,8 @@ pub fn seed_initial_data(storage: &Storage) -> CoreResult<()> {
             agent: None,
             labels: vec!["ui".into()],
             criteria: vec![],
+            github_issue_number: None,
+            github_url: None,
         },
         Issue {
             id: "PF-028".into(),
@@ -198,6 +212,8 @@ pub fn seed_initial_data(storage: &Storage) -> CoreResult<()> {
             agent: None,
             labels: vec!["export".into()],
             criteria: vec![],
+            github_issue_number: None,
+            github_url: None,
         },
     ];
 

@@ -418,6 +418,19 @@ pub fn view_issue_detail<'a>(app: &'a NaxiosApp, issue_id: &'a str) -> Element<'
             ),
             prop_row("Repository", repo_slug, palette::TEXT_SECONDARY, true),
             prop_row(
+                "GitHub",
+                &issue
+                    .github_issue_number
+                    .map(|n| format!("Issue #{n}"))
+                    .unwrap_or_else(|| "Local only".into()),
+                if issue.github_issue_number.is_some() {
+                    c.success
+                } else {
+                    c.text_muted
+                },
+                true
+            ),
+            prop_row(
                 "Agent",
                 issue.agent.as_deref().unwrap_or("Unassigned"),
                 palette::TEXT_PRIMARY,

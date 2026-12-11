@@ -374,6 +374,8 @@ impl McpServer {
                     agent: Some(c.name.clone()),
                     labels: vec![],
                     criteria: vec![],
+                    github_issue_number: None,
+                    github_url: None,
                 };
                 self.storage.upsert_issue(&issue)?;
                 let _ = self.storage.record_activity(

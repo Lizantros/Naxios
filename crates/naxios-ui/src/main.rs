@@ -156,6 +156,7 @@ pub struct NaxiosApp {
     pub new_label_input: String,
     pub new_sprint_name: String,
     pub new_sprint_goal: String,
+    pub sync_toast: Option<String>,
 
     // New project modal
     pub new_project_open: bool,
@@ -231,6 +232,7 @@ pub enum Message {
     NewSprintGoalChanged(String),
     CreateSprint,
     ActivateSprint(String),
+    SyncGitHubIssues,
 
     // New project modal
     OpenNewProject,
@@ -379,6 +381,7 @@ impl NaxiosApp {
             new_label_input: String::new(),
             new_sprint_name: String::new(),
             new_sprint_goal: String::new(),
+            sync_toast: None,
             new_project_open: false,
             new_project_name: String::new(),
             new_project_key: String::new(),
@@ -438,6 +441,24 @@ impl NaxiosApp {
 
     pub fn colors(&self) -> ds::Colors {
         ds::Colors::for_mode(self.dark_glass)
+    }
+
+    fn active_repo_path(&self) -> Option<PathBuf> {
+        let p = self
+            .active_project()
+            .and_then(|proj| proj.repo_path.as_deref())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(self.repo_path_input.trim());
+        if p.is_empty() {
+            None
+        } else {
+            let pb = PathBuf::from(p);
+            if GitService::is_git_repo(&pb) {
+                Some(pb)
+            } else {
+                None
+            }
+        }
     }
 
     pub fn active_project(&self) -> Option<&Project> {
@@ -572,7 +593,20 @@ impl NaxiosApp {
                 self.focus_mode = false;
             }
             Message::MoveIssue(id, status) => {
+                let prev_issue = self.storage.get_issue(&id).ok();
                 if self.storage.move_issue(&id, status).is_ok() {
+                    if let (Some(prev), Some(repo)) = (prev_issue, self.active_repo_path()) {
+                        if let Some(gh_num) = prev.github_issue_number {
+                            if status == IssueStatus::Done && prev.status != IssueStatus::Done {
+                                let _ = GitService::close_github_issue(&repo, gh_num);
+                                self.sync_toast = Some(format!("Closed GitHub Issue #{gh_num}"));
+                            } else if status != IssueStatus::Done && prev.status == IssueStatus::Done
+                            {
+                                let _ = GitService::reopen_github_issue(&repo, gh_num);
+                                self.sync_toast = Some(format!("Reopened GitHub Issue #{gh_num}"));
+                            }
+                        }
+                    }
                     let _ = self.storage.record_activity(
                         &self.active_project_id,
                         if status == IssueStatus::Done {
@@ -626,12 +660,35 @@ impl NaxiosApp {
                         .unwrap_or_else(|_| "PF-099".into());
                     let hours = self.new_issue_hours.trim().parse::<u32>().unwrap_or(4);
                     let sprint_id = self.active_sprint().map(|s| s.id.clone());
+                    let desc = self.new_issue_desc.trim().to_string();
+                    let (gh_num, gh_url) = if let Some(repo) = self.active_repo_path() {
+                        if GitService::has_github_remote(&repo) {
+                            match GitService::create_github_issue(&repo, &title, &desc) {
+                                Ok((num, url)) => {
+                                    self.sync_toast =
+                                        Some(format!("Created {id} & synced to GitHub #{num}"));
+                                    (Some(num), Some(url))
+                                }
+                                Err(e) => {
+                                    self.sync_toast = Some(format!(
+                                        "Created {id} locally (GitHub sync skipped: {e})"
+                                    ));
+                                    (None, None)
+                                }
+                            }
+                        } else {
+                            (None, None)
+                        }
+                    } else {
+                        (None, None)
+                    };
+
                     let issue = Issue {
                         id: id.clone(),
                         project_id: self.active_project_id.clone(),
                         sprint_id,
                         title: title.clone(),
-                        description: self.new_issue_desc.trim().to_string(),
+                        description: desc,
                         status: self.new_issue_status,
                         priority: self.new_issue_priority,
                         difficulty: Difficulty::Medium,
@@ -642,6 +699,8 @@ impl NaxiosApp {
                         agent: None,
                         labels: vec![],
                         criteria: vec![],
+                        github_issue_number: gh_num,
+                        github_url: gh_url,
                     };
                     if self.storage.upsert_issue(&issue).is_ok() {
                         let _ = self.storage.record_activity(
@@ -811,6 +870,67 @@ impl NaxiosApp {
                     .is_ok()
                 {
                     self.reload_project_data();
+                }
+            }
+            Message::SyncGitHubIssues => {
+                if let Some(repo) = self.active_repo_path() {
+                    match GitService::list_github_issues(&repo) {
+                        Ok(gh_issues) => {
+                            let existing_nums: std::collections::HashSet<u64> = self
+                                .issues
+                                .iter()
+                                .filter_map(|i| i.github_issue_number)
+                                .collect();
+                            let prefix = self
+                                .active_project()
+                                .map(|p| p.key.clone())
+                                .unwrap_or_else(|| "GH".into());
+                            let mut imported = 0usize;
+                            for gi in gh_issues {
+                                if existing_nums.contains(&gi.number) {
+                                    continue;
+                                }
+                                let id = format!("{prefix}-GH{}", gi.number);
+                                let status = if gi.state.eq_ignore_ascii_case("CLOSED") {
+                                    IssueStatus::Done
+                                } else {
+                                    IssueStatus::Todo
+                                };
+                                let issue = Issue {
+                                    id,
+                                    project_id: self.active_project_id.clone(),
+                                    sprint_id: self.active_sprint().map(|s| s.id.clone()),
+                                    title: gi.title,
+                                    description: gi.body,
+                                    status,
+                                    priority: Priority::Medium,
+                                    difficulty: Difficulty::Medium,
+                                    estimate_hours: 3,
+                                    assignee: "You".into(),
+                                    epic: None,
+                                    branch: None,
+                                    agent: None,
+                                    labels: gi.labels,
+                                    criteria: vec![],
+                                    github_issue_number: Some(gi.number),
+                                    github_url: Some(gi.url),
+                                };
+                                if self.storage.upsert_issue(&issue).is_ok() {
+                                    imported += 1;
+                                }
+                            }
+                            self.sync_toast = Some(format!(
+                                "GitHub sync complete: {imported} new issue(s) imported."
+                            ));
+                            self.reload_project_data();
+                        }
+                        Err(e) => {
+                            self.sync_toast = Some(format!("GitHub sync failed: {e}"));
+                        }
+                    }
+                } else {
+                    self.sync_toast =
+                        Some("Attach a local GitHub repository in Git > Changes first.".into());
                 }
             }
             Message::OpenNewProject => {
@@ -1210,6 +1330,8 @@ impl NaxiosApp {
                         agent: None,
                         labels: vec!["planned".into()],
                         criteria: vec![],
+                        github_issue_number: None,
+                        github_url: None,
                     };
                     if self.storage.upsert_issue(&issue).is_ok() {
                         created += 1;

@@ -252,6 +252,10 @@ pub struct Issue {
     pub agent: Option<String>,
     pub labels: Vec<String>,
     pub criteria: Vec<AcceptanceCriterion>,
+    #[serde(default)]
+    pub github_issue_number: Option<u64>,
+    #[serde(default)]
+    pub github_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
