@@ -1235,6 +1235,14 @@ async fn git_workspace(
     tauri::async_runtime::spawn_blocking(move || {
         match action.as_str() {
             "groups" => GitService::group_preview(&repo),
+            "move_local_branch" | "apply_revert" => {
+                let review = serde_json::from_str(&a).map_err(|e| e.to_string())?;
+                if action == "apply_revert" {
+                    GitService::apply_revert(&repo, &review)
+                } else {
+                    GitService::move_local_branch(&repo, &review, &b)
+                }.map(serde_json::Value::String)
+            }
             "stage_group" => {
                 let ids: Vec<usize> = serde_json::from_str(&b).map_err(|e|e.to_string())?;
                 GitService::stage_group(&repo, &a, &ids).map(serde_json::Value::from)

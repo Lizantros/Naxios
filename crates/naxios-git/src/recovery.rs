@@ -1,4 +1,5 @@
 mod catalog;
+mod undo;
 use super::{no_window, CoreError, CoreResult, GitService};
 use serde_json::{json, Value};
 use std::{path::Path, process::Command};
@@ -447,6 +448,8 @@ impl GitService {
     }
     pub fn inspect(path: &Path, action: &str, a: &str, b: &str) -> CoreResult<Value> {
         match action {
+            "branch_inventory" => Self::branch_inventory(path),
+            "revert_preview" => Self::revert_preview(path, a, b),
             "capture_preview" => Self::capture_preview(path),
             "catalog" => Self::catalog(path),
             "point_files" => Self::point_files(path, a),
@@ -688,6 +691,96 @@ mod tests {
         assert_eq!(GitService::catalog(&q).unwrap(), json!([]));
         assert!(GitService::recover(&q, id).is_err());
         assert!(GitService::inspect(&q, "point_files", id, "").is_err());
+    }
+    #[test]
+    fn retired_branch_preserves_tracking_and_rejects_reused_name() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        git(&p, &["branch", "--track", "topic", "main"]).unwrap();
+        let rows = GitService::branch_inventory(&p).unwrap();
+        assert!(GitService::move_local_branch(&p, &rows[0], "").is_err());
+        GitService::move_local_branch(&p, &rows[1], "").unwrap();
+        let retired = GitService::branch_inventory(&p).unwrap()[1].clone();
+        git(&p, &["branch", "topic"]).unwrap();
+        assert!(GitService::move_local_branch(&p, &retired, "topic").is_err());
+        GitService::move_local_branch(&p, &retired, "returned").unwrap();
+        assert_eq!(git(&p, &["rev-parse", "returned"]).unwrap(), rows[1]["tip"]);
+        assert_eq!(
+            git(&p, &["rev-parse", "--abbrev-ref", "returned@{u}"]).unwrap(),
+            "main"
+        );
+    }
+    #[test]
+    fn revert_preserves_history_and_rejects_stale_work() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        let base = resolve(&p, "HEAD").unwrap();
+        fs::write(p.join("file"), "edit").unwrap();
+        git(&p, &["commit", "-am", "edit"]).unwrap();
+        let id = resolve(&p, "HEAD").unwrap();
+        let review = GitService::revert_preview(&p, &id, &base).unwrap();
+        fs::write(p.join("file"), "later").unwrap();
+        assert!(GitService::apply_revert(&p, &review).is_err());
+        assert_eq!(fs::read(p.join("file")).unwrap(), b"later");
+        fs::write(p.join("file"), "edit").unwrap();
+        GitService::apply_revert(&p, &review).unwrap();
+        assert_eq!(git(&p, &["rev-parse", "HEAD^"]).unwrap(), id);
+        assert_eq!(fs::read(p.join("file")).unwrap(), b"base\n");
+        assert!(GitService::apply_revert(&p, &review).is_err());
+    }
+    #[test]
+    fn merge_revert_uses_selected_mainline() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        git(&p, &["switch", "-c", "side"]).unwrap();
+        fs::write(p.join("file"), "side").unwrap();
+        git(&p, &["commit", "-am", "side"]).unwrap();
+        git(&p, &["switch", "main"]).unwrap();
+        fs::write(p.join("extra"), "main").unwrap();
+        git(&p, &["add", "extra"]).unwrap();
+        git(&p, &["commit", "-m", "main"]).unwrap();
+        git(&p, &["merge", "--no-edit", "side"]).unwrap();
+        let id = resolve(&p, "HEAD").unwrap();
+        let review =
+            GitService::revert_preview(&p, &id, &resolve(&p, "refs/heads/side").unwrap()).unwrap();
+        assert_eq!(review["mainline"], 2);
+        GitService::apply_revert(&p, &review).unwrap();
+        assert!(!p.join("extra").exists());
+        assert_eq!(fs::read(p.join("file")).unwrap(), b"side");
+    }
+    #[test]
+    fn named_push_only_sends_the_selected_tip() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        let remote = f.0.join("remote.git");
+        git(&p, &["init", "--bare", "../remote.git"]).unwrap();
+        git(&p, &["remote", "add", "origin", "../remote.git"]).unwrap();
+        git(&p, &["branch", "feature/topic"]).unwrap();
+        git(&p, &["commit", "--allow-empty", "-m", "unrelated"]).unwrap();
+        GitService::push_named_branch(&p, "feature/topic").unwrap();
+        assert_eq!(
+            resolve(&remote, "refs/heads/feature/topic").unwrap(),
+            resolve(&p, "refs/heads/feature/topic").unwrap()
+        );
+        assert!(resolve(&remote, "refs/heads/main").is_err());
+        assert!(GitService::push_named_branch(&p, "main:other").is_err());
+    }
+    #[test]
+    fn conflicting_revert_is_preview_only() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        let base = resolve(&p, "HEAD").unwrap();
+        fs::write(p.join("file"), "edit\n").unwrap();
+        git(&p, &["commit", "-am", "edit"]).unwrap();
+        let id = resolve(&p, "HEAD").unwrap();
+        fs::write(p.join("file"), "later\n").unwrap();
+        git(&p, &["commit", "-am", "later"]).unwrap();
+        let head = resolve(&p, "HEAD").unwrap();
+        let review = GitService::revert_preview(&p, &id, &base).unwrap();
+        assert_eq!(review["conflicts"][0], "file");
+        assert!(GitService::apply_revert(&p, &review).is_err());
+        assert_eq!(resolve(&p, "HEAD").unwrap(), head);
+        assert!(git(&p, &["status", "--porcelain"]).unwrap().is_empty());
     }
     #[test]
     fn failed_checkpoint_prevents_staging() {
