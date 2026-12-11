@@ -356,6 +356,10 @@ impl NaxiosApp {
             "Add user authentication with secure sessions and login.".to_string();
         let proposed_plan = generate_feature_plan(&default_prompt);
 
+        let dark_glass = media::load_dark_theme_pref();
+        let media_assets = media::MediaAssets::load(dark_glass);
+        let now = Instant::now();
+
         let app = Self {
             storage,
             workspaces,
@@ -393,18 +397,18 @@ impl NaxiosApp {
             project_tab: ProjectTab::Overview,
             selected_issue_id: None,
             board_list_mode: false,
-            dark_glass: media::load_dark_theme_pref(),
+            dark_glass,
             language: Language::Fr,
             focus_mode: false,
             tutorial_step: None,
             guide_chapter: 0,
             anim_t: 0.0,
             splash_t: 0.0,
-            splash_started: Instant::now(),
+            splash_started: now,
             splash_elapsed: 0.0,
-            float_started: Instant::now(),
+            float_started: now,
             float_phase: 0.0,
-            media: media::MediaAssets::load(),
+            media: media_assets,
             project_menu_open: false,
             menu_anim_t: 0.0,
             hovered_rail: None,
@@ -1259,6 +1263,7 @@ impl NaxiosApp {
                     self.splash_t = (self.splash_elapsed / media::SPLASH_TOTAL_SECS).min(1.0);
                     if self.splash_t >= 1.0 {
                         self.anim_t = 0.0;
+                        self.media.release_splash_frames();
                     }
                     return Task::none();
                 }
@@ -1691,9 +1696,7 @@ impl NaxiosApp {
 
     /// Theme-aware Blender MP4 boot splash screen playing 2 full loops with synchronized typewriter title.
     fn view_splash_screen(&self) -> Element<'_, Message> {
-        let frame_handle = self
-            .media
-            .splash_frame(self.dark_glass, self.splash_elapsed);
+        let frame_handle = self.media.splash_frame(self.splash_elapsed);
 
         let video_bg = image(frame_handle)
             .width(Length::Fill)
@@ -1844,7 +1847,7 @@ impl NaxiosApp {
             container(
                 column![
                     container(
-                        image(self.media.logo_cube.clone())
+                        image(self.media.logo_cube(self.dark_glass))
                             .width(42)
                             .height(42)
                             .content_fit(ContentFit::Contain),
