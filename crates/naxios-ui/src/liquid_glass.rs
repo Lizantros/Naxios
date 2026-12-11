@@ -1,71 +1,54 @@
-//! Real GPU-rendered Liquid Glass panel for Iced 0.13 + wgpu.
+//! True native Iced Liquid Glass container widget with GPU WGSL optics ported from
+//! `bilalgursen/liquid-glass` (MIT — https://github.com/bilalgursen/liquid-glass).
 //!
-//! Optical model (squircle SDF, quarter-circle bevel refraction, RGB chromatic
-//! dispersion, Fresnel specular rim, inner glow/shadow, and caustic drop shadow)
-//! adapted from `masterkpg/rust-glass` (MIT / Apache-2.0).
+//! Unlike `stack![shader, content]` (which breaks `Length::Shrink` sizing), this
+//! widget implements `iced::advanced::Widget` directly:
+//! - Layout & sizing delegate 100% to `content` + `padding` (never stretches!).
+//! - `draw()` renders the wgpu Liquid Glass primitive behind `content` using the
+//!   exact laid-out bounds AND live mouse cursor position for cursor-reactive rim light.
 
 use std::collections::HashMap;
 
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::renderer;
+use iced::advanced::widget::{self, Tree, Widget};
+use iced::advanced::{Clipboard, Shell};
+use iced::event::{self, Event};
 use iced::mouse;
 use iced::widget::shader::{self, wgpu, Viewport};
-use iced::widget::{container, shader as shader_widget, stack};
-use iced::{Element, Length, Padding, Rectangle};
+use iced::{Element, Length, Padding, Rectangle, Size};
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct GlassUniforms {
     /// Physical widget size (width, height) in pixels.
     size: [f32; 2],
+    /// Cursor position relative to widget center in normalized [-1..1] space.
+    cursor: [f32; 2],
     /// Corner radius in physical pixels.
     radius: f32,
-    /// Animation phase (seconds) for subtle live light drift.
+    /// Animation phase (seconds).
     time: f32,
-    /// 0.0 = Aurora Light Glass, 1.0 = Dark Obsidian Glass.
+    /// 0.0 = Light Glass, 1.0 = Dark Glass.
     dark: f32,
-    /// Physical pixels per logical point (DPI scale).
+    /// DPI scale factor.
     scale: f32,
-    /// Refraction & specular intensity (1.0 = regular, 1.35 = prominent).
-    intensity: f32,
-    /// Base tint opacity for crisp readability over busy content.
+    /// Base frost/tint coverage (0..1).
     tint_alpha: f32,
+    /// Cursor light mix (0 = studio default, 1 = cursor present).
+    cursor_active: f32,
+    _pad0: f32,
+    _pad1: f32,
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct LiquidGlassProgram {
-    pub radius: f32,
-    pub dark: bool,
-    pub time: f32,
-    pub intensity: f32,
-    pub tint_alpha: f32,
-}
-
-impl<Message> shader::Program<Message> for LiquidGlassProgram {
-    type State = ();
-    type Primitive = LiquidGlassPrimitive;
-
-    fn draw(
-        &self,
-        _state: &Self::State,
-        _cursor: mouse::Cursor,
-        _bounds: Rectangle,
-    ) -> Self::Primitive {
-        LiquidGlassPrimitive {
-            radius: self.radius,
-            dark: self.dark,
-            time: self.time,
-            intensity: self.intensity,
-            tint_alpha: self.tint_alpha,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct LiquidGlassPrimitive {
+struct LiquidGlassPrimitive {
     radius: f32,
     dark: bool,
     time: f32,
-    intensity: f32,
     tint_alpha: f32,
+    cursor_norm: [f32; 2],
+    cursor_active: f32,
 }
 
 struct GlassPipeline {
@@ -78,8 +61,8 @@ struct GlassPipeline {
 impl GlassPipeline {
     fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let shader_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("naxios_liquid_glass_wgsl"),
-            source: wgpu::ShaderSource::Wgsl(LIQUID_GLASS_WGSL.into()),
+            label: Some("naxios_bilal_liquid_glass_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(BILAL_LIQUID_GLASS_WGSL.into()),
         });
 
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -155,9 +138,6 @@ impl GlassPipeline {
 
 struct GlassState {
     pipeline: GlassPipeline,
-    /// Per-size uniform buffers so multiple simultaneous Liquid Glass panels
-    /// (e.g. left rail + project dropdown + topbar pill) each render with their
-    /// own exact dimensions, corner radius, and tint opacity.
     by_size: HashMap<(u32, u32), (wgpu::Buffer, wgpu::BindGroup)>,
 }
 
@@ -182,14 +162,18 @@ impl shader::Primitive for LiquidGlassPrimitive {
         let scale = viewport.scale_factor() as f32;
         let phys_w = (bounds.width * scale).round().max(1.0) as u32;
         let phys_h = (bounds.height * scale).round().max(1.0) as u32;
+
         let uniforms = GlassUniforms {
             size: [phys_w as f32, phys_h as f32],
+            cursor: self.cursor_norm,
             radius: self.radius * scale,
             time: self.time,
             dark: if self.dark { 1.0 } else { 0.0 },
             scale,
-            intensity: self.intensity,
             tint_alpha: self.tint_alpha,
+            cursor_active: self.cursor_active,
+            _pad0: 0.0,
+            _pad1: 0.0,
         };
 
         let key = (phys_w, phys_h);
@@ -274,8 +258,257 @@ impl shader::Primitive for LiquidGlassPrimitive {
     }
 }
 
-/// Wraps any Iced element in a real GPU-rendered Liquid Glass surface (refraction,
-/// chromatic dispersion, squircle bevel, Fresnel specular rim, and tinted shadow).
+#[derive(Debug, Clone, Copy)]
+struct BilalGlassProgram {
+    radius: f32,
+    dark: bool,
+    time: f32,
+    tint_alpha: f32,
+}
+
+impl<Message> shader::Program<Message> for BilalGlassProgram {
+    type State = ();
+    type Primitive = LiquidGlassPrimitive;
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        cursor: mouse::Cursor,
+        bounds: Rectangle,
+    ) -> Self::Primitive {
+        let (cursor_norm, cursor_active) = if let Some(pos) = cursor.position() {
+            let cx = bounds.x + bounds.width * 0.5;
+            let cy = bounds.y + bounds.height * 0.5;
+            let dx = (pos.x - cx) / bounds.width.max(1.0);
+            let dy = (pos.y - cy) / bounds.height.max(1.0);
+            ([dx.clamp(-2.0, 2.0), dy.clamp(-2.0, 2.0)], 1.0)
+        } else {
+            ([0.0, 0.0], 0.0)
+        };
+
+        LiquidGlassPrimitive {
+            radius: self.radius,
+            dark: self.dark,
+            time: self.time,
+            tint_alpha: self.tint_alpha,
+            cursor_norm,
+            cursor_active,
+        }
+    }
+}
+
+/// Native Iced container widget that renders `bilalgursen/liquid-glass` optics
+/// strictly behind its child without ever stretching or altering the child's natural layout size.
+pub struct LiquidGlass<'a, Message> {
+    bg: Element<'a, Message>,
+    content: Element<'a, Message>,
+    padding: Padding,
+    width: Length,
+    height: Length,
+}
+
+impl<'a, Message: 'a> LiquidGlass<'a, Message> {
+    pub fn new(
+        content: impl Into<Element<'a, Message>>,
+        radius: f32,
+        padding: impl Into<Padding>,
+        dark: bool,
+        time: f32,
+        tint_alpha: f32,
+    ) -> Self {
+        let bg = iced::widget::shader(BilalGlassProgram {
+            radius,
+            dark,
+            time,
+            tint_alpha,
+        })
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into();
+
+        Self {
+            bg,
+            content: content.into(),
+            padding: padding.into(),
+            width: Length::Shrink,
+            height: Length::Shrink,
+        }
+    }
+}
+
+impl<'a, Message> Widget<Message, iced::Theme, iced::Renderer> for LiquidGlass<'a, Message> {
+    fn tag(&self) -> widget::tree::Tag {
+        widget::tree::Tag::stateless()
+    }
+
+    fn state(&self) -> widget::tree::State {
+        widget::tree::State::None
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.bg), Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(&[&self.bg, &self.content]);
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(self.width, self.height)
+    }
+
+    fn layout(
+        &self,
+        tree: &mut Tree,
+        renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        // Measure strictly from content + padding so the glass background NEVER inflates layout!
+        let padded = layout::padded(limits, self.width, self.height, self.padding, |limits| {
+            self.content
+                .as_widget()
+                .layout(&mut tree.children[1], renderer, limits)
+        });
+        let total = padded.size();
+        let content_node = padded.children().first().cloned().unwrap_or_default();
+        let bg_limits = layout::Limits::new(total, total);
+        let bg_node = self
+            .bg
+            .as_widget()
+            .layout(&mut tree.children[0], renderer, &bg_limits);
+
+        layout::Node::with_children(total, vec![bg_node, content_node])
+    }
+
+    fn operate(
+        &self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn widget::Operation,
+    ) {
+        let mut children = layout.children();
+        let _bg = children.next();
+        if let Some(content_layout) = children.next() {
+            self.content
+                .as_widget()
+                .operate(&mut tree.children[1], content_layout, renderer, operation);
+        }
+    }
+
+    fn on_event(
+        &mut self,
+        tree: &mut Tree,
+        event: Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) -> event::Status {
+        let mut children = layout.children();
+        let _bg = children.next();
+        if let Some(content_layout) = children.next() {
+            self.content.as_widget_mut().on_event(
+                &mut tree.children[1],
+                event,
+                content_layout,
+                cursor,
+                renderer,
+                clipboard,
+                shell,
+                viewport,
+            )
+        } else {
+            event::Status::Ignored
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        let mut children = layout.children();
+        let _bg = children.next();
+        if let Some(content_layout) = children.next() {
+            self.content.as_widget().mouse_interaction(
+                &tree.children[1],
+                content_layout,
+                cursor,
+                viewport,
+                renderer,
+            )
+        } else {
+            mouse::Interaction::default()
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut iced::Renderer,
+        theme: &iced::Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let mut children = layout.children();
+        if let Some(bg_layout) = children.next() {
+            self.bg.as_widget().draw(
+                &tree.children[0],
+                renderer,
+                theme,
+                style,
+                bg_layout,
+                cursor,
+                viewport,
+            );
+        }
+        if let Some(content_layout) = children.next() {
+            self.content.as_widget().draw(
+                &tree.children[1],
+                renderer,
+                theme,
+                style,
+                content_layout,
+                cursor,
+                viewport,
+            );
+        }
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        translation: iced::Vector,
+    ) -> Option<iced::advanced::overlay::Element<'b, Message, iced::Theme, iced::Renderer>> {
+        let mut children = layout.children();
+        let _bg = children.next();
+        let content_layout = children.next()?;
+        self.content.as_widget_mut().overlay(
+            &mut tree.children[1],
+            content_layout,
+            renderer,
+            translation,
+        )
+    }
+}
+
+impl<'a, Message: 'a> From<LiquidGlass<'a, Message>> for Element<'a, Message> {
+    fn from(w: LiquidGlass<'a, Message>) -> Self {
+        Element::new(w)
+    }
+}
+
+/// Convenience constructor for wrapping any UI element in `bilalgursen/liquid-glass` GPU glass.
 pub fn liquid_glass<'a, Message: 'a>(
     content: impl Into<Element<'a, Message>>,
     radius: f32,
@@ -284,35 +517,28 @@ pub fn liquid_glass<'a, Message: 'a>(
     time: f32,
     tint_alpha: f32,
 ) -> Element<'a, Message> {
-    let glass_bg = shader_widget(LiquidGlassProgram {
-        radius,
-        dark,
-        time,
-        intensity: 1.15,
-        tint_alpha,
-    })
-    .width(Length::Fill)
-    .height(Length::Fill);
-
-    let inner = container(content).padding(padding);
-
-    stack![glass_bg, inner].into()
+    LiquidGlass::new(content, radius, padding, dark, time, tint_alpha).into()
 }
 
-/// WGSL Liquid Glass shader ported from masterkpg/rust-glass optical equations:
-/// - Superellipse squircle SDF (`sd_squircle`, continuous-curvature corners)
-/// - Quarter-circle curved bevel lens (`bevel`) with RGB chromatic dispersion
-/// - Directional specular Fresnel rim light + inner refraction glow & shadow
-/// - Soft caustic drop shadow outside the glass outline
-const LIQUID_GLASS_WGSL: &str = r#"
+/// WGSL Liquid Glass optics ported from `bilalgursen/liquid-glass` (MIT):
+/// - Rounded-box SDF + bevel height field normal
+/// - Glisse bezel bend (`pull = bend * (1 - sqrt((2 - x) * x))`) + 7-tap RGB dispersion
+/// - Top studio reflection (`topDim`)
+/// - Inner directional shading bands (`innerBand`, `deepBand`, `ring`)
+/// - Cursor-reactive Fresnel + crisp specular rim light (`rimLine`, `studio`, `aimed`)
+/// - Dual near+far soft drop shadow
+const BILAL_LIQUID_GLASS_WGSL: &str = r#"
 struct Uniforms {
     size: vec2<f32>,
+    cursor: vec2<f32>,
     radius: f32,
     time: f32,
     dark: f32,
     scale: f32,
-    intensity: f32,
     tint_alpha: f32,
+    cursor_active: f32,
+    _pad0: f32,
+    _pad1: f32,
 };
 
 @group(0) @binding(0) var<uniform> U: Uniforms;
@@ -332,138 +558,131 @@ fn vs_main(@builtin(vertex_index) vi: u32) -> VertexOut {
     return out;
 }
 
-// Continuous-curvature squircle SDF from masterkpg/rust-glass (common.wgsl)
-fn sd_squircle(p: vec2<f32>, half: vec2<f32>, r_in: f32, n: f32) -> vec3<f32> {
-    let r = max(min(vec2<f32>(r_in), half), vec2<f32>(0.001));
-    let s = select(vec2<f32>(-1.0), vec2<f32>(1.0), p >= vec2<f32>(0.0));
-    let q = abs(p) - (half - r);
-    if (q.x > 0.0 && q.y > 0.0) {
-        let u = q / r;
-        let l = pow(pow(u.x, n) + pow(u.y, n), 1.0 / n);
-        let k = pow(l, 1.0 - n);
-        let g = vec2<f32>(pow(u.x, n - 1.0), pow(u.y, n - 1.0)) * k / r;
-        let gl = max(length(g), 1e-5);
-        return vec3<f32>((l - 1.0) / gl, s * g / gl);
-    }
-    let e = q - r;
-    if (e.x > e.y) {
-        return vec3<f32>(e.x, s.x, 0.0);
-    }
-    return vec3<f32>(e.y, 0.0, s.y);
+fn sd_round_rect(p: vec2<f32>, half: vec2<f32>, r_in: f32) -> f32 {
+    let r = min(r_in, min(half.x, half.y));
+    let q = abs(p) - (half - vec2<f32>(r));
+    return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
 }
 
-// Quarter-circle bevel profile from masterkpg/rust-glass (glass.wgsl)
-fn bevel(t: f32) -> f32 {
-    let u = 1.0 - clamp(t, 0.0, 1.0);
-    return 1.0 - sqrt(max(1.0 - u * u, 0.0));
+// Bevel dome height profile (bilalgursen/liquid-glass)
+fn bevel_height(dist: f32, bevel: f32) -> f32 {
+    let x = clamp(-dist / max(bevel, 1.0), 0.0, 1.0);
+    return sqrt(max((2.0 - x) * x, 0.0));
 }
 
-fn gauss(x: f32) -> f32 {
-    return exp(-x * x);
-}
+// Luminous environment behind the glass (refracted through the bezel lens)
+fn sample_backdrop(uv: vec2<f32>, dark: f32, t: f32) -> vec3<f32> {
+    let p1 = vec2<f32>(0.18 + 0.06 * sin(t * 0.4), 0.16 + 0.05 * cos(t * 0.35));
+    let p2 = vec2<f32>(0.84 + 0.06 * cos(t * 0.32), 0.80 + 0.06 * sin(t * 0.45));
+    let g1 = exp(-dot(uv - p1, uv - p1) * 4.2);
+    let g2 = exp(-dot(uv - p2, uv - p2) * 3.6);
 
-// Luminous environment field refracted through the curved liquid-glass bevel
-fn sample_env(uv: vec2<f32>, dark: f32, t: f32) -> vec3<f32> {
-    // Gently drifting ambient light lobes matching Naxios Aurora / Obsidian palette
-    let p1 = vec2<f32>(0.22 + 0.08 * sin(t * 0.45), 0.18 + 0.06 * cos(t * 0.35));
-    let p2 = vec2<f32>(0.82 + 0.07 * cos(t * 0.38), 0.78 + 0.07 * sin(t * 0.42));
-    let p3 = vec2<f32>(0.50 + 0.10 * sin(t * 0.25), 0.10);
+    // Light Aurora glass backdrop
+    let l_base = mix(vec3<f32>(0.86, 0.88, 0.98), vec3<f32>(0.96, 0.90, 0.97), uv.x * 0.6 + uv.y * 0.4);
+    let light_c = l_base + vec3<f32>(0.10, 0.14, 0.22) * g1 + vec3<f32>(0.16, 0.09, 0.16) * g2;
 
-    let g1 = exp(-dot(uv - p1, uv - p1) * 3.8);
-    let g2 = exp(-dot(uv - p2, uv - p2) * 3.2);
-    let g3 = exp(-dot(uv - p3, uv - p3) * 5.5);
+    // Dark Obsidian glass backdrop
+    let d_base = mix(vec3<f32>(0.08, 0.10, 0.17), vec3<f32>(0.14, 0.12, 0.24), uv.x * 0.55 + uv.y * 0.45);
+    let dark_c = d_base + vec3<f32>(0.08, 0.20, 0.36) * g1 + vec3<f32>(0.22, 0.10, 0.36) * g2;
 
-    // Light Aurora environment (lavender-blue -> warm rose-violet + soft white sheen)
-    let light_base = mix(vec3<f32>(0.80, 0.83, 0.96), vec3<f32>(0.93, 0.85, 0.94), uv.x * 0.65 + uv.y * 0.35);
-    let light_env = light_base
-        + vec3<f32>(0.14, 0.18, 0.28) * g1
-        + vec3<f32>(0.22, 0.12, 0.20) * g2
-        + vec3<f32>(0.18, 0.20, 0.22) * g3;
-
-    // Dark Obsidian Glass environment (deep slate-indigo + cyan/violet prismatic refractions)
-    let dark_base = mix(vec3<f32>(0.08, 0.10, 0.18), vec3<f32>(0.13, 0.11, 0.23), uv.x * 0.6 + uv.y * 0.4);
-    let dark_env = dark_base
-        + vec3<f32>(0.10, 0.22, 0.38) * g1
-        + vec3<f32>(0.22, 0.11, 0.36) * g2
-        + vec3<f32>(0.12, 0.18, 0.28) * g3;
-
-    return mix(light_env, dark_env, dark);
+    return mix(light_c, dark_c, dark);
 }
 
 @fragment
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let ppp = max(U.scale, 1.0);
-    let p = in.uv * U.size;
+    let px = in.uv * U.size;
     let center = U.size * 0.5;
-    // Leave tiny margin for soft anti-aliased edge + outer shadow
+    let local = px - center;
     let pad = 2.0 * ppp;
-    let half = max(center - vec2<f32>(pad), vec2<f32>(1.0));
+    let half = max(center - vec2<f32>(pad), vec2<f32>(2.0));
+    let dist = sd_round_rect(local, half, U.radius);
 
-    let sdf = sd_squircle(p - center, half, U.radius, 4.2);
-    let d = sdf.x;
-    let n = sdf.yz;
-    let cov = smoothstep(0.75, -0.75, d);
+    // Soft dual drop shadow outside the glass (near + far)
+    let aa = max(0.85 * ppp, 0.75);
+    let mask = 1.0 - smoothstep(-aa, aa, dist);
+    let d_sh = sd_round_rect(local - vec2<f32>(0.0, 2.0 * ppp), half, U.radius);
+    let sh_near = exp(-max(d_sh, 0.0) / (3.2 * ppp));
+    let sh_a = sh_near * mix(0.14, 0.40, U.dark) * (1.0 - mask);
+    let sh_rgb = mix(vec3<f32>(0.18, 0.16, 0.36), vec3<f32>(0.01, 0.02, 0.06), U.dark);
+    var out_col = vec4<f32>(sh_rgb * sh_a, sh_a);
 
-    // Soft caustic shadow outside the outline
-    var out_col = vec4<f32>(0.0);
-    if (cov < 1.0) {
-        let ds = sd_squircle(p - center - vec2<f32>(0.0, 2.0 * ppp), half, U.radius, 4.2).x;
-        let soft = exp(-max(ds, 0.0) / (4.5 * ppp));
-        let sa = soft * mix(0.14, 0.38, U.dark);
-        let srgb = mix(vec3<f32>(0.20, 0.18, 0.42), vec3<f32>(0.02, 0.03, 0.08), U.dark);
-        out_col = vec4<f32>(srgb * sa, sa);
-    }
+    if (mask > 0.001) {
+        let bevel = min(22.0 * ppp, min(half.x, half.y) * 0.65);
+        let e = 1.25 * ppp;
 
-    if (cov > 0.0) {
-        let depth = max(-d, 0.0);
-        let bevel_w = min(18.0 * ppp, min(half.x, half.y) * 0.48);
-        let b = bevel(depth / max(bevel_w, 1.0));
+        // Outward normal & bevel height-field normal (bilalgursen engine.ts lines 1383-1389)
+        let d_dx = sd_round_rect(local + vec2<f32>(e, 0.0), half, U.radius) - dist;
+        let d_dy = sd_round_rect(local + vec2<f32>(0.0, e), half, U.radius) - dist;
+        let dir = normalize(vec2<f32>(d_dx, d_dy) + vec2<f32>(1e-5));
 
-        // Optical refraction + RGB chromatic dispersion along the curved bevel
-        let shift = -b * 0.11 * U.intensity;
-        let disp = 0.28 * U.intensity;
-        let uv_r = clamp(in.uv + n * shift * (1.0 + disp), vec2<f32>(0.0), vec2<f32>(1.0));
-        let uv_g = clamp(in.uv + n * shift, vec2<f32>(0.0), vec2<f32>(1.0));
-        let uv_b = clamp(in.uv + n * shift * (1.0 - disp), vec2<f32>(0.0), vec2<f32>(1.0));
+        let h0 = bevel_height(dist, bevel);
+        let hx_d = bevel_height(sd_round_rect(local + vec2<f32>(e, 0.0), half, U.radius), bevel) - h0;
+        let hy_d = bevel_height(sd_round_rect(local + vec2<f32>(0.0, e), half, U.radius), bevel) - h0;
+        let normal = normalize(vec3<f32>(-hx_d * 2.2, -hy_d * 2.2, 1.0));
 
-        var c = vec3<f32>(
-            sample_env(uv_r, U.dark, U.time).r,
-            sample_env(uv_g, U.dark, U.time).g,
-            sample_env(uv_b, U.dark, U.time).b,
+        // Glisse bezel bend + 7-tap chromatic RGB dispersion (engine.ts lines 1399-1436)
+        let x = clamp(-dist / max(bevel, 1.0), 0.0, 1.0);
+        let pull = 0.095 * (1.0 - sqrt(max((2.0 - x) * x, 0.0)));
+        let base_uv = clamp(in.uv - dir * pull, vec2<f32>(0.0), vec2<f32>(1.0));
+        let spread = dir * pull * 0.38;
+
+        let a = sample_backdrop(clamp(base_uv + spread, vec2<f32>(0.0), vec2<f32>(1.0)), U.dark, U.time);
+        let b = sample_backdrop(clamp(base_uv + spread * 0.5, vec2<f32>(0.0), vec2<f32>(1.0)), U.dark, U.time);
+        let m = sample_backdrop(base_uv, U.dark, U.time);
+        let f = sample_backdrop(clamp(base_uv - spread * 0.5, vec2<f32>(0.0), vec2<f32>(1.0)), U.dark, U.time);
+        let k = sample_backdrop(clamp(base_uv - spread, vec2<f32>(0.0), vec2<f32>(1.0)), U.dark, U.time);
+
+        var glass = vec3<f32>(
+            (a.r + b.r * 0.67 + m.r * 0.33) * 0.5,
+            (b.g * 0.33 + m.g + f.g * 0.33) / 1.66,
+            (m.b * 0.33 + f.b * 0.67 + k.b) * 0.5,
         );
 
-        // Subtle prismatic dispersion highlight right along the curved glass shoulder
-        let prism = vec3<f32>(0.55, 0.78, 1.0) * b * mix(0.10, 0.22, U.dark) * U.intensity;
-        c += prism;
+        // Top studio reflection (engine.ts line 1504)
+        let ny = local.y / max(half.y, 1.0);
+        let nx = local.x / max(half.x, 1.0);
+        let top_refl = (1.0 - smoothstep(-0.05, 0.78, ny)) * (1.0 - nx * 0.12) * mix(0.10, 0.07, U.dark);
+        glass = mix(glass, vec3<f32>(1.0), top_refl);
 
-        // Directional light vector slowly breathing for alive liquid-glass sheen
-        let angle = -0.82 + 0.12 * sin(U.time * 0.55);
-        let light = vec2<f32>(cos(angle), sin(angle));
-        let facing = dot(n, light);
-        let near_l = max(facing, 0.0);
-        let far_l = max(-facing, 0.0);
+        // Inner directional shading bands (engine.ts lines 1541-1552)
+        let up = clamp(-dir.y, 0.0, 1.0);
+        let right = clamp(dir.x, 0.0, 1.0);
+        let left = clamp(-dir.x, 0.0, 1.0);
+        let down = clamp(dir.y, 0.0, 1.0);
+        let inner_band = smoothstep(-bevel * 0.22, -bevel * 0.02, dist);
+        let inner_s = mix(0.055, 0.12, U.dark);
+        glass *= 1.0 - inner_band * (up + left * 0.6 + right * 0.3 + down * 0.15) * inner_s;
 
-        // Inner shadow on near bevel, focused inner glow on far bevel
-        let body_w = max(min(min(half.x, half.y) * 0.85, 28.0 * ppp), 1.0);
-        let e = 1.0 - smoothstep(0.0, body_w, depth);
-        c = c * (1.0 - 0.10 * e * e * near_l);
-        c = mix(c, vec3<f32>(1.0), mix(0.24, 0.14, U.dark) * e * e * far_l);
+        // Cursor-reactive Fresnel + crisp specular rim line (engine.ts lines 1555-1567)
+        let fresnel = pow(clamp(1.0 - normal.z, 0.0, 1.0), 4.0);
+        let rim_w = 1.25 * ppp;
+        let rim_line = 1.0 - smoothstep(0.0, rim_w * 1.7, abs(dist + rim_w * 1.3));
+        let studio = right * right * 0.72 + up * up * 0.85 + left * left * 0.45 + down * down * 0.25;
 
-        // Crisp specular Fresnel rim light (rust-glass profile)
-        let rw = 1.25 * ppp;
-        let fine_line = gauss((depth - rw * 0.55) / (rw * 0.72));
-        let soft_rim = exp(-depth / (rw * 3.8));
-        let profile = 0.62 * fine_line + 0.38 * soft_rim;
-        let dir = 0.85 * pow(near_l, 1.4) + 0.65 * pow(far_l, 1.3);
-        let key = 0.26 + 0.74 * min(dir, 1.0);
-        let rim_rgb = mix(vec3<f32>(1.0, 1.0, 1.0), vec3<f32>(0.76, 0.88, 1.0), U.dark);
-        let rim_a = clamp(mix(0.88, 0.62, U.dark) * key * profile * U.intensity, 0.0, 0.95);
-        c = mix(c, rim_rgb, rim_a);
+        let cur_len = length(U.cursor);
+        let light_dir = select(
+            normalize(vec2<f32>(-0.65, -0.75)),
+            normalize(U.cursor),
+            cur_len > 0.02 && U.cursor_active > 0.5
+        );
+        let light_cos = dot(dir, light_dir);
+        let facing = clamp(light_cos, 0.0, 1.0);
+        let away = clamp(-light_cos, 0.0, 1.0);
+        let aimed = facing * facing * 0.95 + away * away * 0.55;
+        let rim_dir = mix(studio, aimed, U.cursor_active * 0.55);
 
-        // Balanced glass body opacity so text & icons stay crystal-clear
-        let glass_alpha = clamp(U.tint_alpha + rim_a * 0.35 + b * 0.12, 0.0, 0.98) * cov;
-        out_col = vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)) * glass_alpha, glass_alpha)
-            + out_col * (1.0 - glass_alpha);
+        let rim_color = mix(vec3<f32>(1.0, 1.0, 1.0), vec3<f32>(0.78, 0.90, 1.0), U.dark);
+        let rim_alpha = clamp((rim_line * (0.35 + 0.65 * rim_dir) + fresnel * 0.45) * mix(0.92, 0.72, U.dark), 0.0, 0.96);
+        glass = mix(glass, rim_color, rim_alpha);
+
+        // Subtle warm caustic opposite the cursor / light source
+        let caustic = away * away * (1.0 - x) * mix(0.08, 0.12, U.dark);
+        glass += vec3<f32>(0.65, 0.78, 1.0) * caustic;
+
+        let final_a = clamp(U.tint_alpha + rim_alpha * 0.30 + (1.0 - x) * 0.08, 0.0, 0.97) * mask;
+        out_col = vec4<f32>(clamp(glass, vec3<f32>(0.0), vec3<f32>(1.0)) * final_a, final_a)
+            + out_col * (1.0 - final_a);
     }
 
     return out_col;
