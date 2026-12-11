@@ -7,7 +7,6 @@ use crate::Message;
 /// Smoothly animated GPU-accelerated Sprint Progress ring drawn via Iced Canvas.
 pub struct SprintRing {
     pub progress: f32, // 0.0..=1.0 (eased)
-    pub dark: bool,
     pub track_color: Color,
     pub arc_color: Color,
     pub fill_color: Color,
@@ -82,7 +81,6 @@ pub fn view_sprint_ring<'a>(progress: f32, dark: bool) -> Element<'a, Message> {
 
     Canvas::new(SprintRing {
         progress,
-        dark,
         track_color,
         arc_color,
         fill_color,

@@ -1,8 +1,10 @@
+pub mod docs;
 pub mod i18n;
 pub mod models;
 pub mod permissions;
 pub mod planner;
 
+pub use docs::*;
 pub use i18n::*;
 pub use models::*;
 pub use permissions::*;
