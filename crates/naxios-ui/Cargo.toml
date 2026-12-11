@@ -11,3 +11,4 @@ naxios-git = { path = "../naxios-git" }
 naxios-design = { path = "../naxios-design" }
 iced.workspace = true
 uuid.workspace = true
+image = { version = "0.24", default-features = false, features = ["jpeg"] }

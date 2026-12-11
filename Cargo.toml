@@ -26,3 +26,16 @@ dirs = "5.0"
 notify = "6.1"
 iced = { version = "0.13", features = ["wgpu", "svg", "image", "canvas", "advanced", "tokio"] }
 tokio = { version = "1.40", features = ["full"] }
+
+# Keep image/JPEG/PNG decoding at full release speed even during `cargo run`
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.jpeg-decoder]
+opt-level = 3
+
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.zune-inflate]
+opt-level = 3
