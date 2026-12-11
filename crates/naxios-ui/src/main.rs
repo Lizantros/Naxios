@@ -1,3 +1,4 @@
+mod liquid_glass;
 mod media;
 mod views;
 
@@ -1807,7 +1808,7 @@ impl NaxiosApp {
         let is_guide = self.route == SidebarRoute::Guide;
         let is_settings = self.route == SidebarRoute::Settings;
 
-        let rail_pill = container(
+        let rail_pill = container(liquid_glass::liquid_glass(
             column![
                 self.rail_btn(0, icons::FOLDER, is_projects, Message::SelectRoute(SidebarRoute::Projects)),
                 self.rail_btn(1, icons::INBOX, is_inbox, Message::SelectRoute(SidebarRoute::Inbox)),
@@ -1816,9 +1817,12 @@ impl NaxiosApp {
             ]
             .spacing(10)
             .align_x(Alignment::Center),
-        )
-        .padding([10, 8])
-        .style(ds::floating_rail_style);
+            26.0,
+            [12, 9],
+            self.dark_glass,
+            self.float_phase,
+            if self.dark_glass { 0.62 } else { 0.56 },
+        ));
 
         // Standalone Settings button (NO button-inside-a-button wrapper!)
         let bottom_settings = self.rail_btn(
@@ -1828,53 +1832,25 @@ impl NaxiosApp {
             Message::SelectRoute(SidebarRoute::Settings),
         );
 
-        // Floating 3D Blender glass cube logo with continuous smooth levitation & breathing caustic shadow
-        let wave = (self.float_phase * 2.2).sin(); // -1.0..1.0
-        let bob_top = 4.5 + wave * 4.0;
-        let shadow_w = 24.0 + wave * 4.5;
-        let shadow_alpha = if self.dark_glass {
-            0.28 + wave * 0.08
-        } else {
-            0.18 + wave * 0.06
-        };
-        let shadow_color = if self.dark_glass {
-            Color::from_rgba(0.42, 0.68, 1.0, shadow_alpha)
-        } else {
-            Color::from_rgba(0.45, 0.35, 0.88, shadow_alpha)
-        };
+        // Clean floating 3D Blender glass cube logo (zero clunky shadow, zero caustic bleed)
+        let wave = (self.float_phase * 2.2).sin();
+        let bob_top = 4.0 + wave * 3.5;
 
         let floating_logo = button(
             container(
-                column![
-                    container(
-                        image(self.media.logo_cube(self.dark_glass))
-                            .width(42)
-                            .height(42)
-                            .content_fit(ContentFit::Contain),
-                    )
-                    .padding(iced::Padding {
-                        top: bob_top,
-                        right: 0.0,
-                        bottom: 0.0,
-                        left: 0.0,
-                    }),
-                    vertical_space(),
-                    container(horizontal_space())
-                        .width(Length::Fixed(shadow_w))
-                        .height(4)
-                        .style(move |_t| container::Style {
-                            background: Some(shadow_color.into()),
-                            border: iced::Border {
-                                radius: 999.0.into(),
-                                ..Default::default()
-                            },
-                            ..Default::default()
-                        }),
-                ]
-                .align_x(Alignment::Center),
+                image(self.media.logo_cube(self.dark_glass))
+                    .width(42)
+                    .height(42)
+                    .content_fit(ContentFit::Contain),
             )
-            .width(50)
-            .height(56)
+            .padding(iced::Padding {
+                top: bob_top,
+                right: 0.0,
+                bottom: 0.0,
+                left: 0.0,
+            })
+            .width(48)
+            .height(52)
             .align_x(Alignment::Center),
         )
         .padding(0)
@@ -2014,7 +1990,7 @@ impl NaxiosApp {
             Language::En => Language::Fr,
         };
 
-        let right_pill = container(
+        let right_pill = container(liquid_glass::liquid_glass(
             row![
                 button(
                     row![
@@ -2043,9 +2019,12 @@ impl NaxiosApp {
             ]
             .spacing(2)
             .align_y(Alignment::Center),
-        )
-        .padding([3, 6])
-        .style(ds::glass_pill_style);
+            18.0,
+            [4, 8],
+            self.dark_glass,
+            self.float_phase,
+            if self.dark_glass { 0.62 } else { 0.56 },
+        ));
 
         column![
             row![
@@ -2101,7 +2080,7 @@ impl NaxiosApp {
             );
         }
 
-        let menu = container(
+        let menu = container(liquid_glass::liquid_glass(
             column![
                 proj_items,
                 container(horizontal_space())
@@ -2129,10 +2108,13 @@ impl NaxiosApp {
                     .on_press(Message::OpenNewProject),
             ]
             .spacing(12),
-        )
-        .width(270)
-        .padding(18)
-        .style(ds::glass_modal_style);
+            20.0,
+            18,
+            self.dark_glass,
+            self.float_phase,
+            if self.dark_glass { 0.80 } else { 0.78 },
+        ))
+        .width(276);
 
         // Clicking outside closes the dropdown
         mouse_area(
@@ -2407,7 +2389,7 @@ impl NaxiosApp {
             }
         }
 
-        let modal = container(
+        let modal = container(liquid_glass::liquid_glass(
             column![
                 row![
                     text_input("Type a command or search issues...", &self.command_query)
@@ -2434,10 +2416,13 @@ impl NaxiosApp {
                 .height(Length::Fixed(300.0)),
             ]
             .spacing(12),
-        )
-        .width(560)
-        .padding(16)
-        .style(ds::glass_modal_style);
+            20.0,
+            18,
+            self.dark_glass,
+            self.float_phase,
+            if self.dark_glass { 0.84 } else { 0.82 },
+        ))
+        .width(564);
 
         container(modal)
             .width(Length::Fill)
