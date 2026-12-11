@@ -56,3 +56,29 @@ Switch languages anytime in **Settings** (`English`, `Français`, `Deutsch`) or 
 - `Ctrl+K` (or `Cmd+K`): Open the **Command Palette** to jump to any screen or issue.
 - `Esc`: Close any modal or exit Focus Mode.
 - Click **Tutorial** (`?`) in the top bar anytime to replay the 5-step interactive walkthrough.
+
+## Git workspace preview
+
+- In **Git → Recovery**, save a checkpoint before editing. Automatic checkpoints cover tracked files and staging before supported Git actions. To include new non-ignored files, explicitly select that option on a manual checkpoint. Review for secrets before doing so. A checkpoint lives under `refs/naxios/checkpoints` in the repository. It is local and can be included in a mirror push. It is not an off-device backup.
+- Select a checkpoint to compare the original commit, staged changes and working files. Recovery creates a new sibling worktree and branch. Keep the original checkout until you have verified the recovered files. Checkpoints use Git trees, so ignored files, nested repository contents, file timestamps and editor buffers are outside their scope.
+- Expand **Review** before including new files. Files of 50 MiB or more are flagged. Ignored paths and unsupported entries are excluded. Refresh and review again if the file list changes.
+- Select a changed path to see separate staged and working diffs. **Pin** keeps a checkpoint out of cleanup. Choose an age and **Review cleanup** to see exactly which unselected, unpinned checkpoints will move. **Archive** lets you return them to the list. Archiving keeps the objects on disk.
+- To undo staging, select a checkpoint and choose **Preview staging undo**. Expand a text hunk to restore just that change, or review **Replace all staging** to restore the entire index. Both options leave working files intact and save a new checkpoint first. Binary changes, added or deleted files, and patches over 256 KB require full index recovery or a separate worktree. A changed HEAD requires a separate recovery worktree.
+- In **Git → Simulate**, choose source and destination. Fetch first if remote refs may have changed. Simulation reads committed revisions and writes Git objects without checking out either branch. A clean preview targeting the current branch can be applied after confirmation. A dirty checkout, changed branch or stale preview blocks application. Check the Conflicts tab if a real merge fails.
+- In **Git → History**, search loaded commits, expand older history and compare a merge against either parent. Search hides connecting lines so filtered results cannot imply false ancestry. The preview loads up to 2,000 commits. Diffs display up to 256 KB.
+- In **Git → Changes → Organize changes into commits**, select local keyword matching or split by area. Expand a block to correct its assignment. Staging one group writes to the current branch's index only. Check the staged diff and commit message, then commit and rescan. Rescanning discards manual grouping. Handle untracked files separately.
+- **Ctrl+K** recognizes keywords for these Git views. It only opens the relevant view. It never executes a merge or stages a patch.
+- MCP clients can list and create sprints, provide a criteria array when creating issues, set completion by criterion ID, inspect linked repositories, snapshot tracked work, recover into a worktree, and preview and stage reviewed blocks. Configure the client identity at process startup with `NAXIOS_MCP_CLIENT`.
+
+### Building a separate Windows preview
+
+From the repository root with Node, Rust and the frontend dependencies installed, run these commands in PowerShell.
+
+```powershell
+Push-Location ui
+npm.cmd run build -- --configLoader runner
+Pop-Location
+cargo build --config 'profile.preview.inherits="dev"' --profile preview -p naxios-desktop -p naxios-mcp
+```
+
+The preview executable is under `target\preview`. Close the existing desktop window before launching it. Both versions use the same local project database.

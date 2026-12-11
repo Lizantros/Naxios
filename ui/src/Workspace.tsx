@@ -1,0 +1,219 @@
+import { invoke } from '@tauri-apps/api/core'
+import { useEffect, useMemo, useState } from 'react'
+import type { AppSnapshot, Issue } from './types'
+import { GitBranch, RotateCw, Search } from 'lucide-react'
+import './workspace.css'
+
+type Props = {snap: AppSnapshot, page: string, openIssue: (issue: Issue)=>void}
+type Run = <T>(action:string,a?:string,b?:string)=>Promise<T>
+type Preview = {branch:string,source:string,target:string,ours:string,theirs:string,base:string,kind:string,counts:string[],conflicts:string[],patch:string}
+const short = (id:string)=>id.slice(0,8)
+const label = (ref:string)=>ref.replace(/^refs\/(heads|remotes)\//,'')
+function Patch({value}:{value:string}) {
+  return <pre className="nx-patch">{(value || 'No file changes').split('\n').map((line,i)=>
+    <span key={i} className={line.startsWith('+')?'nx-plus':line.startsWith('-')?'nx-minus':line.startsWith('@@')?'nx-hunk':''}>{line+'\n'}</span>)}</pre>
+}
+function useRead<T>(run:Run,op:string,a='',b='') {
+  const [data,set]=useState<{key:string,run?:Run,value?:T,error?:string}>({key:''})
+  const key=JSON.stringify([op,a,b])
+  useEffect(()=>{
+    let active=true
+    if(op) run<T>(op,a,b).then(value=>{if(active)set({key,run,value})}).catch(e=>{if(active)set({key,run,error:String(e)})})
+    return ()=>{active=false}
+  },[run,key])
+  return op&&data.key===key&&data.run===run?data:{key}
+}
+function Merge({run,branch}:{run:Run,branch:string}){
+  const refs=useRead<string[]>(run,'refs')
+  const [source,from]=useState('')
+  const [target,to]=useState('HEAD')
+  const [pair,preview]=useState<string[]>([])
+  const [attempt,retry]=useState(0)
+  const [approved,approve]=useState<Preview>()
+  const [pending,busy]=useState(false)
+  const [message,report]=useState('')
+  const previewRun = useMemo<Run>(()=><T,>(op:string,a?:string,b?:string)=>run<T>(op,a,b),[run,attempt])
+  const result=useRead<Preview>(previewRun,pair.length?'simulate':'',pair[0],pair[1])
+  const p=result.value
+  async function apply(value:Preview){
+    busy(true)
+    try{report(await run<string>('apply_preview',JSON.stringify(value)))}
+    catch(e){report(String(e))}
+    finally{approve(undefined);preview([]);busy(false)}
+  }
+  const picker=(title:string,v:string,change:(v:string)=>void)=><label>{title}
+    <select value={v} onChange={e=>{change(e.target.value);preview([])}}>
+      <option value="" disabled>Select revision</option>
+      <option value="HEAD">HEAD · {branch}</option>
+      {refs.value?.map(r=><option key={r} value={r}>{label(r)}</option>)}
+    </select></label>
+  return <>
+    <p>Compare local revisions without switching branches. Fetch first for up-to-date remote tips.</p>
+    <div className="nx-tools">{picker('Merge from',source,from)}
+      <button aria-label="Swap merge direction" disabled={!source} onClick={()=>{from(target);to(source);preview([])}}>⇄</button>
+      {picker('Into',target,to)}
+      <button className="nx-primary" disabled={!source||source===target} onClick={()=>{report('');approve(undefined);retry(n=>n+1);preview([source,target])}}>Preview merge</button>
+    </div>
+    <div role="status">{pending?'Merging…':message}</div>
+    {refs.error||result.error?<p role="alert">{refs.error||result.error}</p>:pair.length&&!p?<p>Simulating…</p>:null}
+    {p&&<><h3>{p.kind} {p.conflicts.length>0&&' · '+p.conflicts.length+(p.conflicts.length===1?' file':' files')}</h3>
+      <p>Source {short(p.theirs)} · {p.counts[1]} incoming &nbsp; / &nbsp; Target {short(p.ours)} · {p.counts[0]} unique &nbsp; / &nbsp; Base {short(p.base)}</p>
+      {p.conflicts.map(file=><div key={file} className="nx-conflict">{file}</div>)}
+      <Patch value={p.patch}/>
+      {p.branch&&(p.target==='HEAD'||p.target===p.branch)&&['Clean merge','Fast-forward'].includes(p.kind)&&
+        <div className="nx-tools">
+          {approved!==p?<button onClick={()=>approve(p)}>Review merge…</button>:<>
+            <span>Merge {short(p.theirs)} into {label(p.branch)} locally? A checkpoint will be saved first.</span>
+            <button disabled={pending} className="nx-primary" onClick={()=>apply(p)}>Confirm merge</button>
+            <button disabled={pending} onClick={()=>approve(undefined)}>Cancel</button>
+          </>}
+        </div>}
+      </>}
+  </>
+}
+
+// Track each outstanding parent until its row. A merge can introduce multiple lanes.
+function layout(rows:string[][]) {
+  let lanes:string[]=[]
+  return rows.map(row=>{
+    const [id,raw]=row
+    const parents=raw.split(' ').filter(Boolean)
+    if(!lanes.includes(id))lanes.push(id)
+    const col=lanes.indexOf(id), before=[...lanes]
+    lanes.splice(col,1,...parents.filter(p=>!lanes.includes(p)))
+    const edges=before.flatMap((ref,i)=>(ref===id?parents:[ref]).map(p=>[i,lanes.indexOf(p)]))
+    return {row,col,edges,width:Math.max(before.length,lanes.length)}
+  })
+}
+function History({run,snap,openIssue}:{run:Run}&Props){
+  const [count,more]=useState(100)
+  const [term,search]=useState('')
+  const [pick,select]=useState<string[]>([])
+  const rows=useRead<string[][]>(run,'history',String(count))
+  const graph=useMemo(()=>layout(rows.value||[]),[rows.value])
+  const [sha,parent]=pick
+  const detail=useRead<string>(run,sha?'commit_diff':'',sha,parent)
+  const selected=rows.value?.find(r=>r[0]===sha)
+  const matches=graph.filter(g=>g.row.join(' ').toLowerCase().includes(term.toLowerCase()))
+  const width=Math.max(32,...graph.map(g=>g.width*14+14))
+  return <>
+    <div className="nx-tools"><Search size={16}/><input aria-label="Search loaded commits" placeholder="Filter author, SHA, issue or tag" value={term} onChange={e=>search(e.target.value)}/>
+      <span>{matches.length} of {graph.length} loaded</span>
+      {graph.length===count&&count<2000&&<button onClick={()=>more(Math.min(count+200,2000))}>Load older</button>}</div>
+    {rows.error||(!rows.value?'Loading history…':!matches.length?'No matching commits':null)}
+    <div className="nx-scroll">{matches.map(({row:[id,parents,date,author,refs,title],col,edges})=>
+      <button key={id} className="nx-row" aria-pressed={sha===id} onClick={()=>select([id,parents.split(' ')[0]])}>
+        {!term&&<svg width={width} height="46" aria-hidden="true">
+          {edges.map(([x,y],i)=><path key={i} d={`M${12+x*14} 0 V23 C${12+x*14} 36 ${12+y*14} 32 ${12+y*14} 46`} fill="none" stroke={`hsl(${230+x*53} 68% 62%)`} strokeWidth="2"/>)}
+          <path d={`M${12+col*14} 0 v23`} stroke="currentColor"/><circle cx={12+col*14} cy="23" r="4" fill="currentColor"/>
+        </svg>}
+        <code>{short(id)}</code><strong title={title}>{title}</strong>{refs&&<small title={refs}>{refs}</small>}<span>{author}</span><time>{date}</time>
+      </button>)}</div>
+    {selected&&<><h3>{selected[5]}</h3><div className="nx-tools">
+      {selected[1].split(' ').filter(Boolean).map(p=><button key={p} aria-pressed={p===parent} onClick={()=>select([sha,p])}>Compare with {short(p)}</button>)}
+      {snap.issues.filter(i=>selected[5].includes(i.id)).map(i=><button key={i.id} onClick={()=>openIssue(i)}>{i.id} · {i.title}</button>)}
+    </div>{detail.value!==undefined?<Patch value={detail.value}/>:detail.error||'Loading diff…'}</>}
+  </>
+}
+function Recovery({run,snap}:{run:Run,snap:AppSnapshot}){
+  const [version,refresh]=useState(0)
+  const [id,select]=useState('')
+  const [include,toggle]=useState(false)
+  const [message,report]=useState('')
+  const [pending,busy]=useState(false)
+  const [confirm,ask]=useState(false)
+  const [undo,review]=useState('')
+  const index=useRead<{before:string,after:string,patch:string,hunks:string[]}>(run,undo?'index_preview':'',undo,String(version))
+  useEffect(()=>{toggle(false);preview([]);ask(false);review('')},[run])
+  const [archive,showArchive]=useState(false)
+  const [days,setDays]=useState('30')
+  const [path,pick]=useState('')
+  const [plan,preview]=useState<string[]>([])
+  const points=useRead<{id:string,title:string,date:number,pinned:boolean,archived:boolean}[]>(run,'catalog',String(version))
+  const scan=useRead<{files:{path:string,bytes:number,supported:boolean,large:boolean}[],ignored:string[],total:number}>(run,'capture_preview',String(version))
+  const files=useRead<{path:string,staged?:string,working?:string}[]>(run,id?'point_files':'',id)
+  const diff=useRead<{staged:string,working:string}>(run,path?'point_diff':'',id,path)
+  const visible=points.value?.filter(p=>p.archived===archive)
+  const current=visible?.find(p=>p.id===id)
+  const candidates=visible?.filter(p=>!p.pinned&&p.id!==id&&p.date>0&&p.date<=Date.now()/1000-Number(days)*86400)??[]
+  const validAge=Number.isInteger(Number(days))&&Number(days)>=1&&Number(days)<=36500
+  const size=(bytes:number)=>bytes<1024?bytes+' B':bytes<1048576?Math.ceil(bytes/1024)+' KB':(bytes/1048576).toFixed(1)+' MB'
+  function focus(hash:string){select(hash);pick('');review('');ask(false);preview([])}
+  const worktrees=useRead<string>(run,'worktrees',String(version))
+  const [task,assign]=useState('')
+  const history=useRead<string[][]>(run,'history','100')
+  const [base,choose]=useState('')
+  async function act(op:string,a:string,b=''){
+    busy(true);report('');ask(false);review('');preview([])
+    try{
+      const value=await run<string>(op,a,b)
+      if(op==='checkpoint'){showArchive(false);focus(value);toggle(false);report('Saved '+short(value))}
+      else if(op==='isolate'||op==='recover')report('Created worktree at '+value)
+      else {report(value);if(op==='unarchive')showArchive(false)}
+    }catch(e){report(String(e)+(op==='recover'?' Choose another checkpoint to retry.':''));toggle(false)}finally{busy(false);refresh(n=>n+1)}
+  }
+  return <>
+    <p>Automatic checkpoints capture tracked files and the index. Recovery opens a separate worktree and leaves this checkout intact.</p>
+    <div className="nx-tools">
+      <button className="nx-primary" disabled={pending||(include&&!scan.value)} onClick={()=>act('checkpoint',include?'include':'',include?JSON.stringify(scan.value):'')}>Save checkpoint</button>
+      <label><input type="checkbox" disabled={pending||!scan.value?.files.some(f=>f.supported)} checked={include} onChange={e=>toggle(e.target.checked)}/> Include new files {scan.value&&'('+size(scan.value.total)+')'}</label>
+    </div>
+    {scan.value?<details open={include||scan.value.files.some(f=>f.large||!f.supported)}>
+      <summary>Review {scan.value.files.length} new {scan.value.files.length===1?'path':'paths'} and {scan.value.ignored.length} ignored {scan.value.ignored.length===1?'entry':'entries'}</summary>
+      <p>Check for secrets before saving. Included files stay in the local Git object store.</p>
+      <div className="nx-scroll">{scan.value.files.map(f=><div className="nx-row" key={f.path}><strong>{f.path}</strong>{f.large&&'Large file '}{size(f.bytes)} · {!f.supported?'Unsupported, excluded':include?'Included':'Excluded'}</div>)}
+      {scan.value.ignored.map(p=><div className="nx-row" key={p}><strong>{p}</strong>Ignored</div>)}</div>
+    </details>:scan.error||'Checking new files…'}
+    <div role="status">{pending?'Working…':message}</div>
+    <div className="nx-tools">
+      {[false,true].map(a=><button key={String(a)} disabled={pending} aria-pressed={archive===a} onClick={()=>{showArchive(a);focus('')}}>{a?'Archive':'Checkpoints'} ({points.value?.filter(p=>p.archived===a).length??0})</button>)}
+      {!archive&&<><label>Older than <input className="nx-days" type="number" min="1" max="36500" value={days} onChange={e=>{setDays(e.target.value);preview([])}}/> days</label>
+      <button disabled={pending||!validAge||!candidates.length} onClick={()=>preview(candidates.map(p=>p.id))}>Review cleanup ({validAge?candidates.length:0})</button></>}
+    </div>
+    {plan.length>0&&<div className="nx-review"><h3>Archive {plan.length} {plan.length===1?'checkpoint':'checkpoints'}?</h3>
+      <p>Pinned and selected checkpoints stay here. Archiving is reversible and keeps all Git objects on disk.</p>
+      <div className="nx-scroll">{visible?.filter(p=>plan.includes(p.id)).map(p=><div className="nx-row" key={p.id}>{short(p.id)} · {p.title}</div>)}</div>
+      <div className="nx-tools"><button className="nx-primary" disabled={pending||!plan.every(hash=>candidates.some(p=>p.id===hash))} onClick={()=>act('archive',days,JSON.stringify(plan))}>Move to archive</button><button onClick={()=>preview([])}>Cancel</button></div></div>}
+    {points.error||(!visible?'Loading…':!visible.length?archive?'Archive is empty.':'No checkpoints yet.':null)}
+    <div className="nx-scroll">{visible?.map(p=><button disabled={pending} className="nx-row" key={p.id} aria-pressed={id===p.id} onClick={()=>focus(p.id)}><code>{short(p.id)}</code><strong>{p.pinned&&'Pinned · '}{p.title}</strong><time>{new Date(p.date*1000).toLocaleString()}</time></button>)}</div>
+    {current&&(archive?<button disabled={pending} onClick={()=>act('unarchive',id)}>Return {short(id)} to checkpoints</button>:<><div className="nx-tools">
+      <button disabled={pending} onClick={()=>act(current.pinned?'unpin':'pin',id)}>{current.pinned?'Unpin':'Pin'}</button>
+      <button disabled={pending||!files.value} onClick={()=>{review('');ask(true)}}>Recover {short(id)}</button>
+      <button disabled={pending} onClick={()=>{ask(false);review(id)}}>Preview staging undo</button>
+      {confirm&&<><button className="nx-primary" disabled={pending} onClick={()=>act('recover',id)}>Create recovery worktree</button><button onClick={()=>ask(false)}>Cancel</button></>}</div>
+      {undo?<><h3>Replace staging only</h3>
+        {index.value?index.value.before===index.value.after?<p>Staging already matches.</p>:<>
+          <p>Working files stay unchanged. A checkpoint saves your current staging first.</p>
+          {index.value.hunks.map((patch,i)=><details key={i}>
+            <summary>Hunk {i+1} · {patch.split('\n')[0].replace(/^diff --git /,'')}</summary>
+            <Patch value={patch}/>
+            <button disabled={pending} onClick={()=>act('restore_hunk',JSON.stringify(index.value),String(i))}>Restore only hunk {i+1}</button>
+          </details>)}
+          <details open={!index.value.hunks.length}><summary>Replace all staging, including file additions and deletions</summary>
+            <Patch value={index.value.patch}/>
+            <button disabled={pending} onClick={()=>act('restore_index',JSON.stringify(index.value))}>Replace entire index</button>
+          </details>
+        </>:index.error||'Loading…'}
+        <div><button onClick={()=>review('')}>Back to checkpoint</button></div>
+      </>:files.value?<><h3>{files.value.length} changed {files.value.length===1?'path':'paths'}</h3>
+        <div className="nx-scroll">{files.value.map(f=><button className="nx-row" key={f.path} aria-pressed={path===f.path} onClick={()=>pick(f.path)}><strong>{f.path}</strong>{f.staged&&'Staged '+f.staged} {f.working&&'Working '+f.working}</button>)}</div>
+        {path&&(diff.value?<>{diff.value.staged&&<><h3>Staged changes</h3><Patch value={diff.value.staged}/></>}{diff.value.working&&<><h3>Working changes</h3><Patch value={diff.value.working}/></>}</>:diff.error||'Loading diff…')}</>:files.error?<p role="alert">{files.error} Select another checkpoint.</p>:'Checking files…'}</>)}
+    <h3>Isolated worktrees</h3>
+    <div className="nx-tools">
+      <select aria-label="Issue" value={task} onChange={e=>assign(e.target.value)}><option value="">Choose issue</option>{snap.issues.filter(i=>i.status!=='Done').map(i=><option key={i.id} value={i.id}>{i.id} · {i.title}</option>)}</select>
+      <select aria-label="Starting commit" value={base} onChange={e=>choose(e.target.value)}><option value="">Starting commit</option>{history.value?.map(r=><option key={r[0]} value={r[0]}>{short(r[0])} · {r[5]}</option>)}</select>
+      <button disabled={pending||!task||!base} onClick={()=>act('isolate',base,task)}>Create worktree</button>
+    </div><pre className="nx-patch">{worktrees.error||history.error||worktrees.value}</pre>
+  </>
+}
+export function Workspace(props:Props){
+  const {snap,page}=props
+  const [rev,refresh]=useState(0)
+  const run=useMemo<Run>(()=><T,>(action:string,a='',b='')=>invoke<T>('git_workspace',{projectId:snap.active_project_id,repoPath:snap.repo_path,action,a,b}),[snap.active_project_id,snap.repo_path,rev])
+  if(!snap.using_real_repo)return <p>Link a Git repository to use this view.</p>
+  return <section className="nx-workspace">
+    <header><GitBranch size={18}/><h2>{page==='history'?'Commit history':page==='simulate'?'Merge simulation':'Checkpoints & worktrees'}</h2>
+      <button aria-label="Refresh view" onClick={()=>refresh(r=>r+1)}><RotateCw size={15}/></button></header>
+    {page==='history'?<History {...props} run={run}/>:page==='simulate'?<Merge run={run} branch={snap.repo_status.branch}/>:<Recovery key={JSON.stringify([snap.active_project_id,snap.repo_path])} run={run} snap={snap}/>}
+  </section>
+}

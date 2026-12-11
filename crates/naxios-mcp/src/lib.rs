@@ -99,10 +99,7 @@ impl McpServer {
                     .and_then(|v| v.as_str())
                     .unwrap_or_default();
                 let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-                let client_id = args
-                    .get("client_id")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(&self.default_client_id);
+                let client_id = &self.default_client_id;
 
                 match self.call_tool(client_id, name, &args) {
                     Ok(value) => JsonRpcResponse {
@@ -411,6 +408,66 @@ impl McpServer {
                     .record_audit(name, &proj_id, &c.name, AuditResult::Success);
                 Ok(json!({ "project": project, "sprint": sprint }))
             }
+            "create_sprint" | "list_sprints" | "set_criterion" | "git_inspect"
+            | "git_checkpoint" | "git_recover" | "git_worktree" | "git_groups" | "git_stage_group" => {
+                let required = |key: &str| args[key].as_str().map(str::trim).filter(|s| !s.is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput(format!("Missing {key}")));
+                let project_id = required("project_id")?;
+                let capability = match name {
+                    "create_sprint" => Capability::PlanSprints,
+                    "set_criterion" => Capability::CreateAndUpdateIssues,
+                    "git_checkpoint" | "git_stage_group" => Capability::CommitChanges,
+                    "git_recover" | "git_worktree" => Capability::CreateBranches,
+                    _ => Capability::ReadProjectContext,
+                };
+                let c = self.enforce_permission(client_id, capability, name, project_id)?;
+                let project = self.storage.list_projects(None)?.into_iter().find(|p|p.id==project_id)
+                    .ok_or_else(|| CoreError::NotFound(project_id.into()))?;
+                let result = match name {
+                    "create_sprint" => {
+                        let title = required("name")?;
+                        if self.storage.list_sprints(project_id)?.iter().any(|sp|sp.name.eq_ignore_ascii_case(title)) {
+                            return Err(CoreError::InvalidInput("Sprint name already exists".into()));
+                        }
+                        let sp = Sprint {
+                            id: format!("sp-{}",uuid::Uuid::new_v4()), project_id: project_id.into(),
+                            name: title.into(), goal: args["goal"].as_str().unwrap_or_default().into(),
+                            date_range: "Unscheduled".into(), active: false,
+                        };
+                        self.storage.upsert_sprint(&sp)?;
+                        json!(sp)
+                    }
+                    "list_sprints" => json!(self.storage.list_sprints(project_id)?),
+                    "set_criterion" => {
+                        let mut issue = self.storage.get_issue(required("issue_id")?)?;
+                        if issue.project_id != project_id { return Err(CoreError::InvalidInput("Wrong project".into())); }
+                        let id = required("criterion_id")?;
+                        let item = issue.criteria.iter_mut().find(|cr|cr.id==id)
+                            .ok_or_else(||CoreError::NotFound(id.into()))?;
+                        item.completed = args["completed"].as_bool().ok_or_else(||CoreError::InvalidInput("Expected boolean".into()))?;
+                        self.storage.upsert_issue(&issue)?;
+                        json!(issue)
+                    }
+                    _ => {
+                        let path = Path::new(project.repo_path.as_deref().filter(|s| !s.trim().is_empty())
+                            .ok_or_else(||CoreError::InvalidInput("No linked repository".into()))?);
+                        match name {
+                            "git_groups" => GitService::group_preview(path)?,
+                            "git_stage_group" => {
+                                let ids:Vec<usize>=serde_json::from_value(args["ids"].clone())
+                                    .map_err(|_| CoreError::InvalidInput("Expected block IDs".into()))?;
+                                json!(GitService::stage_group(path,required("version")?,&ids)?)
+                            }
+                            "git_checkpoint" => json!(GitService::checkpoint(path,"MCP",false)?),
+                            "git_recover" => json!(GitService::recover(path,required("checkpoint")?)?),
+                            "git_worktree" => json!(GitService::isolated_checkout(path,required("base")?,required("label")?)?),
+                            _ => GitService::inspect(path,required("action")?,args["a"].as_str().unwrap_or(""),args["b"].as_str().unwrap_or(""))?,
+                        }
+                    }
+                };
+                self.storage.record_audit(name,project_id,&c.name,AuditResult::Success)?;
+                Ok(result)
+            }
             "create_issue" => {
                 let project_id = args
                     .get("project_id")
@@ -433,7 +490,20 @@ impl McpServer {
                     .into_iter()
                     .find(|p| p.id == project_id)
                     .map(|p| p.key)
-                    .unwrap_or_else(|| "NX".into());
+                    .ok_or_else(|| CoreError::NotFound(project_id.into()))?;
+                if let Some(sp) = args["sprint_id"].as_str() {
+                    if !self.storage.list_sprints(project_id)?.iter().any(|s|s.id==sp) {
+                        return Err(CoreError::InvalidInput("Sprint does not belong to this project".into()));
+                    }
+                }
+                let mut criteria = Vec::new();
+                if let Some(items) = args.get("criteria") {
+                    for value in items.as_array().ok_or_else(||CoreError::InvalidInput("Expected criteria list".into()))? {
+                        let text = value.as_str().map(str::trim).filter(|s|!s.is_empty())
+                            .ok_or_else(||CoreError::InvalidInput("Invalid criterion".into()))?;
+                        criteria.push(AcceptanceCriterion { id: uuid::Uuid::new_v4().to_string(), text:text.into(), completed:false });
+                    }
+                }
                 let id = self.storage.next_issue_id(project_id, &prefix)?;
                 let default_sprint = self
                     .storage
@@ -478,7 +548,7 @@ impl McpServer {
                     branch: None,
                     agent: Some(c.name.clone()),
                     labels: vec![],
-                    criteria: vec![],
+                    criteria,
                     github_issue_number: None,
                     github_url: None,
                 };
@@ -493,6 +563,21 @@ impl McpServer {
                     .storage
                     .record_audit(name, &id, &c.name, AuditResult::Success);
                 Ok(json!(issue))
+            }
+            "start_issues" => {
+                #[derive(Deserialize)]
+                struct Item { issue_id: String, title: String }
+                let project = args["project_id"].as_str().filter(|s| !s.trim().is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing project_id".into()))?;
+                let items: Vec<Item> = serde_json::from_value(args["items"].clone())
+                    .map_err(|_| CoreError::InvalidInput("Expected issue_id and title for each item".into()))?;
+                if !(1..=100).contains(&items.len()) {
+                    return Err(CoreError::InvalidInput("Select between 1 and 100 items".into()));
+                }
+                let client = self.enforce_permission(client_id, Capability::CreateAndUpdateIssues, name, project)?;
+                let reviewed: Vec<_> = items.into_iter().map(|i| (i.issue_id, i.title)).collect();
+                let changed = self.storage.start_issues(project, &reviewed, &client.name)?;
+                Ok(json!({"project_id":project,"started":changed}))
             }
             "move_issue" => {
                 let issue_id = args
@@ -710,12 +795,22 @@ impl McpServer {
 
     pub fn tool_definitions() -> Vec<Value> {
         vec![
+            json!({"name":"create_sprint","description":"Plan an inactive sprint without changing the active one","inputSchema":{"type":"object","required":["project_id","name"],"properties":{"project_id":{"type":"string"},"name":{"type":"string"},"goal":{"type":"string"}}}}),
+            json!({"name":"list_sprints","description":"List project sprints","inputSchema":{"type":"object","required":["project_id"],"properties":{"project_id":{"type":"string"}}}}),
+            json!({"name":"set_criterion","description":"Set the completion state of one acceptance criterion","inputSchema":{"type":"object","required":["project_id","issue_id","criterion_id","completed"],"properties":{"project_id":{"type":"string"},"issue_id":{"type":"string"},"criterion_id":{"type":"string"},"completed":{"type":"boolean"}}}}),
+            json!({"name":"git_inspect","description":"Read linked Git data. For simulate pass full source and target refs as a,b. For point, point_files and index_preview pass checkpoint SHA as a. For point_diff also pass file path as b. For history a is row count. For commit_diff pass SHA and parent SHA.","inputSchema":{"type":"object","required":["project_id","action"],"properties":{"project_id":{"type":"string"},"action":{"type":"string","enum":["refs","simulate","points","point","catalog","point_files","point_diff","capture_preview","index_preview","worktrees","history","commit_diff"]},"a":{"type":"string"},"b":{"type":"string"}}}}),
+            json!({"name":"git_groups","description":"Preview unstaged tracked blocks and their version for review","inputSchema":{"type":"object","required":["project_id"],"properties":{"project_id":{"type":"string"}}}}),
+            json!({"name":"git_stage_group","description":"Stage only reviewed block IDs from a current git_groups preview","inputSchema":{"type":"object","required":["project_id","version","ids"],"properties":{"project_id":{"type":"string"},"version":{"type":"string"},"ids":{"type":"array","items":{"type":"integer","minimum":0}}}}}),
+            json!({"name":"git_checkpoint","description":"Snapshot tracked work and index locally","inputSchema":{"type":"object","required":["project_id"],"properties":{"project_id":{"type":"string"}}}}),
+            json!({"name":"git_recover","description":"Recover a checkpoint into a new sibling worktree","inputSchema":{"type":"object","required":["project_id","checkpoint"],"properties":{"project_id":{"type":"string"},"checkpoint":{"type":"string"}}}}),
+            json!({"name":"git_worktree","description":"Create a sibling worktree and new branch from a full commit SHA","inputSchema":{"type":"object","required":["project_id","base","label"],"properties":{"project_id":{"type":"string"},"base":{"type":"string"},"label":{"type":"string"}}}}),
+            json!({"name":"start_issues","description":"Atomically start matching Backlog issues, preserving other statuses. A wrong title or project cancels the batch.","inputSchema":{"type":"object","required":["project_id","items"],"properties":{"project_id":{"type":"string"},"items":{"type":"array","minItems":1,"maxItems":100,"items":{"type":"object","required":["issue_id","title"],"properties":{"issue_id":{"type":"string"},"title":{"type":"string"}}}}}}}),
             json!({ "name": "list_workspaces", "description": "List all Naxios workspaces", "inputSchema": { "type": "object", "properties": {} } }),
             json!({ "name": "list_projects", "description": "List all projects in the workspace", "inputSchema": { "type": "object", "properties": {} } }),
             json!({ "name": "create_project", "description": "Create a new project with an initial active sprint and optional local Git repo path", "inputSchema": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string" }, "key": { "type": "string" }, "repo_path": { "type": "string" }, "description": { "type": "string" } } } }),
             json!({ "name": "get_project_context", "description": "Get full project context including sprints, issues, and docs", "inputSchema": { "type": "object", "properties": { "project_id": { "type": "string" } } } }),
             json!({ "name": "list_issues", "description": "List issues for a project", "inputSchema": { "type": "object", "properties": { "project_id": { "type": "string" } } } }),
-            json!({ "name": "create_issue", "description": "Create a new issue in a project", "inputSchema": { "type": "object", "required": ["title"], "properties": { "project_id": { "type": "string" }, "title": { "type": "string" }, "description": { "type": "string" }, "priority": { "type": "string" }, "estimate_hours": { "type": "integer" } } } }),
+            json!({ "name": "create_issue", "description": "Create a new issue in a project", "inputSchema": { "type": "object", "required": ["title"], "properties": { "sprint_id":{"type":"string"}, "criteria":{"type":"array","items":{"type":"string"}}, "project_id": { "type": "string" }, "title": { "type": "string" }, "description": { "type": "string" }, "priority": { "type": "string" }, "estimate_hours": { "type": "integer" } } } }),
             json!({ "name": "move_issue", "description": "Move an issue to a new Kanban status", "inputSchema": { "type": "object", "required": ["issue_id", "status"], "properties": { "issue_id": { "type": "string" }, "status": { "type": "string" } } } }),
             json!({ "name": "generate_feature_plan", "description": "Generate an epic and estimated issues from a feature description", "inputSchema": { "type": "object", "required": ["prompt"], "properties": { "prompt": { "type": "string" } } } }),
             json!({ "name": "git_status", "description": "Inspect local Git repository status and changed files", "inputSchema": { "type": "object", "properties": { "repo_path": { "type": "string" } } } }),
@@ -775,6 +870,23 @@ mod tests {
             .unwrap()
             .iter()
             .any(|c| c["name"] == "Cargo Test"));
+    }
+
+    #[test]
+    fn sprint_criteria_round_trip_and_client_binding() {
+        let server = McpServer::new(Storage::open_in_memory().unwrap(), "gemini-cli");
+        let call = |name, args: Value| server.call_tool("claude-code", name, &args);
+        let sprint = call("create_sprint", json!({"project_id":"proj-pf","name":"Test sprint"})).unwrap();
+        assert_eq!(sprint["active"], false);
+        assert!(call("create_issue", json!({"title":"Wrong","sprint_id":"other"})).is_err());
+        let issue = call("create_issue",json!({"title":"Check","sprint_id":sprint["id"],"criteria":["Run tests"]})).unwrap();
+        let args=json!({"project_id":"proj-pf","issue_id":issue["id"],"criterion_id":issue["criteria"][0]["id"],"completed":true});
+        for _ in 0..2 {
+            assert_eq!(call("set_criterion",args.clone()).unwrap()["criteria"][0]["completed"],true);
+        }
+        let spoof = json!({"name":"create_issue","arguments":{"title":"Spoof","client_id":"claude-code"}});
+        server.dispatch(json!(1),"tools/call",&spoof);
+        assert!(!server.storage.list_issues("proj-pf").unwrap().iter().any(|i| i.title=="Spoof"));
     }
 
     #[test]

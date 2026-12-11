@@ -4,7 +4,17 @@ use naxios_mcp::McpServer;
 use naxios_storage::Storage;
 
 fn main() {
-    let storage = Storage::open_default().expect("Failed to open Naxios SQLite database");
+    let storage = match std::env::args().nth(1).as_deref() {
+        None => Storage::open_default(),
+        Some("--in-memory") => Storage::open_in_memory(),
+        Some(_) => {
+            eprintln!("Usage: naxios-mcp [--in-memory]");
+            std::process::exit(2);
+        }
+    }.unwrap_or_else(|error| {
+        eprintln!("Naxios MCP could not open storage: {error}");
+        std::process::exit(1);
+    });
     let client_id = std::env::var("NAXIOS_MCP_CLIENT").unwrap_or_else(|_| "claude-code".into());
     let server = McpServer::new(storage, client_id);
 

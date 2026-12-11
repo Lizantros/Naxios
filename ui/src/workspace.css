@@ -1,0 +1,49 @@
+.nx-workspace {
+  --line: #24243b20;
+  --surface: #ffffff96;
+  --tint: #565aca18;
+  background:var(--surface);
+  padding:22px;
+  border-radius:20px;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:14px;
+  font-size:14px;
+  overflow-wrap:anywhere;
+}
+.dark .nx-workspace {--surface:#ffffff0a;--line:#ffffff20;--tint:#989bff30;color-scheme:dark}
+.nx-workspace header,.nx-tools,.nx-row {display:flex;align-items:center;gap:12px}
+.nx-workspace h2 {font-weight:650;font-size:19px;flex:1}
+.nx-workspace h3 {font-size:16px;font-weight:600}
+.nx-tools {flex-wrap:wrap}
+.nx-workspace :is(button,select,input:not([type=checkbox])) {
+  border:1px solid var(--line);border-radius:9px;padding:8px 12px;
+  background:var(--surface);max-width:100%;cursor:pointer;
+}
+.nx-workspace select {margin-left:6px;max-width:min(280px,100%)}
+.nx-workspace input:not([type=checkbox]) {flex:1;min-width:200px}
+.nx-workspace button:disabled {opacity:.48;cursor:default}
+.nx-workspace button:not(:disabled):hover,.nx-workspace button[aria-pressed=true] {background:var(--tint)}
+.nx-workspace button.nx-primary {color:white;background:#4d4fc3}
+.nx-workspace button.nx-primary:not(:disabled):hover {background:#373ba3}
+.nx-scroll {max-height:340px;overflow:auto}
+.nx-workspace button.nx-row {border:0;border-radius:0;border-bottom:1px solid var(--line);background:none;width:100%;padding:0 10px;min-height:46px;text-align:left;white-space:nowrap}
+.nx-row strong {flex:1;font-weight:550}
+.nx-row :is(strong,small,span) {overflow:hidden;text-overflow:ellipsis}
+.nx-row span,.nx-row small {max-width:20%}
+.nx-row :is(code,time,span) {font-size:12px;opacity:.8}
+.nx-row svg {flex-shrink:0}
+.nx-row small {border-radius:6px;background:var(--tint);padding:3px 6px}
+.nx-patch {background:#101421;color:#d6dbea;font-size:12px;line-height:1.65;padding:16px;max-height:440px;overflow:auto;border-radius:12px;tab-size:4}
+.nx-plus {color:#88e3b9}
+.nx-minus {color:#ffaaa3}
+.nx-hunk {color:#9ebfff}
+.nx-conflict,.nx-workspace [role=alert] {border-left:3px solid #ee8844;padding-left:10px}
+.nx-workspace :focus-visible {outline:2px solid #8287fa;outline-offset:-2px}
+
+.nx-workspace input.nx-days:not([type=checkbox]) {min-width:0;width:6rem}
+.nx-workspace summary {cursor:pointer;font-weight:550}
+.nx-workspace details,.nx-review {border:1px solid var(--line);border-radius:12px;padding:14px}
+.nx-review,.nx-workspace details[open] {display:grid;gap:10px}
+.nx-workspace div.nx-row {padding:7px 10px;border-bottom:1px solid var(--line)}
+.nx-workspace .nx-scroll button.nx-row:focus {white-space:normal}
