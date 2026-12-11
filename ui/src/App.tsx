@@ -708,7 +708,7 @@ export default function App() {
         </aside>
 
         {/* Main Scrollable Content */}
-        <main className="min-w-0 flex-1 overflow-y-auto px-8 py-6">
+        <main className="isolate min-h-0 min-w-0 flex-1 overflow-y-auto px-8 py-6">
           {toast && (
             <GlassPanel className="mb-4 flex items-center justify-between px-4 py-2.5 text-xs">
               <span>{toast}</span>
@@ -1588,10 +1588,9 @@ export default function App() {
                   ]}
                 />
                 <div className="flex items-center gap-2">
-                  <GlassButton
-                    size="sm"
-                    material="tinted"
-                    className={btnSky}
+                  <button
+                    type="button"
+                    className={`cursor-pointer rounded-full px-4 py-2 text-sm font-semibold shadow-sm hover:brightness-105 active:brightness-95 ${btnSky}`}
                     onClick={() =>
                       void api
                         .gitFetch()
@@ -1603,11 +1602,10 @@ export default function App() {
                     }
                   >
                     Fetch
-                  </GlassButton>
-                  <GlassButton
-                    size="sm"
-                    material="tinted"
-                    className={btnEmerald}
+                  </button>
+                  <button
+                    type="button"
+                    className={`cursor-pointer rounded-full px-4 py-2 text-sm font-semibold shadow-sm hover:brightness-105 active:brightness-95 ${btnEmerald}`}
                     onClick={() =>
                       void api
                         .gitPush()
@@ -1619,7 +1617,7 @@ export default function App() {
                     }
                   >
                     Push
-                  </GlassButton>
+                  </button>
                 </div>
               </div>
 
@@ -1910,7 +1908,7 @@ export default function App() {
                             </button>
                             <button
                               title="Unstage"
-                              onClick={() => void api.unstageFile(f.path).then(setSnap)}
+                              onClick={() => void api.unstageFile(f.path).then(setSnap).catch((e) => notify(String(e)))}
                               className="ml-2 cursor-pointer rounded-md px-1.5 py-0.5 font-mono hover:bg-black/10 dark:hover:bg-white/15"
                             >
                               −
@@ -1955,7 +1953,7 @@ export default function App() {
                             </button>
                             <button
                               title="Stage file"
-                              onClick={() => void api.stageFile(f.path).then(setSnap)}
+                              onClick={() => void api.stageFile(f.path).then(setSnap).catch((e) => notify(String(e)))}
                               className="ml-2 cursor-pointer rounded-md px-1.5 py-0.5 font-mono hover:bg-black/10 dark:hover:bg-white/15"
                             >
                               +
@@ -2739,21 +2737,19 @@ export default function App() {
 
               <GlassPanel className="col-span-8 flex flex-col gap-4 p-5">
                 <h2 className="text-sm font-semibold">Permissions (click to cycle)</h2>
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-1 gap-2.5 xl:grid-cols-2">
                   {Object.entries(
                     snap.mcp_clients.find((c) => c.id === selectedClientId)?.permissions ?? {},
                   ).map(([cap, lvl]) => (
-                    <GlassButton
+                    <button
                       key={cap}
-                      size="sm"
-                      material={btnSurfaceMat}
-                      className={btnSurface}
+                      type="button"
+                      className="grid w-full min-w-0 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-2xl bg-white/60 px-4 py-3 text-left text-xs shadow-sm hover:bg-white/85 dark:bg-white/5 dark:hover:bg-white/10"
                       onClick={() =>
-                        void api.cyclePermission(selectedClientId, cap).then(setSnap)
+                        void api.cyclePermission(selectedClientId, cap).then(setSnap).catch((e) => notify(String(e)))
                       }
                     >
-                      <span className="flex w-full items-center justify-between gap-3 text-xs">
-                        <span className="font-mono font-medium">{cap}</span>
+                        <span className="font-medium [overflow-wrap:anywhere]">{cap.replace(/([a-z])([A-Z])/g, '$1 $2')}</span>
                         <span
                           className={`font-semibold ${
                             lvl === 'Allowed'
@@ -2765,8 +2761,7 @@ export default function App() {
                         >
                           {lvl}
                         </span>
-                      </span>
-                    </GlassButton>
+                    </button>
                   ))}
                 </div>
               </GlassPanel>

@@ -821,7 +821,7 @@ async fn ship_issue_pr(
             let checks = s
                 .storage
                 .list_checks(&s.active_project_id)
-                .unwrap_or_default();
+                .map_err(|e| e.to_string())?;
             (repo, issue, base_branch, checks)
         };
 
@@ -1150,28 +1150,28 @@ async fn select_diff_file(state: State<'_, AppState>, path: String) -> Result<Ap
 async fn stage_file(state: State<'_, AppState>, path: String) -> Result<AppSnapshot, String> {
     let shared = state.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let repo = shared.lock().unwrap().active_repo_path();
-        if let Some(repo) = repo {
-            let _ = GitService::stage_file(&repo, &path);
-        }
-        shared.lock().unwrap().snapshot()
+        let repo = shared.lock().unwrap().active_repo_path()
+            .ok_or_else(|| "No Git repository linked.".to_string())?;
+        GitService::stage_file(&repo, &path).map_err(|e| e.to_string())?;
+        let snapshot = shared.lock().unwrap().snapshot();
+        Ok(snapshot)
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 async fn unstage_file(state: State<'_, AppState>, path: String) -> Result<AppSnapshot, String> {
     let shared = state.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let repo = shared.lock().unwrap().active_repo_path();
-        if let Some(repo) = repo {
-            let _ = GitService::unstage_file(&repo, &path);
-        }
-        shared.lock().unwrap().snapshot()
+        let repo = shared.lock().unwrap().active_repo_path()
+            .ok_or_else(|| "No Git repository linked.".to_string())?;
+        GitService::unstage_file(&repo, &path).map_err(|e| e.to_string())?;
+        let snapshot = shared.lock().unwrap().snapshot();
+        Ok(snapshot)
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1223,7 +1223,7 @@ async fn git_push(state: State<'_, AppState>) -> Result<(AppSnapshot, String), S
             let checks = s
                 .storage
                 .list_checks(&s.active_project_id)
-                .unwrap_or_default();
+                .map_err(|e| e.to_string())?;
             (repo, checks)
         };
         for mut chk in checks {
