@@ -95,3 +95,13 @@ The preview executable is under `target\preview`. Close the existing desktop win
 - During a merge, review the pending changes in **Recovery** before choosing **Save checkpoint and abort merge**. The checkpoint preserves tracked content and any conflict markers as ordinary files. It does not recreate Git's pending merge state.
 - In **Simulate**, select a conflicting path to compare the common base, target and source. Pick a whole-file version or deletion to preview a temporary tree. Discard choices at any time. The preview never applies conflict choices to your checkout.
 - MCP exposes `action_history`, `pending_merge`, `conflict_file` and `conflict_plan` through `git_inspect`. For a file comparison, pass the JSON-encoded simulation as a and the path as b. For a plan, use a JSON-encoded map from paths to ours or theirs as b. Pass the complete pending merge review to `git_abort_merge` with merge permission.
+
+### MCP desktop coverage
+
+The Rust workspace test suite checks the desktop command list against the MCP inventory in `crates/naxios-mcp/src/parity.rs`. It distinguishes mapped workflows, desktop controls and known gaps. Mapping an operation does not certify full client parity.
+
+- Call `git_file_review` with the project ID and exact changed path. Pass its result to `git_set_staged` as review, with staged true or false. Changes to the content, HEAD or index invalidate the review.
+- Call `git_select_branch` with the project ID, local branch name, current HEAD SHA and create flag. The checkout must be clean.
+- Use `git_capture_reviewed`, `git_restore_index` and `git_apply_preview` with the corresponding capture, staging or merge review. Use `git_pin`, `git_archive` and `git_unarchive` to manage local checkpoints.
+- Use `list_comments`, `assign_issue_sprint`, `set_issue_label` and `add_criterion` for project-scoped local issue operations. These do not publish changes to GitHub.
+- Run `node --test ui/src/graph.test.mjs` to check multi-parent graph layout and paging.

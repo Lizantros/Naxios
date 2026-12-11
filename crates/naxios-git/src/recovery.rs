@@ -1054,6 +1054,38 @@ mod tests {
         );
     }
     #[test]
+    fn file_reviews_are_literal_and_stale_safe() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        fs::write(p.join("name[1]"), "first").unwrap();
+        fs::write(p.join("name1"), "untouched").unwrap();
+        let stale = GitService::file_review(&p, "name[1]").unwrap();
+        fs::write(p.join("name[1]"), "other").unwrap();
+        assert!(GitService::stage_reviewed_file(&p, &stale, true).is_err());
+        let review = GitService::file_review(&p, "name[1]").unwrap();
+        GitService::stage_reviewed_file(&p, &review, true).unwrap();
+        assert_eq!(
+            git(&p, &["diff", "--cached", "--name-only"]).unwrap(),
+            "name[1]"
+        );
+        let review = GitService::file_review(&p, "name[1]").unwrap();
+        GitService::stage_reviewed_file(&p, &review, false).unwrap();
+        assert!(git(&p, &["diff", "--cached"]).unwrap().is_empty());
+    }
+    #[test]
+    fn mcp_branch_switch_rejects_dirty_and_stale_work() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        let head = resolve(&p, "HEAD").unwrap();
+        GitService::reviewed_branch(&p, "next", &head, true).unwrap();
+        GitService::reviewed_branch(&p, "main", &head, false).unwrap();
+        fs::write(p.join("file"), "edit").unwrap();
+        assert!(GitService::reviewed_branch(&p, "next", &head, false).is_err());
+        git(&p, &["commit", "-am", "new"]).unwrap();
+        assert!(GitService::reviewed_branch(&p, "next", &head, false).is_err());
+        assert_eq!(git(&p, &["branch", "--show-current"]).unwrap(), "main");
+    }
+    #[test]
     fn history_finds_containing_branches_and_release_tags() {
         let f = Fixture::new();
         let p = f.0.join("repo");

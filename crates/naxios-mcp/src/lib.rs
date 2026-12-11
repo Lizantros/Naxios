@@ -1,3 +1,6 @@
+mod workflows;
+#[cfg(test)]
+mod parity;
 use std::path::Path;
 
 use chrono::Local;
@@ -69,7 +72,13 @@ impl McpServer {
     }
 
     pub fn dispatch(&self, id: Value, method: &str, params: &Value) -> JsonRpcResponse {
+        if matches!(method,"resources/list"|"resources/read"){
+            if let Err(e)=self.enforce_permission(&self.default_client_id,Capability::ReadProjectContext,method,"project resources"){
+                return JsonRpcResponse{jsonrpc:"2.0",id,result:None,error:Some(JsonRpcError{code:-32001,message:e.to_string()})};
+            }
+        }
         match method {
+            "ping" => JsonRpcResponse{jsonrpc:"2.0",id,result:Some(json!({})),error:None},
             "initialize" => JsonRpcResponse {
                 jsonrpc: "2.0",
                 id,
@@ -798,12 +807,12 @@ impl McpServer {
                     .record_audit(name, "audit_log", &c.name, AuditResult::Success);
                 Ok(json!(entries))
             }
-            _ => Err(CoreError::NotFound(format!("Tool '{name}'"))),
+            _ => self.extra_call(client_id,name,args),
         }
     }
 
     pub fn tool_definitions() -> Vec<Value> {
-        vec![
+        let mut tools=vec![
             json!({"name":"create_sprint","description":"Plan an inactive sprint without changing the active one","inputSchema":{"type":"object","required":["project_id","name"],"properties":{"project_id":{"type":"string"},"name":{"type":"string"},"goal":{"type":"string"}}}}),
             json!({"name":"list_sprints","description":"List project sprints","inputSchema":{"type":"object","required":["project_id"],"properties":{"project_id":{"type":"string"}}}}),
             json!({"name":"set_criterion","description":"Set the completion state of one acceptance criterion","inputSchema":{"type":"object","required":["project_id","issue_id","criterion_id","completed"],"properties":{"project_id":{"type":"string"},"issue_id":{"type":"string"},"criterion_id":{"type":"string"},"completed":{"type":"boolean"}}}}),
@@ -834,7 +843,9 @@ impl McpServer {
             json!({ "name": "list_checks", "description": "List custom pre-push verification checks for a project", "inputSchema": { "type": "object", "properties": { "project_id": { "type": "string" } } } }),
             json!({ "name": "add_check", "description": "Add a custom pre-push verification check (e.g. cargo test, npm run build) to a project", "inputSchema": { "type": "object", "required": ["project_id", "name", "command"], "properties": { "project_id": { "type": "string" }, "name": { "type": "string" }, "command": { "type": "string" }, "required_before_push": { "type": "boolean" } } } }),
             json!({ "name": "get_audit_log", "description": "Read recent MCP audit log entries", "inputSchema": { "type": "object", "properties": {} } }),
-        ]
+        ];
+        tools.extend(Self::extra_definitions());
+        tools
     }
 }
 

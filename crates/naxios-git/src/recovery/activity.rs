@@ -25,6 +25,99 @@ impl PrivateIndex {
 }
 
 impl GitService {
+    pub fn file_review(path: &Path, file: &str) -> CoreResult<Value> {
+        let status = Self::status(path)?;
+        if file.contains('\u{fffd}') || !status.files.iter().any(|f| f.path == file) {
+            return Err(invalid("Choose an exact changed path from Git status."));
+        }
+        let root = git(path, &["rev-parse", "--show-toplevel"])?;
+        let full = Path::new(&root).join(file);
+        let content = match std::fs::symlink_metadata(&full) {
+            Ok(m) if m.is_file() => Some(git(
+                Path::new(&root),
+                &["hash-object", "--no-filters", "--", file],
+            )?),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            _ => return Err(invalid("Choose a regular file or deletion.")),
+        };
+        Ok(
+            json!({"head":resolve(path,"HEAD")?,"branch":status.branch,"index":git(path,&["write-tree"])?,"path":file,"content":content}),
+        )
+    }
+    pub fn stage_reviewed_file(path: &Path, review: &Value, stage: bool) -> CoreResult<String> {
+        let file = review["path"]
+            .as_str()
+            .ok_or_else(|| invalid("Missing path"))?;
+        let verify = || -> CoreResult<()> {
+            if Self::file_review(path, file)? != *review {
+                return Err(invalid("Changed file or index. Preview again."));
+            }
+            Ok(())
+        };
+        verify()?;
+        Self::checkpoint(
+            path,
+            if stage {
+                "Before file stage"
+            } else {
+                "Before file unstage"
+            },
+            false,
+        )?;
+        verify()?;
+        let literal = format!(":(top,literal){file}");
+        if stage {
+            git(path, &["add", "--", &literal])?;
+        } else {
+            git(path, &["reset", "HEAD", "--", &literal])?;
+        }
+        Ok(file.into())
+    }
+    pub fn reviewed_branch(
+        path: &Path,
+        branch: &str,
+        head: &str,
+        create: bool,
+    ) -> CoreResult<String> {
+        if branch.starts_with('-')
+            || branch.starts_with("@{")
+            || branch.starts_with("naxios-retired/")
+            || git(path, &["check-ref-format", "--branch", branch])? != branch
+        {
+            return Err(invalid("Invalid local branch name."));
+        }
+        let verify = || -> CoreResult<()> {
+            if resolve(path, "HEAD")? != oid(head)?
+                || !git(path, &["status", "--porcelain"])?.is_empty()
+            {
+                return Err(invalid("HEAD changed or checkout is dirty."));
+            }
+            if !create {
+                resolve(path, &format!("refs/heads/{branch}"))?;
+            }
+            Ok(())
+        };
+        verify()?;
+        Self::checkpoint(path, "Before branch switch", false)?;
+        verify()?;
+        if create {
+            git(
+                path,
+                &["switch", "--no-overwrite-ignore", "-c", branch, head],
+            )
+        } else {
+            git(
+                path,
+                &[
+                    "switch",
+                    "--no-overwrite-ignore",
+                    "--no-guess",
+                    "--",
+                    branch,
+                ],
+            )
+        }
+    }
     pub(super) fn action_history(path: &Path) -> CoreResult<Value> {
         let head = resolve(path, "HEAD")?;
         let dirty = !git(path, &["status", "--porcelain"])?.is_empty();
