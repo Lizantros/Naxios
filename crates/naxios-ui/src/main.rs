@@ -1,15 +1,16 @@
+mod media;
 mod views;
 
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use iced::keyboard;
 use iced::time;
 use iced::widget::{
-    button, column, container, horizontal_space, mouse_area, row, scrollable, stack, text,
+    button, column, container, horizontal_space, image, mouse_area, row, scrollable, stack, text,
     text_input, vertical_space,
 };
-use iced::{Alignment, Element, Font, Length, Subscription, Task, Theme};
+use iced::{Alignment, Color, ContentFit, Element, Font, Length, Subscription, Task, Theme};
 use naxios_core::*;
 use naxios_design::{self as ds, icons, palette};
 use naxios_git::{
@@ -145,6 +146,11 @@ pub struct NaxiosApp {
     pub guide_chapter: usize,
     pub anim_t: f32,
     pub splash_t: f32,
+    pub splash_started: Instant,
+    pub splash_elapsed: f32,
+    pub float_started: Instant,
+    pub float_phase: f32,
+    pub media: media::MediaAssets,
     pub project_menu_open: bool,
     pub menu_anim_t: f32,
     pub hovered_rail: Option<usize>,
@@ -387,13 +393,18 @@ impl NaxiosApp {
             project_tab: ProjectTab::Overview,
             selected_issue_id: None,
             board_list_mode: false,
-            dark_glass: false,
+            dark_glass: media::load_dark_theme_pref(),
             language: Language::Fr,
             focus_mode: false,
             tutorial_step: None,
             guide_chapter: 0,
             anim_t: 0.0,
             splash_t: 0.0,
+            splash_started: Instant::now(),
+            splash_elapsed: 0.0,
+            float_started: Instant::now(),
+            float_phase: 0.0,
+            media: media::MediaAssets::load(),
             project_menu_open: false,
             menu_anim_t: 0.0,
             hovered_rail: None,
@@ -640,19 +651,17 @@ impl NaxiosApp {
             _ => None,
         });
         let tick = time::every(Duration::from_secs(3)).map(|_| Message::LiveTick);
-        let needs_anim = self.splash_t < 1.0
+        let needs_fast_anim = self.splash_t < 1.0
             || self.anim_t < 1.0
             || (self.project_menu_open && self.menu_anim_t < 1.0)
             || self.rail_hover_t.iter().enumerate().any(|(i, &v)| {
                 let target = if self.hovered_rail == Some(i) { 1.0 } else { 0.0 };
                 (v - target).abs() > 0.01
             });
-        if needs_anim {
-            let anim = time::every(Duration::from_millis(16)).map(|_| Message::AnimTick);
-            Subscription::batch([keys, tick, anim])
-        } else {
-            Subscription::batch([keys, tick])
-        }
+        // 60fps during splash video & transitions; smooth 30fps gentle float for the 3D cube logo
+        let interval = if needs_fast_anim { 16 } else { 33 };
+        let anim = time::every(Duration::from_millis(interval)).map(|_| Message::AnimTick);
+        Subscription::batch([keys, tick, anim])
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
@@ -879,6 +888,7 @@ impl NaxiosApp {
             }
             Message::ToggleTheme => {
                 self.dark_glass = !self.dark_glass;
+                media::save_dark_theme_pref(self.dark_glass);
             }
             Message::SetLanguage(lang) => {
                 self.language = lang;
@@ -1243,8 +1253,10 @@ impl NaxiosApp {
                 self.audit_log = self.storage.list_audit_log(30).unwrap_or_default();
             }
             Message::AnimTick => {
+                self.float_phase = self.float_started.elapsed().as_secs_f32();
                 if self.splash_t < 1.0 {
-                    self.splash_t = (self.splash_t + 0.022).min(1.0);
+                    self.splash_elapsed = self.splash_started.elapsed().as_secs_f32();
+                    self.splash_t = (self.splash_elapsed / media::SPLASH_TOTAL_SECS).min(1.0);
                     if self.splash_t >= 1.0 {
                         self.anim_t = 0.0;
                     }
@@ -1677,65 +1689,110 @@ impl NaxiosApp {
         }
     }
 
-    /// Stylish 60fps animated boot splash screen with orbital Canvas ring and live status steps.
+    /// Theme-aware Blender MP4 boot splash screen playing 2 full loops with synchronized typewriter title.
     fn view_splash_screen(&self) -> Element<'_, Message> {
-        let c = self.colors();
-        let eased = 1.0 - (1.0 - self.splash_t).powi(3);
-        let stage_label = if self.splash_t < 0.35 {
-            "Opening local SQLite workspace..."
-        } else if self.splash_t < 0.70 {
-            "Connecting Git & live file watcher..."
-        } else if self.splash_t < 0.92 {
-            "Starting local MCP server..."
+        let frame_handle = self
+            .media
+            .splash_frame(self.dark_glass, self.splash_elapsed);
+
+        let video_bg = image(frame_handle)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .content_fit(ContentFit::Cover);
+
+        // Typewriter effect for "Naxios" synchronized with the MP4 opening
+        const TITLE: &str = "Naxios";
+        let type_start = 0.28_f32;
+        let char_step = 0.24_f32;
+        let typed_chars = if self.splash_elapsed < type_start {
+            0
         } else {
-            "Ready"
+            (((self.splash_elapsed - type_start) / char_step) as usize + 1).min(TITLE.len())
+        };
+        let typed_str = &TITLE[..typed_chars];
+        let show_cursor = ((self.splash_elapsed * 2.6) as usize) % 2 == 0
+            || typed_chars < TITLE.len();
+
+        let title_color = if self.dark_glass {
+            Color::from_rgb(0.96, 0.97, 1.0)
+        } else {
+            Color::from_rgb(0.11, 0.10, 0.24)
+        };
+        let caret_color = if self.dark_glass {
+            Color::from_rgb(0.58, 0.78, 1.0)
+        } else {
+            Color::from_rgb(0.45, 0.35, 0.88)
+        };
+        let sub_color = if self.dark_glass {
+            Color::from_rgba(0.84, 0.88, 0.98, 0.75)
+        } else {
+            Color::from_rgba(0.22, 0.20, 0.38, 0.78)
         };
 
-        let ring_center = container(
-            column![
-                icons::brand_logo(52.0),
-                text("Naxios")
-                    .size(22)
-                    .font(bold_font())
-                    .color(c.text_primary),
-            ]
-            .spacing(10)
-            .align_x(Alignment::Center),
-        )
-        .width(248)
-        .height(248)
-        .align_x(Alignment::Center)
+        let mut title_row = row![
+            text(typed_str)
+                .size(46)
+                .font(bold_font())
+                .color(title_color),
+        ]
+        .spacing(3)
         .align_y(Alignment::Center);
 
-        let bar_filled = ((eased * 220.0) as u16).max(8);
+        if show_cursor {
+            title_row = title_row.push(
+                container(horizontal_space())
+                    .width(3)
+                    .height(38)
+                    .style(move |_t| container::Style {
+                        background: Some(caret_color.into()),
+                        border: iced::Border {
+                            radius: 2.0.into(),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    }),
+            );
+        }
 
-        container(
+        let bar_filled = ((self.splash_t * 210.0) as u16).max(6);
+        let subtitle = if typed_chars >= TITLE.len() {
+            "Local-First Engineering Workspace"
+        } else {
+            " "
+        };
+
+        let overlay = container(
             column![
-                stack![
-                    views::ring::view_sprint_ring(eased, self.dark_glass),
-                    ring_center,
-                ],
-                vertical_space().height(16),
+                title_row,
+                text(subtitle).size(13).color(sub_color),
                 container(
                     container(horizontal_space())
                         .width(Length::Fixed(bar_filled as f32))
-                        .height(4)
+                        .height(3)
                         .style(ds::segment_done_style)
                 )
-                .width(Length::Fixed(220.0))
-                .height(4)
+                .width(Length::Fixed(210.0))
+                .height(3)
                 .style(ds::segment_todo_style),
-                text(stage_label).size(12).color(c.text_muted),
             ]
             .spacing(12)
             .align_x(Alignment::Center),
         )
         .width(Length::Fill)
         .height(Length::Fill)
+        .padding(iced::Padding {
+            top: 0.0,
+            right: 0.0,
+            bottom: 64.0,
+            left: 0.0,
+        })
         .align_x(Alignment::Center)
-        .align_y(Alignment::Center)
-        .style(ds::aurora_canvas_style(self.dark_glass))
-        .into()
+        .align_y(Alignment::End);
+
+        stack![video_bg, overlay]
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
     }
 
     /// Ultra-slim floating glass icon rail — Workspace-level destinations ONLY (zero duplication with top bar).
@@ -1768,12 +1825,62 @@ impl NaxiosApp {
             Message::SelectRoute(SidebarRoute::Settings),
         );
 
+        // Floating 3D Blender glass cube logo with continuous smooth levitation & breathing caustic shadow
+        let wave = (self.float_phase * 2.2).sin(); // -1.0..1.0
+        let bob_top = 4.5 + wave * 4.0;
+        let shadow_w = 24.0 + wave * 4.5;
+        let shadow_alpha = if self.dark_glass {
+            0.28 + wave * 0.08
+        } else {
+            0.18 + wave * 0.06
+        };
+        let shadow_color = if self.dark_glass {
+            Color::from_rgba(0.42, 0.68, 1.0, shadow_alpha)
+        } else {
+            Color::from_rgba(0.45, 0.35, 0.88, shadow_alpha)
+        };
+
+        let floating_logo = button(
+            container(
+                column![
+                    container(
+                        image(self.media.logo_cube.clone())
+                            .width(42)
+                            .height(42)
+                            .content_fit(ContentFit::Contain),
+                    )
+                    .padding(iced::Padding {
+                        top: bob_top,
+                        right: 0.0,
+                        bottom: 0.0,
+                        left: 0.0,
+                    }),
+                    vertical_space(),
+                    container(horizontal_space())
+                        .width(Length::Fixed(shadow_w))
+                        .height(4)
+                        .style(move |_t| container::Style {
+                            background: Some(shadow_color.into()),
+                            border: iced::Border {
+                                radius: 999.0.into(),
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        }),
+                ]
+                .align_x(Alignment::Center),
+            )
+            .width(50)
+            .height(56)
+            .align_x(Alignment::Center),
+        )
+        .padding(0)
+        .style(ds::plain_button)
+        .on_press(Message::SelectProjectTab(ProjectTab::Overview));
+
         container(
             column![
-                button(icons::brand_logo(32.0))
-                    .padding(4)
-                    .style(ds::plain_button)
-                    .on_press(Message::SelectProjectTab(ProjectTab::Overview)),
+                floating_logo,
                 vertical_space(),
                 rail_pill,
                 vertical_space(),
@@ -1784,7 +1891,7 @@ impl NaxiosApp {
         .width(86)
         .height(Length::Fill)
         .padding(iced::Padding {
-            top: 15.0,
+            top: 8.0,
             right: 12.0,
             bottom: 22.0,
             left: 12.0,
