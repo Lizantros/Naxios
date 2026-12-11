@@ -584,12 +584,7 @@ impl NaxiosApp {
                     }
                 } else {
                     self.selected_diff_file = None;
-                    self.current_diff = FileDiff {
-                        path: "Working tree clean".into(),
-                        additions: 0,
-                        deletions: 0,
-                        lines: vec![],
-                    };
+                    self.current_diff = FileDiff::empty("Working tree clean");
                 }
                 if let Some(s) = &st.suggestion {
                     self.commit_message_input = s.message.clone();
@@ -625,12 +620,7 @@ impl NaxiosApp {
                 branches: vec!["main".into()],
                 suggestion: None,
             };
-            self.current_diff = FileDiff {
-                path: "No Git repository linked".into(),
-                additions: 0,
-                deletions: 0,
-                lines: vec![],
-            };
+            self.current_diff = FileDiff::empty("No Git repository linked");
             self.recent_commits = vec![];
             self.pull_requests = vec![];
             self.conflicts = vec![];

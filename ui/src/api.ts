@@ -30,6 +30,24 @@ export const api = {
     invoke<[AppSnapshot, string]>('delete_issue', { issueId, deleteOnGithub }),
   moveFileToIssueBranch: (filePath: string, issueId: string) =>
     invoke<[AppSnapshot, string]>('move_file_to_issue_branch', { filePath, issueId }),
+  stageCodeBlocks: (filePath: string, selectedNewLines: number[], selectedOldLines: number[]) =>
+    invoke<[AppSnapshot, string]>('stage_code_blocks', {
+      filePath,
+      selectedNewLines,
+      selectedOldLines,
+    }),
+  moveBlocksToIssueBranch: (
+    filePath: string,
+    issueId: string,
+    selectedNewLines: number[],
+    selectedOldLines: number[],
+  ) =>
+    invoke<[AppSnapshot, string]>('move_blocks_to_issue_branch', {
+      filePath,
+      issueId,
+      selectedNewLines,
+      selectedOldLines,
+    }),
   shipIssuePr: (issueId: string) => invoke<[AppSnapshot, string]>('ship_issue_pr', { issueId }),
   assignIssueSprint: (issueId: string, sprintId: string | null) =>
     invoke<AppSnapshot>('assign_issue_sprint', { issueId, sprintId }),
