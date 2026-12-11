@@ -261,7 +261,14 @@ impl McpServer {
     }
 
     pub fn call_tool(&self, client_id: &str, name: &str, args: &Value) -> CoreResult<Value> {
-        let request = args.to_string();
+        let request = if matches!(name, "git_push" | "git_commit") {
+            let repo = Path::new(args["repo_path"].as_str().unwrap_or("."));
+            json!({"arguments":args, "repository":GitService::root(repo).ok(),
+                   "branch":GitService::status(repo).ok().map(|s| s.branch),
+                   "head":GitService::head_oid(repo).ok()}).to_string()
+        } else {
+            args.to_string()
+        };
         match name {
             "list_workspaces" => {
                 let c = self.enforce_permission(
@@ -605,6 +612,10 @@ impl McpServer {
                 if branch != "HEAD" && branch != current {
                     return Err(CoreError::InvalidInput(format!("Expected branch {branch}, currently on {current}")));
                 }
+                self.check_push(repo)?;
+                if GitService::status(repo)?.branch != current {
+                    return Err(CoreError::Git("Branch changed during pre-push checks".into()));
+                }
                 let out = GitService::push(repo)?;
                 let _ = self
                     .storage
@@ -689,7 +700,7 @@ impl McpServer {
                     .unwrap_or(true);
                 let c = self.enforce_permission(
                     client_id,
-                    Capability::CreateAndUpdateIssues,
+                    Capability::ManageChecks,
                     name,
                     &request,
                 )?;
@@ -726,8 +737,50 @@ impl McpServer {
         }
     }
 
+    fn run_check(&self, repo: &Path, mut check: PrePushCheck) -> CoreResult<PrePushCheck> {
+        if !GitService::is_git_repo(repo) {
+            return Err(CoreError::InvalidInput("Invalid repository".into()));
+        }
+        let (passed, output) = GitService::run_shell_check(repo, &check.command);
+        check.last_status = if passed { CheckStatus::Passed } else { CheckStatus::Failed };
+        check.last_output = output;
+        self.storage.upsert_check(&check)?;
+        Ok(check)
+    }
+
+    fn check_push(&self, repo: &Path) -> CoreResult<()> {
+        let root = GitService::root(repo)?;
+        for project in self.storage.list_projects(None)? {
+            let Some(path) = project.repo_path else { continue };
+            if GitService::root(Path::new(&path)).ok().as_ref() != Some(&root) { continue; }
+            for check in self.storage.list_checks(&project.id)? {
+                if check.enabled && check.required_before_push {
+                    let result = self.run_check(Path::new(&path), check)?;
+                    if result.last_status != CheckStatus::Passed {
+                        return Err(CoreError::Git(format!("Push blocked by {}", result.name)));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn extended_tool(&self, client_id: &str, name: &str, args: &Value) -> CoreResult<Value> {
         let capability = match name {
+            "attach_repo" => Capability::ManageRepository,
+            "link_issue_branch" => Capability::CreateBranches,
+            "run_check" | "update_check" | "delete_check" => Capability::ManageChecks,
+            "ship_issue_pr" => {
+                let client = self.storage.get_mcp_client(client_id)?;
+                let required = [Capability::MergeBranches, Capability::PushToRemote,
+                    Capability::CreateAndUpdateIssues];
+                // Apply the most restrictive rule to the entire operation.
+                required.into_iter().max_by_key(|cap| match client.check(*cap) {
+                    Ok(()) => 0,
+                    Err(CoreError::ApprovalRequired(_)) => 1,
+                    Err(_) => 2,
+                }).unwrap()
+            }
             "git_diff" | "git_branches" | "git_log" | "git_conflicts" | "git_list_prs" | "git_list_issues" | "list_comments" | "get_issue" | "list_sprints" | "list_activity" => Capability::ReadProjectContext,
             "git_stage" | "git_unstage" | "git_stage_lines" => Capability::CommitChanges,
             "git_fetch" | "git_create_branch" | "git_switch_branch" => Capability::CreateBranches,
@@ -739,6 +792,10 @@ impl McpServer {
         };
         let target = args.to_string();
         let client = self.enforce_permission(client_id, capability, name, &target)?;
+        let find_check = |project: &str, id: &str| -> CoreResult<PrePushCheck> {
+            self.storage.list_checks(project)?.into_iter().find(|c| c.id == id)
+                .ok_or_else(|| CoreError::NotFound(id.into()))
+        };
         let required = |key: &str| args[key].as_str().filter(|s| !s.trim().is_empty())
             .ok_or_else(|| CoreError::InvalidInput(format!("Missing '{key}'")));
         let repo = Path::new(args["repo_path"].as_str().unwrap_or("."));
@@ -759,6 +816,55 @@ impl McpServer {
             Ok(())
         };
         let result = match name {
+            "attach_repo" => {
+                let project = required("project_id")?;
+                let path = Path::new(required("repo_path")?);
+                if !path.is_absolute() || !GitService::is_git_repo(path) {
+                    return Err(CoreError::InvalidInput("Expected an absolute repository path".into()));
+                }
+                if !self.storage.list_projects(None)?.iter().any(|p| p.id == project) {
+                    return Err(CoreError::NotFound(project.into()));
+                }
+                self.storage.attach_repository(project, required("repo_path")?)?;
+                json!({"linked": project})
+            }
+            "run_check" => {
+                let project = required("project_id")?;
+                let check = find_check(project, required("check_id")?)?;
+                let path = self.storage.list_projects(None)?.into_iter().find(|p| p.id == project)
+                    .and_then(|p| p.repo_path).ok_or_else(|| CoreError::InvalidInput("No linked repository".into()))?;
+                json!(self.run_check(Path::new(&path), check)?)
+            }
+            "update_check" => {
+                let mut check = find_check(required("project_id")?, required("check_id")?)?;
+                if let Some(v) = args["enabled"].as_bool() { check.enabled = v; }
+                if let Some(v) = args["required_before_push"].as_bool() { check.required_before_push = v; }
+                self.storage.upsert_check(&check)?;
+                json!(check)
+            }
+            "delete_check" => {
+                let check = find_check(required("project_id")?, required("check_id")?)?;
+                self.storage.delete_check(&check.id)?;
+                json!({"deleted": check.id})
+            }
+            "ship_issue_pr" => {
+                let issue = self.storage.get_issue(required("issue_id")?)?;
+                let project = self.storage.list_projects(None)?.into_iter().find(|p| p.id == issue.project_id)
+                    .ok_or_else(|| CoreError::NotFound(issue.project_id.clone()))?;
+                let repo = Path::new(project.repo_path.as_deref().ok_or_else(|| CoreError::InvalidInput("No linked repository".into()))?);
+                let branch = issue.branch.as_deref().ok_or_else(|| CoreError::InvalidInput("No linked issue branch".into()))?;
+                self.check_push(repo)?;
+                let body = issue.github_issue_number.map(|n| format!("Closes #{n}")).unwrap_or_default();
+                let url = GitService::ship_pr_and_merge(repo, branch, &issue.title, &body, &project.default_branch)?;
+                self.storage.move_issue(&issue.id, IssueStatus::Done)?;
+                json!({"pr": url})
+            }
+            "link_issue_branch" => {
+                let mut issue = self.storage.get_issue(required("issue_id")?)?;
+                issue.branch = Some(required("branch")?.into());
+                self.storage.upsert_issue(&issue)?;
+                json!(issue)
+            }
             "git_diff" => {
                 let file = changed_path()?;
                 json!(GitService::diff_file(repo, file, args["staged"].as_bool().unwrap_or(false))?)
@@ -907,6 +1013,12 @@ impl McpServer {
 
     pub fn tool_definitions() -> Vec<Value> {
         vec![
+            json!({"name":"attach_repo","description":"Link an existing repository to a project","inputSchema":{"type":"object","required":["project_id","repo_path"],"properties":{"project_id":{"type":"string"},"repo_path":{"type":"string"}}}}),
+            json!({"name":"run_check","description":"Run one existing project check","inputSchema":{"type":"object","required":["project_id","check_id"],"properties":{"project_id":{"type":"string"},"check_id":{"type":"string"}}}}),
+            json!({"name":"update_check","description":"Change check flags","inputSchema":{"type":"object","required":["project_id","check_id"],"properties":{"project_id":{"type":"string"},"check_id":{"type":"string"},"enabled":{"type":"boolean"},"required_before_push":{"type":"boolean"}}}}),
+            json!({"name":"delete_check","description":"Delete a project check","inputSchema":{"type":"object","required":["project_id","check_id"],"properties":{"project_id":{"type":"string"},"check_id":{"type":"string"}}}}),
+            json!({"name":"ship_issue_pr","description":"Push an issue branch, create a PR and squash merge it into the project base","inputSchema":{"type":"object","required":["issue_id"],"properties":{"issue_id":{"type":"string"}}}}),
+            json!({"name":"link_issue_branch","description":"Associate a local issue with a named branch","inputSchema":{"type":"object","required":["issue_id","branch"],"properties":{"issue_id":{"type":"string"},"branch":{"type":"string"}}}}),
             json!({ "name": "list_workspaces", "description": "List all Naxios workspaces", "inputSchema": { "type": "object", "properties": {} } }),
             json!({ "name": "list_projects", "description": "List all projects in the workspace", "inputSchema": { "type": "object", "properties": {} } }),
             json!({ "name": "create_project", "description": "Create a new project with an initial active sprint and optional local Git repo path", "inputSchema": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string" }, "key": { "type": "string" }, "repo_path": { "type": "string" }, "description": { "type": "string" } } } }),
@@ -1006,7 +1118,11 @@ mod tests {
         let denied = server.call_tool("gemini-cli", "create_issue", &json!({ "title": "Blocked" }));
         assert!(matches!(denied, Err(CoreError::PermissionDenied(_))));
 
-        // Claude Code can add and list custom pre-push verification checks
+        // Issue permissions alone cannot install shell commands.
+        let mut client = server.storage.get_mcp_client("claude-code").unwrap();
+        assert!(client.check(Capability::ManageChecks).is_err());
+        client.permissions.insert(Capability::ManageChecks, PermissionLevel::Allowed);
+        server.storage.upsert_mcp_client(&client).unwrap();
         let chk = server
             .call_tool(
                 "claude-code",

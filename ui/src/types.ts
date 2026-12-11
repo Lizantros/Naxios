@@ -68,8 +68,8 @@ export interface ActivityEvent {
 export interface McpClient {
   id: string
   name: string
-  transport: string
-  status: string
+  mode_label: string
+  connected: boolean
   permissions: Record<string, PermissionLevel>
 }
 
@@ -151,9 +151,9 @@ export interface FileDiff {
 
 export interface CommitEntry {
   hash: string
-  summary: string
+  subject: string
   author: string
-  date: string
+  relative_time: string
 }
 
 export interface PullRequestSummary {

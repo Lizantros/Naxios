@@ -753,7 +753,8 @@ impl Storage {
                 let perms_json: String = row.get(5)?;
                 let raw: BTreeMap<String, String> =
                     serde_json::from_str(&perms_json).unwrap_or_default();
-                let mut permissions = BTreeMap::new();
+                let mut permissions: BTreeMap<_, _> = Capability::ALL.into_iter()
+                    .map(|cap| (cap, PermissionLevel::Blocked)).collect();
                 for (k, v) in raw {
                     if let Some(cap) = Capability::from_key(&k) {
                         permissions.insert(cap, PermissionLevel::from_str_loose(&v));

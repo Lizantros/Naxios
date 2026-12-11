@@ -13,10 +13,12 @@ pub enum Capability {
     PushToRemote,
     MergeBranches,
     DeleteProject,
+    ManageChecks,
+    ManageRepository,
 }
 
 impl Capability {
-    pub const ALL: [Capability; 8] = [
+    pub const ALL: [Capability; 10] = [
         Capability::ReadProjectContext,
         Capability::CreateAndUpdateIssues,
         Capability::PlanSprints,
@@ -25,6 +27,8 @@ impl Capability {
         Capability::PushToRemote,
         Capability::MergeBranches,
         Capability::DeleteProject,
+        Capability::ManageChecks,
+        Capability::ManageRepository,
     ];
 
     pub fn label(&self) -> &'static str {
@@ -37,6 +41,8 @@ impl Capability {
             Capability::PushToRemote => "Push to remote",
             Capability::MergeBranches => "Merge branches",
             Capability::DeleteProject => "Delete project",
+            Capability::ManageChecks => "Manage and run checks",
+            Capability::ManageRepository => "Link a repository",
         }
     }
 
@@ -50,6 +56,8 @@ impl Capability {
             Capability::PushToRemote => "push_to_remote",
             Capability::MergeBranches => "merge_branches",
             Capability::DeleteProject => "delete_project",
+            Capability::ManageChecks => "manage_checks",
+            Capability::ManageRepository => "manage_repository",
         }
     }
 
@@ -63,6 +71,8 @@ impl Capability {
             "push_to_remote" => Some(Capability::PushToRemote),
             "merge_branches" => Some(Capability::MergeBranches),
             "delete_project" => Some(Capability::DeleteProject),
+            "manage_checks" => Some(Capability::ManageChecks),
+            "manage_repository" => Some(Capability::ManageRepository),
             _ => None,
         }
     }

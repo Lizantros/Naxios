@@ -252,6 +252,20 @@ export default function App() {
     return { lang, htmlLines }
   }, [snap?.current_diff])
 
+  useEffect(() => {
+    if (route !== 'mcp') return
+    let cancelled = false
+    const refresh = () => {
+      void api.getState().then(({ approvals }) => {
+        if (!cancelled) setSnap((prev) => prev && JSON.stringify(prev.approvals) !== JSON.stringify(approvals)
+          ? { ...prev, approvals } : prev)
+      }).catch(() => {})
+    }
+    refresh()
+    const timer = window.setInterval(refresh, 5000)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [route])
+
   // Non-blocking auto-refresh of local Git status every 6s while viewing Git tab.
   // Skips re-render if nothing changed so there are zero stutters!
   useEffect(() => {
@@ -261,29 +275,11 @@ export default function App() {
       void api.getState().then((next) => {
         setSnap((prev) => {
           if (!prev) return next
-          const prevSig = JSON.stringify([
-            prev.repo_status.branch,
-            prev.repo_status.ahead,
-            prev.repo_status.files,
-            prev.branch_committed_files,
-            prev.current_diff.path,
-            prev.current_diff.additions,
-            prev.current_diff.deletions,
-            prev.current_diff.lines.length,
-            prev.conflicts.length,
+          if (prev.active_project_id !== next.active_project_id) return prev
+          const gitState = (s: AppSnapshot) => JSON.stringify([
+            s.repo_status, s.branch_committed_files, s.current_diff, s.conflicts, s.recent_commits,
           ])
-          const nextSig = JSON.stringify([
-            next.repo_status.branch,
-            next.repo_status.ahead,
-            next.repo_status.files,
-            next.branch_committed_files,
-            next.current_diff.path,
-            next.current_diff.additions,
-            next.current_diff.deletions,
-            next.current_diff.lines.length,
-            next.conflicts.length,
-          ])
-          return prevSig === nextSig ? prev : next
+          return gitState(prev) === gitState(next) ? prev : next
         })
       })
     }, 6000)
@@ -2544,9 +2540,9 @@ export default function App() {
                   {snap.recent_commits.map((c) => (
                     <div key={c.hash} className="flex items-center gap-4 py-2.5 text-sm">
                       <span className="font-mono text-xs text-indigo-500">{c.hash}</span>
-                      <span className="flex-1">{c.summary}</span>
+                      <span className="flex-1">{c.subject}</span>
                       <span className="text-xs opacity-60">{c.author}</span>
-                      <span className="font-mono text-xs opacity-50">{c.date}</span>
+                      <span className="font-mono text-xs opacity-50">{c.relative_time}</span>
                     </div>
                   ))}
                 </GlassPanel>
@@ -2746,7 +2742,7 @@ export default function App() {
                     }`}
                   >
                     <span>{cl.name}</span>
-                    <span className="font-mono text-xs opacity-60">{cl.transport}</span>
+                    <span className="font-mono text-xs opacity-60">{cl.connected ? 'stdio' : 'Offline'}</span>
                   </button>
                 ))}
               </GlassPanel>

@@ -194,6 +194,16 @@ impl GitService {
         }
     }
 
+    pub fn head_oid(repo_path: &Path) -> CoreResult<String> {
+        Self::run_git(repo_path, &["rev-parse", "--verify", "HEAD"]).map(|s| s.trim().into())
+    }
+
+    pub fn root(repo_path: &Path) -> CoreResult<std::path::PathBuf> {
+        let path = Self::run_git(repo_path, &["rev-parse", "--show-toplevel"])?;
+        std::fs::canonicalize(path.trim_end_matches(['\r', '\n']))
+            .map_err(|e| CoreError::Git(e.to_string()))
+    }
+
     pub fn is_git_repo(repo_path: &Path) -> bool {
         Self::run_git(repo_path, &["rev-parse", "--is-inside-work-tree"])
             .map(|s| s.trim() == "true")
@@ -359,7 +369,7 @@ impl GitService {
                 // Tracked or already-partially-staged file: apply selected hunks/lines onto index
                 let ends_nl = index_text.ends_with('\n');
                 let index_lines: Vec<&str> = index_text.lines().collect();
-                let raw_diff = Self::run_git(repo_path, &["diff", "-U0", "--", file_path])?;
+                let raw_diff = Self::run_git(repo_path, &["--literal-pathspecs", "diff", "-U0", "--", file_path])?;
                 if raw_diff.trim().is_empty() {
                     return Err(CoreError::InvalidInput(
                         "No unstaged changes left in this file.".into(),

@@ -841,9 +841,12 @@ async fn ship_issue_pr(
             }
         }
 
-        let current_branch = GitService::status(&repo)
-            .map(|st| st.branch)
-            .unwrap_or_else(|_| issue.branch.clone().unwrap_or_else(|| "main".into()));
+        let current_branch = GitService::status(&repo).map_err(|e| e.to_string())?.branch;
+        if let Some(expected) = issue.branch.as_deref().filter(|b| !b.is_empty()) {
+            if expected != current_branch {
+                return Err(format!("Switch to {expected} to ship this issue."));
+            }
+        }
         let pr_title = format!("feat: {} ({})", issue.title, issue.id);
         let pr_body = if let Some(gh_num) = issue.github_issue_number {
             format!("Closes #{gh_num}\n\nShipped directly from Naxios ({}).", issue.id)
@@ -1046,18 +1049,19 @@ async fn sync_github_issues(
 ) -> Result<(AppSnapshot, String), String> {
     let shared = state.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let repo = {
+        let (repo, project_id) = {
             let s = shared.lock().unwrap();
-            s.active_repo_path().ok_or_else(|| {
+            let repo = s.active_repo_path().ok_or_else(|| {
                 "Attach a local GitHub repository to this project first (Git tab).".to_string()
-            })?
+            })?;
+            (repo, s.active_project_id.clone())
         };
         let gh_issues = GitService::list_github_issues(&repo).map_err(|e| e.to_string())?;
         let mut s = shared.lock().unwrap();
-        let existing = s
-            .storage
-            .list_issues(&s.active_project_id)
-            .unwrap_or_default();
+        if s.active_project_id != project_id || s.active_repo_path().as_ref() != Some(&repo) {
+            return Err("Project changed during GitHub sync. Retry on the intended project.".into());
+        }
+        let existing = s.storage.list_issues(&project_id).map_err(|e| e.to_string())?;
         let projects = s.storage.list_projects(None).unwrap_or_default();
         let prefix = projects
             .iter()

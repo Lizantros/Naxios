@@ -1282,7 +1282,9 @@ impl NaxiosApp {
             Message::StageFile(path) => {
                 if self.using_real_repo {
                     let repo = PathBuf::from(self.repo_path_input.trim());
-                    let _ = GitService::stage_file(&repo, &path);
+                    if let Err(e) = GitService::stage_file(&repo, &path) {
+                        self.git_toast = Some(e.to_string());
+                    }
                     self.refresh_real_git();
                 } else {
                     for f in &mut self.repo_status.files {
@@ -1295,7 +1297,9 @@ impl NaxiosApp {
             Message::UnstageFile(path) => {
                 if self.using_real_repo {
                     let repo = PathBuf::from(self.repo_path_input.trim());
-                    let _ = GitService::unstage_file(&repo, &path);
+                    if let Err(e) = GitService::unstage_file(&repo, &path) {
+                        self.git_toast = Some(e.to_string());
+                    }
                     self.refresh_real_git();
                 } else {
                     for f in &mut self.repo_status.files {
@@ -1317,7 +1321,6 @@ impl NaxiosApp {
                     self.git_toast = Some("Enter a commit message first.".into());
                 } else if self.using_real_repo {
                     let repo = PathBuf::from(self.repo_path_input.trim());
-                    let _ = GitService::stage_all(&repo);
                     match GitService::commit(&repo, &msg) {
                         Ok(_) => {
                             self.git_toast = Some(format!("Committed: {msg}"));

@@ -192,7 +192,7 @@ pub fn view_mcp_agents(app: &NaxiosApp) -> Element<'_, Message> {
         .find(|cl| cl.id == app.selected_mcp_client_id)
         .or_else(|| app.mcp_clients.first());
 
-    let mut perms_col = column![].spacing(4);
+    let mut perms_col = column![].width(Length::Fill).spacing(4);
     if let Some(client) = active_client {
         perms_col = perms_col.push(
             row![
@@ -224,13 +224,14 @@ pub fn view_mcp_agents(app: &NaxiosApp) -> Element<'_, Message> {
             perms_col = perms_col.push(
                 button(
                     row![
-                        text(cap.label()).size(13).color(c.text_secondary),
-                        horizontal_space(),
+                        text(cap.label()).size(13).color(c.text_secondary).width(Length::Fill),
                         text(level.label())
                             .size(12)
                             .font(bold_font())
                             .color(lvl_color),
                     ]
+                    .width(Length::Fill)
+                    .spacing(12)
                     .align_y(Alignment::Center),
                 )
                 .width(Length::Fill)
