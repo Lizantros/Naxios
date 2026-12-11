@@ -1,5 +1,7 @@
-use iced::widget::{button, column, container, horizontal_space, row, text, text_input};
-use iced::{Alignment, Element, Font, Length};
+use iced::widget::{
+    button, column, container, horizontal_space, mouse_area, row, text, text_input,
+};
+use iced::{mouse, Alignment, Border, Element, Font, Length};
 use naxios_core::{Issue, IssueStatus, Priority};
 use naxios_design::{self as ds, icons};
 
@@ -112,10 +114,40 @@ pub fn view_board(app: &NaxiosApp) -> Element<'_, Message> {
         for status in IssueStatus::ALL {
             columns_row = columns_row.push(view_kanban_column(app, status));
         }
-        columns_row.into()
+        mouse_area(columns_row)
+            .on_release(Message::DropIssue)
+            .interaction(if app.dragging_issue_id.is_some() {
+                mouse::Interaction::Grabbing
+            } else {
+                mouse::Interaction::Idle
+            })
+            .into()
     };
 
-    let mut out = column![header, controls, body].spacing(18);
+    let mut out = column![header, controls].spacing(18);
+    if let Some(drag_id) = &app.dragging_issue_id {
+        let target_label = app
+            .drag_hover_status
+            .map(|st| st.label())
+            .unwrap_or("...");
+        out = out.push(
+            container(
+                row![
+                    icons::icon(icons::KANBAN, 13.0, c.info_purple),
+                    text(format!("Moving {drag_id} -> {target_label} (release to drop)"))
+                        .size(12)
+                        .font(bold_font())
+                        .color(c.text_primary),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            )
+            .padding([8, 14])
+            .width(Length::Fill)
+            .style(ds::elevated_box_style),
+        );
+    }
+    out = out.push(body);
     if let Some(toast) = &app.sync_toast {
         out = out.push(
             container(
@@ -180,7 +212,38 @@ fn view_kanban_column(app: &NaxiosApp, status: IssueStatus) -> Element<'_, Messa
     .padding([4, 2])
     .align_y(Alignment::Center);
 
+    let is_drop_target = app.dragging_issue_id.is_some()
+        && app.drag_hover_status == Some(status)
+        && app.drag_origin_status != Some(status);
+
     let mut col = column![col_header].spacing(10);
+
+    if is_drop_target {
+        col = col.push(
+            container(
+                row![
+                    icons::icon(icons::ARROW_RIGHT, 12.0, c.info_purple),
+                    text(format!("Drop in {}", status.label()))
+                        .size(12)
+                        .font(bold_font())
+                        .color(c.info_purple),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            )
+            .padding([10, 12])
+            .width(Length::Fill)
+            .style(move |_t| container::Style {
+                background: Some(iced::Color::from_rgba(0.49, 0.36, 0.92, 0.12).into()),
+                border: Border {
+                    color: c.info_purple,
+                    width: 1.5,
+                    radius: 10.0.into(),
+                },
+                ..Default::default()
+            }),
+        );
+    }
 
     if items.is_empty() {
         col = col.push(
@@ -193,7 +256,8 @@ fn view_kanban_column(app: &NaxiosApp, status: IssueStatus) -> Element<'_, Messa
         );
     } else {
         for issue in items {
-            col = col.push(view_board_card(issue, c));
+            let is_dragging = app.dragging_issue_id.as_deref() == Some(issue.id.as_str());
+            col = col.push(view_board_card(issue, c, is_dragging));
         }
     }
 
@@ -211,10 +275,35 @@ fn view_kanban_column(app: &NaxiosApp, status: IssueStatus) -> Element<'_, Messa
         .on_press(Message::OpenNewIssue(status)),
     );
 
-    container(col).width(Length::FillPortion(1)).into()
+    let col_box = container(col)
+        .padding(if is_drop_target { 8 } else { 2 })
+        .width(Length::Fill)
+        .style(move |_t| {
+            if is_drop_target {
+                container::Style {
+                    background: Some(iced::Color::from_rgba(0.49, 0.36, 0.92, 0.06).into()),
+                    border: Border {
+                        color: iced::Color::from_rgba(0.49, 0.36, 0.92, 0.35),
+                        width: 1.0,
+                        radius: 14.0.into(),
+                    },
+                    ..Default::default()
+                }
+            } else {
+                container::Style::default()
+            }
+        });
+
+    container(
+        mouse_area(col_box)
+            .on_enter(Message::DragHoverColumn(status))
+            .on_release(Message::DropIssue),
+    )
+    .width(Length::FillPortion(1))
+    .into()
 }
 
-fn view_board_card(issue: &Issue, c: ds::Colors) -> Element<'_, Message> {
+fn view_board_card(issue: &Issue, c: ds::Colors, is_dragging: bool) -> Element<'_, Message> {
     let prio_color = priority_color(issue.priority, c);
     let next_status = issue.status.next();
 
@@ -232,10 +321,19 @@ fn view_board_card(issue: &Issue, c: ds::Colors) -> Element<'_, Message> {
         );
     }
     for lbl in issue.labels.iter().take(3) {
+        let clean_lbl = lbl.trim_start_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '#' && ch != '@').trim();
+        let display = if clean_lbl.is_empty() { lbl.as_str() } else { clean_lbl };
         labels_row = labels_row.push(
-            container(text(lbl).size(11).color(c.info_purple))
-                .padding([4, 9])
-                .style(ds::pill_badge_style),
+            container(
+                row![
+                    icons::icon(icons::tag_svg(lbl), 11.0, c.info_purple),
+                    text(display).size(11).color(c.info_purple),
+                ]
+                .spacing(5)
+                .align_y(Alignment::Center),
+            )
+            .padding([4, 9])
+            .style(ds::pill_badge_style),
         );
     }
 
@@ -270,11 +368,29 @@ fn view_board_card(issue: &Issue, c: ds::Colors) -> Element<'_, Message> {
     ]
     .spacing(8);
 
-    button(card_body)
+    let card = container(card_body)
         .padding(14)
         .width(Length::Fill)
-        .style(ds::card_button)
-        .on_press(Message::OpenIssue(issue.id.clone()))
+        .style(move |t| {
+            let mut st = ds::card_style(t);
+            if is_dragging {
+                st.border = Border {
+                    color: c.info_purple,
+                    width: 1.5,
+                    radius: 16.0.into(),
+                };
+            }
+            st
+        });
+
+    mouse_area(card)
+        .on_press(Message::StartDragIssue(issue.id.clone(), issue.status))
+        .on_release(Message::DropIssue)
+        .interaction(if is_dragging {
+            mouse::Interaction::Grabbing
+        } else {
+            mouse::Interaction::Grab
+        })
         .into()
 }
 

@@ -149,6 +149,9 @@ pub struct NaxiosApp {
     pub menu_anim_t: f32,
     pub hovered_rail: Option<usize>,
     pub rail_hover_t: [f32; 5],
+    pub dragging_issue_id: Option<String>,
+    pub drag_origin_status: Option<IssueStatus>,
+    pub drag_hover_status: Option<IssueStatus>,
 
     // Filters & inline issue editing
     pub issue_search: String,
@@ -205,7 +208,12 @@ pub enum Message {
     NewIssueDescChanged(String),
     NewIssuePrioritySelected(Priority),
     NewIssueHoursChanged(String),
+    StepNewIssueHours(i32),
+    StepEditHours(i32),
     SubmitNewIssue,
+    StartDragIssue(String, IssueStatus),
+    DragHoverColumn(IssueStatus),
+    DropIssue,
 
     // Command palette, theme, language & tutorial
     ToggleCommandPalette,
@@ -390,6 +398,9 @@ impl NaxiosApp {
             menu_anim_t: 0.0,
             hovered_rail: None,
             rail_hover_t: [0.0; 5],
+            dragging_issue_id: None,
+            drag_origin_status: None,
+            drag_hover_status: None,
             issue_search: String::new(),
             issue_priority_filter: None,
             editing_issue: false,
@@ -577,11 +588,37 @@ impl NaxiosApp {
                 return;
             }
         }
-        let (st, diff) = GitService::demo_status();
-        self.using_real_repo = false;
-        self.selected_diff_file = st.files.first().map(|f| f.path.clone());
-        self.repo_status = st;
-        self.current_diff = diff;
+        // Only show demo Panier Futé Git snapshot for the seeded demo project;
+        // user-created projects without a linked repo show a clean empty Git state!
+        if self.active_project_id == "proj-pf" {
+            let (st, diff) = GitService::demo_status();
+            self.using_real_repo = false;
+            self.selected_diff_file = st.files.first().map(|f| f.path.clone());
+            self.repo_status = st;
+            self.current_diff = diff;
+            self.recent_commits = GitService::demo_commits();
+        } else {
+            self.using_real_repo = false;
+            self.selected_diff_file = None;
+            self.repo_status = RepoStatus {
+                branch: "main".into(),
+                remote: "none".into(),
+                ahead: 0,
+                behind: 0,
+                files: vec![],
+                branches: vec!["main".into()],
+                suggestion: None,
+            };
+            self.current_diff = FileDiff {
+                path: "No Git repository linked".into(),
+                additions: 0,
+                deletions: 0,
+                lines: vec![],
+            };
+            self.recent_commits = vec![];
+            self.pull_requests = vec![];
+            self.conflicts = vec![];
+        }
     }
 
     fn theme(&self) -> Theme {
@@ -724,6 +761,40 @@ impl NaxiosApp {
             Message::NewIssueDescChanged(v) => self.new_issue_desc = v,
             Message::NewIssuePrioritySelected(p) => self.new_issue_priority = p,
             Message::NewIssueHoursChanged(v) => self.new_issue_hours = v,
+            Message::StepNewIssueHours(delta) => {
+                let cur = self.new_issue_hours.trim().parse::<i32>().unwrap_or(1);
+                let next = (cur + delta).clamp(1, 999);
+                self.new_issue_hours = next.to_string();
+            }
+            Message::StepEditHours(delta) => {
+                let cur = self.edit_hours.trim().parse::<i32>().unwrap_or(1);
+                let next = (cur + delta).clamp(1, 999);
+                self.edit_hours = next.to_string();
+            }
+            Message::StartDragIssue(id, origin) => {
+                self.dragging_issue_id = Some(id);
+                self.drag_origin_status = Some(origin);
+                self.drag_hover_status = Some(origin);
+            }
+            Message::DragHoverColumn(status) => {
+                if self.dragging_issue_id.is_some() {
+                    self.drag_hover_status = Some(status);
+                }
+            }
+            Message::DropIssue => {
+                if let Some(id) = self.dragging_issue_id.take() {
+                    let origin = self.drag_origin_status.take();
+                    let target = self.drag_hover_status.take();
+                    match (origin, target) {
+                        (Some(o), Some(t)) if o != t => {
+                            let _ = self.update(Message::MoveIssue(id, t));
+                        }
+                        _ => {
+                            let _ = self.update(Message::OpenIssue(id));
+                        }
+                    }
+                }
+            }
             Message::SubmitNewIssue => {
                 let title = self.new_issue_title.trim().to_string();
                 if !title.is_empty() {
@@ -1712,7 +1783,12 @@ impl NaxiosApp {
         )
         .width(86)
         .height(Length::Fill)
-        .padding([22, 12])
+        .padding(iced::Padding {
+            top: 15.0,
+            right: 12.0,
+            bottom: 22.0,
+            left: 12.0,
+        })
         .align_x(Alignment::Center)
         .into()
     }
@@ -2226,19 +2302,26 @@ impl NaxiosApp {
                 row![
                     text_input("Type a command or search issues...", &self.command_query)
                         .on_input(Message::CommandQueryChanged)
-                        .padding(10)
+                        .padding([10, 14])
                         .size(14)
                         .style(ds::input_style),
-                    button(text("Esc").size(12).color(c.text_muted))
-                        .padding([6, 10])
-                        .style(ds::secondary_button)
+                    button(icons::icon(icons::CLOSE, 15.0, c.text_muted))
+                        .padding([8, 10])
+                        .style(ds::ghost_button)
                         .on_press(Message::CloseModals),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center),
-                scrollable(results)
-                    .style(ds::modern_scrollbar)
-                    .height(Length::Fixed(300.0)),
+                scrollable(
+                    container(results).padding(iced::Padding {
+                        top: 0.0,
+                        right: 16.0,
+                        bottom: 0.0,
+                        left: 0.0,
+                    })
+                )
+                .style(ds::modern_scrollbar)
+                .height(Length::Fixed(300.0)),
             ]
             .spacing(12),
         )
@@ -2308,12 +2391,24 @@ impl NaxiosApp {
                     horizontal_space(),
                     column![
                         text("Estimate (h)").size(12).color(c.text_muted),
-                        text_input("4", &self.new_issue_hours)
-                            .on_input(Message::NewIssueHoursChanged)
-                            .width(72)
-                            .padding(8)
-                            .size(13)
-                            .style(ds::input_style),
+                        row![
+                            button(icons::icon(icons::MINUS, 13.0, c.text_primary))
+                                .padding([9, 10])
+                                .style(ds::secondary_button)
+                                .on_press(Message::StepNewIssueHours(-1)),
+                            text_input("4", &self.new_issue_hours)
+                                .on_input(Message::NewIssueHoursChanged)
+                                .width(54)
+                                .padding([8, 10])
+                                .size(13)
+                                .style(ds::input_style),
+                            button(icons::icon(icons::PLUS, 13.0, c.text_primary))
+                                .padding([9, 10])
+                                .style(ds::secondary_button)
+                                .on_press(Message::StepNewIssueHours(1)),
+                        ]
+                        .spacing(6)
+                        .align_y(Alignment::Center),
                     ]
                     .spacing(6),
                 ]

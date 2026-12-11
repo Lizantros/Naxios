@@ -4,6 +4,7 @@ use naxios_core::{IssueStatus, Strings};
 use naxios_design::{self as ds, icons};
 use naxios_git::FileChangeKind;
 
+use crate::views::board::priority_color;
 use crate::views::ring::view_sprint_ring;
 use crate::{bold_font, Message, NaxiosApp, ProjectTab, SidebarRoute};
 
@@ -341,23 +342,148 @@ pub fn view_overview<'a>(app: &'a NaxiosApp, s: &Strings) -> Element<'a, Message
     .spacing(20)
     .width(Length::FillPortion(7));
 
-    let bottom_bar = row![
-        horizontal_space(),
-        button(text(s.new_issue).size(13).font(bold_font()))
-            .padding([10, 22])
-            .style(ds::primary_button)
-            .on_press(Message::OpenNewIssue(IssueStatus::Backlog)),
-    ]
-    .align_y(Alignment::Center);
+    // ---- Bottom Row: Full-height Sprint Backlog / Focus List (60%) + Recent Activity (40%) ----
+    let mut sprint_issues_col = column![].spacing(4);
+    if app.issues.is_empty() {
+        sprint_issues_col = sprint_issues_col.push(
+            container(
+                row![
+                    icons::icon(icons::CIRCLE_DASHED, 14.0, c.text_muted),
+                    text("No issues yet in this project — create your first issue to get started.")
+                        .size(13)
+                        .color(c.text_muted),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            )
+            .padding([14, 6]),
+        );
+    } else {
+        for issue in app.issues.iter().take(6) {
+            let p_color = priority_color(issue.priority, c);
+            sprint_issues_col = sprint_issues_col.push(
+                button(
+                    row![
+                        status_icon(issue.status, c),
+                        text(&issue.id)
+                            .size(11)
+                            .font(Font::MONOSPACE)
+                            .color(c.text_muted),
+                        text(&issue.title)
+                            .size(13)
+                            .color(c.text_primary)
+                            .width(Length::Fill),
+                        text(issue.priority.label()).size(11).color(p_color),
+                        text(format!("{} h", issue.estimate_hours))
+                            .size(11)
+                            .font(Font::MONOSPACE)
+                            .color(c.text_muted),
+                    ]
+                    .spacing(10)
+                    .align_y(Alignment::Center),
+                )
+                .width(Length::Fill)
+                .padding([9, 10])
+                .style(ds::row_button(false))
+                .on_press(Message::OpenIssue(issue.id.clone())),
+            );
+        }
+    }
+
+    let sprint_list_card = container(
+        column![
+            row![
+                text(format!("{sprint_name} · {}", s.all_issues))
+                    .size(14)
+                    .font(bold_font())
+                    .color(c.text_primary),
+                horizontal_space(),
+                button(
+                    row![
+                        icons::icon(icons::PLUS, 13.0, c.accent_text),
+                        text(s.new_issue).size(12).font(bold_font()),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center)
+                )
+                .padding([7, 14])
+                .style(ds::primary_button)
+                .on_press(Message::OpenNewIssue(IssueStatus::Todo)),
+            ]
+            .align_y(Alignment::Center),
+            sprint_issues_col,
+        ]
+        .spacing(12),
+    )
+    .padding(22)
+    .width(Length::FillPortion(7))
+    .style(ds::card_style);
+
+    let mut activity_col = column![].spacing(8);
+    if app.activity.is_empty() {
+        activity_col = activity_col.push(
+            text("No activity recorded yet.")
+                .size(13)
+                .color(c.text_muted),
+        );
+    } else {
+        for ev in app.activity.iter().take(6) {
+            activity_col = activity_col.push(
+                row![
+                    icons::icon(icons::DOT, 8.0, c.info_purple),
+                    column![
+                        text(&ev.summary).size(12).color(c.text_primary),
+                        text(format!("{} · {}", ev.source, ev.time_label))
+                            .size(11)
+                            .color(c.text_muted),
+                    ]
+                    .spacing(2),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            );
+        }
+    }
+
+    let activity_card = container(
+        column![
+            row![
+                text("Recent activity")
+                    .size(14)
+                    .font(bold_font())
+                    .color(c.text_primary),
+                horizontal_space(),
+                button(
+                    row![
+                        icons::icon(icons::BOOK_OPEN, 13.0, c.text_secondary),
+                        text(s.nav_guide).size(12).color(c.text_secondary),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center)
+                )
+                .padding([5, 10])
+                .style(ds::secondary_button)
+                .on_press(Message::SelectRoute(SidebarRoute::Guide)),
+            ]
+            .align_y(Alignment::Center),
+            activity_col,
+        ]
+        .spacing(14),
+    )
+    .padding(22)
+    .width(Length::FillPortion(5))
+    .style(ds::card_style);
 
     column![
         row![left_hero, bento_grid]
             .spacing(32)
             .align_y(Alignment::Center),
-        bottom_bar,
+        row![sprint_list_card, activity_card]
+            .spacing(20)
+            .align_y(Alignment::Start),
     ]
     .spacing(24)
-    .padding([16, 0])
+    .padding([8, 0])
     .into()
 }
 
