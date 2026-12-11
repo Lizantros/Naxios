@@ -4,8 +4,24 @@ pub mod watcher;
 pub use diff::*;
 pub use watcher::*;
 
+use std::collections::HashSet;
+use std::io::Write;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+fn no_window(cmd: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
 
 use naxios_core::{CoreError, CoreResult};
 use serde::{Deserialize, Serialize};
@@ -120,11 +136,47 @@ pub struct GitService;
 
 impl GitService {
     fn run_git(repo_path: &Path, args: &[&str]) -> CoreResult<String> {
-        let output = Command::new("git")
+        let mut cmd = Command::new("git");
+        no_window(&mut cmd);
+        let output = cmd
             .current_dir(repo_path)
             .args(args)
             .output()
             .map_err(|e| CoreError::Git(format!("Failed to run git: {e}")))?;
+
+        if output.status.success() {
+            Ok(String::from_utf8_lossy(&output.stdout).to_string())
+        } else {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            Err(CoreError::Git(if stderr.is_empty() {
+                format!("git {:?} exited with {}", args, output.status)
+            } else {
+                stderr
+            }))
+        }
+    }
+
+    fn run_git_stdin(repo_path: &Path, args: &[&str], stdin_bytes: &[u8]) -> CoreResult<String> {
+        let mut cmd = Command::new("git");
+        no_window(&mut cmd);
+        let mut child = cmd
+            .current_dir(repo_path)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| CoreError::Git(format!("Failed to spawn git: {e}")))?;
+
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(stdin_bytes)
+                .map_err(|e| CoreError::Git(format!("Failed to write git stdin: {e}")))?;
+        }
+
+        let output = child
+            .wait_with_output()
+            .map_err(|e| CoreError::Git(format!("Failed waiting for git: {e}")))?;
 
         if output.status.success() {
             Ok(String::from_utf8_lossy(&output.stdout).to_string())
@@ -244,6 +296,147 @@ impl GitService {
     pub fn stage_file(repo_path: &Path, file_path: &str) -> CoreResult<()> {
         Self::run_git(repo_path, &["add", "--", file_path])?;
         Ok(())
+    }
+
+    /// Partially stages only the selected added (`selected_new_lines`) and deleted
+    /// (`selected_old_lines`) 1-based line numbers of `file_path` into the Git index,
+    /// leaving the working tree file untouched so unselected blocks/functions remain
+    /// ready for other tasks.
+    pub fn stage_selected_lines(
+        repo_path: &Path,
+        file_path: &str,
+        selected_new_lines: &[u32],
+        selected_old_lines: &[u32],
+    ) -> CoreResult<usize> {
+        let sel_new: HashSet<u32> = selected_new_lines.iter().copied().collect();
+        let sel_old: HashSet<u32> = selected_old_lines.iter().copied().collect();
+        if sel_new.is_empty() && sel_old.is_empty() {
+            return Err(CoreError::InvalidInput(
+                "Select at least one code block or line to stage.".into(),
+            ));
+        }
+
+        let index_spec = format!(":{file_path}");
+        let index_existing = Self::run_git(repo_path, &["show", &index_spec]);
+
+        let (new_index_content, staged_count) = match index_existing {
+            Err(_) => {
+                // Untracked / brand-new file: stage ONLY selected lines into index blob
+                let full_path = repo_path.join(file_path);
+                let disk = std::fs::read_to_string(&full_path)
+                    .map_err(|e| CoreError::Git(format!("Could not read {file_path}: {e}")))?;
+                let ends_nl = disk.ends_with('\n');
+                let mut kept = Vec::new();
+                for (i, line) in disk.lines().enumerate() {
+                    let line_no = (i + 1) as u32;
+                    if sel_new.contains(&line_no) {
+                        kept.push(line);
+                    }
+                }
+                let count = kept.len();
+                if count == 0 {
+                    return Err(CoreError::InvalidInput(
+                        "No matching lines found to stage.".into(),
+                    ));
+                }
+                let mut out = kept.join("\n");
+                if ends_nl {
+                    out.push('\n');
+                }
+                (out, count)
+            }
+            Ok(index_text) => {
+                // Tracked or already-partially-staged file: apply selected hunks/lines onto index
+                let ends_nl = index_text.ends_with('\n');
+                let index_lines: Vec<&str> = index_text.lines().collect();
+                let raw_diff = Self::run_git(repo_path, &["diff", "-U0", "--", file_path])?;
+                if raw_diff.trim().is_empty() {
+                    return Err(CoreError::InvalidInput(
+                        "No unstaged changes left in this file.".into(),
+                    ));
+                }
+                let parsed = parse_unified_diff(file_path, &raw_diff);
+
+                let mut result: Vec<String> = Vec::with_capacity(index_lines.len() + 16);
+                let mut old_cursor: u32 = 1;
+                let mut staged_count = 0usize;
+
+                let mut idx = 0usize;
+                while idx < parsed.lines.len() {
+                    if parsed.lines[idx].kind == DiffLineKind::HunkHeader {
+                        let (hunk_old_start, hunk_old_count) =
+                            parse_hunk_old_range(&parsed.lines[idx].content);
+                        // For pure-insertion hunks (`-N,0`), insertion happens AFTER line N
+                        let copy_until = if hunk_old_count == 0 {
+                            hunk_old_start + 1
+                        } else {
+                            hunk_old_start
+                        };
+                        while old_cursor < copy_until
+                            && (old_cursor as usize) <= index_lines.len()
+                        {
+                            result.push(index_lines[(old_cursor - 1) as usize].to_string());
+                            old_cursor += 1;
+                        }
+                        idx += 1;
+                        while idx < parsed.lines.len()
+                            && parsed.lines[idx].kind != DiffLineKind::HunkHeader
+                        {
+                            let dl = &parsed.lines[idx];
+                            match dl.kind {
+                                DiffLineKind::Deletion => {
+                                    let ol = dl.old_line.unwrap_or(old_cursor);
+                                    if sel_old.contains(&ol) {
+                                        staged_count += 1;
+                                    } else {
+                                        result.push(dl.content.clone());
+                                    }
+                                    old_cursor = ol + 1;
+                                }
+                                DiffLineKind::Addition => {
+                                    let nl = dl.new_line.unwrap_or(0);
+                                    if sel_new.contains(&nl) {
+                                        result.push(dl.content.clone());
+                                        staged_count += 1;
+                                    }
+                                }
+                                DiffLineKind::Context => {
+                                    result.push(dl.content.clone());
+                                    old_cursor += 1;
+                                }
+                                DiffLineKind::HunkHeader => break,
+                            }
+                            idx += 1;
+                        }
+                    } else {
+                        idx += 1;
+                    }
+                }
+
+                while (old_cursor as usize) <= index_lines.len() {
+                    result.push(index_lines[(old_cursor - 1) as usize].to_string());
+                    old_cursor += 1;
+                }
+
+                let mut out = result.join("\n");
+                if ends_nl || !out.is_empty() {
+                    out.push('\n');
+                }
+                (out, staged_count)
+            }
+        };
+
+        let hash = Self::run_git_stdin(
+            repo_path,
+            &["hash-object", "-w", "--stdin"],
+            new_index_content.as_bytes(),
+        )?
+        .trim()
+        .to_string();
+
+        let cacheinfo = format!("100644,{hash},{file_path}");
+        Self::run_git(repo_path, &["update-index", "--add", "--cacheinfo", &cacheinfo])?;
+        Ok(staged_count)
     }
 
     pub fn stage_all(repo_path: &Path) -> CoreResult<()> {
@@ -749,11 +942,7 @@ impl GitService {
             }),
         };
 
-        let demo_diff = FileDiff {
-            path: "src/components/PriceComparison.vue".into(),
-            additions: 128,
-            deletions: 0,
-            lines: vec![
+        let demo_lines = vec![
                 DiffLine {
                     old_line: None,
                     new_line: None,
@@ -814,11 +1003,31 @@ impl GitService {
                     kind: DiffLineKind::Context,
                     content: "return { prices, loading };".into(),
                 },
-            ],
+            ];
+        let demo_blocks = build_code_blocks(&demo_lines);
+        let demo_diff = FileDiff {
+            path: "src/components/PriceComparison.vue".into(),
+            additions: 128,
+            deletions: 0,
+            lines: demo_lines,
+            blocks: demo_blocks,
         };
 
         (status, demo_diff)
     }
+}
+
+fn parse_hunk_old_range(header: &str) -> (u32, u32) {
+    // Example: @@ -24,3 +24,9 @@ or @@ -5,0 +6,2 @@ or @@ -10 +10,2 @@
+    for part in header.split_whitespace() {
+        if let Some(rest) = part.strip_prefix('-') {
+            let mut it = rest.split(',');
+            let start = it.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(1);
+            let count = it.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(1);
+            return (start, count);
+        }
+    }
+    (1, 1)
 }
 
 fn split_path(path: &str) -> (String, String) {

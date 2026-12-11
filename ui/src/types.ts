@@ -123,10 +123,21 @@ export interface RepoStatus {
 }
 
 export interface DiffLine {
-  kind: 'Context' | 'Add' | 'Remove' | 'Hunk'
+  kind: 'Context' | 'Addition' | 'Deletion' | 'HunkHeader'
   old_line: number | null
   new_line: number | null
   content: string
+}
+
+export interface CodeBlock {
+  id: string
+  label: string
+  kind: 'function' | 'html' | 'paragraph' | 'hunk' | string
+  start_line: number
+  end_line: number
+  additions: number
+  deletions: number
+  lines: DiffLine[]
 }
 
 export interface FileDiff {
@@ -134,6 +145,7 @@ export interface FileDiff {
   additions: number
   deletions: number
   lines: DiffLine[]
+  blocks: CodeBlock[]
 }
 
 export interface CommitEntry {
