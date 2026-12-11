@@ -409,15 +409,15 @@ impl McpServer {
                 Ok(json!({ "project": project, "sprint": sprint }))
             }
             "create_sprint" | "list_sprints" | "set_criterion" | "git_inspect"
-            | "git_checkpoint" | "git_recover" | "git_worktree" | "git_groups" | "git_stage_group" => {
+            | "git_checkpoint" | "git_recover" | "git_worktree" | "git_groups" | "git_stage_group" | "git_move_branch" | "git_revert" | "git_restore_hunk" => {
                 let required = |key: &str| args[key].as_str().map(str::trim).filter(|s| !s.is_empty())
                     .ok_or_else(|| CoreError::InvalidInput(format!("Missing {key}")));
                 let project_id = required("project_id")?;
                 let capability = match name {
                     "create_sprint" => Capability::PlanSprints,
                     "set_criterion" => Capability::CreateAndUpdateIssues,
-                    "git_checkpoint" | "git_stage_group" => Capability::CommitChanges,
-                    "git_recover" | "git_worktree" => Capability::CreateBranches,
+                    "git_checkpoint" | "git_stage_group" | "git_revert" | "git_restore_hunk" => Capability::CommitChanges,
+                    "git_recover" | "git_worktree" | "git_move_branch" => Capability::CreateBranches,
                     _ => Capability::ReadProjectContext,
                 };
                 let c = self.enforce_permission(client_id, capability, name, project_id)?;
@@ -452,6 +452,13 @@ impl McpServer {
                         let path = Path::new(project.repo_path.as_deref().filter(|s| !s.trim().is_empty())
                             .ok_or_else(||CoreError::InvalidInput("No linked repository".into()))?);
                         match name {
+                            "git_move_branch" => json!(GitService::move_local_branch(path,&args["review"],args["destination"].as_str().unwrap_or(""))?),
+                            "git_revert" => json!(GitService::apply_revert(path,&args["review"])?),
+                            "git_restore_hunk" => {
+                                let index = args["index"].as_u64().and_then(|n|usize::try_from(n).ok())
+                                    .ok_or_else(||CoreError::InvalidInput("Invalid hunk index".into()))?;
+                                json!(GitService::restore_hunk(path,&args["review"],index)?)
+                            }
                             "git_groups" => GitService::group_preview(path)?,
                             "git_stage_group" => {
                                 let ids:Vec<usize>=serde_json::from_value(args["ids"].clone())
@@ -672,7 +679,7 @@ impl McpServer {
                     name,
                     branch,
                 )?;
-                let out = GitService::push(Path::new(repo_path))?;
+                let out = GitService::push_named_branch(Path::new(repo_path),branch)?;
                 let _ = self
                     .storage
                     .record_audit(name, branch, &c.name, AuditResult::Success);
@@ -798,7 +805,10 @@ impl McpServer {
             json!({"name":"create_sprint","description":"Plan an inactive sprint without changing the active one","inputSchema":{"type":"object","required":["project_id","name"],"properties":{"project_id":{"type":"string"},"name":{"type":"string"},"goal":{"type":"string"}}}}),
             json!({"name":"list_sprints","description":"List project sprints","inputSchema":{"type":"object","required":["project_id"],"properties":{"project_id":{"type":"string"}}}}),
             json!({"name":"set_criterion","description":"Set the completion state of one acceptance criterion","inputSchema":{"type":"object","required":["project_id","issue_id","criterion_id","completed"],"properties":{"project_id":{"type":"string"},"issue_id":{"type":"string"},"criterion_id":{"type":"string"},"completed":{"type":"boolean"}}}}),
-            json!({"name":"git_inspect","description":"Read linked Git data. For simulate pass full source and target refs as a,b. For point, point_files and index_preview pass checkpoint SHA as a. For point_diff also pass file path as b. For history a is row count. For commit_diff pass SHA and parent SHA.","inputSchema":{"type":"object","required":["project_id","action"],"properties":{"project_id":{"type":"string"},"action":{"type":"string","enum":["refs","simulate","points","point","catalog","point_files","point_diff","capture_preview","index_preview","worktrees","history","commit_diff"]},"a":{"type":"string"},"b":{"type":"string"}}}}),
+            json!({"name":"git_move_branch","description":"Pass one branch_inventory row as review. Omit destination to retire a local branch, supply destination to restore a retired branch.","inputSchema":{"type":"object","required":["project_id","review"],"properties":{"project_id":{"type":"string"},"review":{"type":"object"},"destination":{"type":"string"}}}}),
+            json!({"name":"git_revert","description":"Create a local revert commit from the exact revert_preview result. Never pushes.","inputSchema":{"type":"object","required":["project_id","review"],"properties":{"project_id":{"type":"string"},"review":{"type":"object"}}}}),
+            json!({"name":"git_restore_hunk","description":"Restore one zero-based hunk from an index_preview review.","inputSchema":{"type":"object","required":["project_id","review","index"],"properties":{"project_id":{"type":"string"},"review":{"type":"object"},"index":{"type":"integer","minimum":0}}}}),
+            json!({"name":"git_inspect","description":"Read linked Git data. For simulate pass full source and target refs as a,b. For point, point_files and index_preview pass checkpoint SHA as a. For point_diff also pass file path as b. For history a is row count. For revert_preview or commit_diff pass SHA and parent SHA.","inputSchema":{"type":"object","required":["project_id","action"],"properties":{"project_id":{"type":"string"},"action":{"type":"string","enum":["branch_inventory","revert_preview","refs","simulate","points","point","catalog","point_files","point_diff","capture_preview","index_preview","worktrees","history","commit_diff"]},"a":{"type":"string"},"b":{"type":"string"}}}}),
             json!({"name":"git_groups","description":"Preview unstaged tracked blocks and their version for review","inputSchema":{"type":"object","required":["project_id"],"properties":{"project_id":{"type":"string"}}}}),
             json!({"name":"git_stage_group","description":"Stage only reviewed block IDs from a current git_groups preview","inputSchema":{"type":"object","required":["project_id","version","ids"],"properties":{"project_id":{"type":"string"},"version":{"type":"string"},"ids":{"type":"array","items":{"type":"integer","minimum":0}}}}}),
             json!({"name":"git_checkpoint","description":"Snapshot tracked work and index locally","inputSchema":{"type":"object","required":["project_id"],"properties":{"project_id":{"type":"string"}}}}),
@@ -840,6 +850,10 @@ mod tests {
             .unwrap();
         assert_eq!(created["id"], "PF-029");
 
+        for name in ["git_move_branch","git_restore_hunk","git_revert"] {
+            let result=server.call_tool("gemini-cli",name,&json!({"project_id":"proj-pf","review":{}}));
+            assert!(matches!(result,Err(CoreError::PermissionDenied(_))),"{name}: {result:?}");
+        }
         // Claude Code requires approval for git_push
         let push_res = server.call_tool("claude-code", "git_push", &json!({ "branch": "feature/PF-024" }));
         assert!(matches!(push_res, Err(CoreError::ApprovalRequired(_))));

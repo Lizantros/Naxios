@@ -82,3 +82,9 @@ cargo build --config 'profile.preview.inherits="dev"' --profile preview -p naxio
 ```
 
 The preview executable is under `target\preview`. Close the existing desktop window before launching it. Both versions use the same local project database.
+
+### Undo and branch recovery
+
+- In **Git → History**, choose a commit and select **Preview revert**. For a merge, choose the comparison parent whose changes you want to keep. Review the inverse diff and create a new local commit. A dirty checkout, conflict or stale preview prevents application. Nothing is pushed automatically.
+- In **Git → Recovery**, expand **Retire or restore a local branch**. Retirement renames a branch under `naxios-retired/` and preserves the upstream and reflog. Restore under a different name if the original name is taken. Branches deleted outside this workflow are not recorded.
+- MCP clients can use `git_inspect` with `revert_preview` (commit and parent IDs), `index_preview` (checkpoint ID), or `branch_inventory`. Pass the corresponding review object to `git_revert`, `git_restore_hunk` (zero-based index), or `git_move_branch` (one branch row, destination only for restoration). The MCP push action sends the named local branch to the same name on origin. It defaults to the checked-out branch.

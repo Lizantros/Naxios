@@ -89,7 +89,9 @@ function History({run,snap,openIssue}:{run:Run}&Props){
   const [count,more]=useState(100)
   const [term,search]=useState('')
   const [pick,select]=useState<string[]>([])
-  const rows=useRead<string[][]>(run,'history',String(count))
+  const [revision,refresh]=useState(0)
+  const [notice,report]=useState('')
+  const rows=useRead<string[][]>(run,'history',String(count),String(revision))
   const graph=useMemo(()=>layout(rows.value||[]),[rows.value])
   const [sha,parent]=pick
   const detail=useRead<string>(run,sha?'commit_diff':'',sha,parent)
@@ -100,7 +102,7 @@ function History({run,snap,openIssue}:{run:Run}&Props){
     <div className="nx-tools"><Search size={16}/><input aria-label="Search loaded commits" placeholder="Filter author, SHA, issue or tag" value={term} onChange={e=>search(e.target.value)}/>
       <span>{matches.length} of {graph.length} loaded</span>
       {graph.length===count&&count<2000&&<button onClick={()=>more(Math.min(count+200,2000))}>Load older</button>}</div>
-    {rows.error||(!rows.value?'Loading history…':!matches.length?'No matching commits':null)}
+    <span role="status">{notice}</span>{rows.error||(!rows.value?'Loading history…':!matches.length?'No matching commits':null)}
     <div className="nx-scroll">{matches.map(({row:[id,parents,date,author,refs,title],col,edges})=>
       <button key={id} className="nx-row" aria-pressed={sha===id} onClick={()=>select([id,parents.split(' ')[0]])}>
         {!term&&<svg width={width} height="46" aria-hidden="true">
@@ -112,7 +114,7 @@ function History({run,snap,openIssue}:{run:Run}&Props){
     {selected&&<><h3>{selected[5]}</h3><div className="nx-tools">
       {selected[1].split(' ').filter(Boolean).map(p=><button key={p} aria-pressed={p===parent} onClick={()=>select([sha,p])}>Compare with {short(p)}</button>)}
       {snap.issues.filter(i=>selected[5].includes(i.id)).map(i=><button key={i.id} onClick={()=>openIssue(i)}>{i.id} · {i.title}</button>)}
-    </div>{detail.value!==undefined?<Patch value={detail.value}/>:detail.error||'Loading diff…'}</>}
+    </div>{parent&&<Revert key={sha+parent} run={run} sha={sha} parent={parent} refresh={()=>{refresh(v=>v+1);report("Revert committed locally.")}}/>}{detail.value!==undefined?<Patch value={detail.value}/>:detail.error||'Loading diff…'}</>}
   </>
 }
 function Recovery({run,snap}:{run:Run,snap:AppSnapshot}){
@@ -198,7 +200,7 @@ function Recovery({run,snap}:{run:Run,snap:AppSnapshot}){
       </>:files.value?<><h3>{files.value.length} changed {files.value.length===1?'path':'paths'}</h3>
         <div className="nx-scroll">{files.value.map(f=><button className="nx-row" key={f.path} aria-pressed={path===f.path} onClick={()=>pick(f.path)}><strong>{f.path}</strong>{f.staged&&'Staged '+f.staged} {f.working&&'Working '+f.working}</button>)}</div>
         {path&&(diff.value?<>{diff.value.staged&&<><h3>Staged changes</h3><Patch value={diff.value.staged}/></>}{diff.value.working&&<><h3>Working changes</h3><Patch value={diff.value.working}/></>}</>:diff.error||'Loading diff…')}</>:files.error?<p role="alert">{files.error} Select another checkpoint.</p>:'Checking files…'}</>)}
-    <h3>Isolated worktrees</h3>
+    <LocalBranches run={run}/><h3>Isolated worktrees</h3>
     <div className="nx-tools">
       <select aria-label="Issue" value={task} onChange={e=>assign(e.target.value)}><option value="">Choose issue</option>{snap.issues.filter(i=>i.status!=='Done').map(i=><option key={i.id} value={i.id}>{i.id} · {i.title}</option>)}</select>
       <select aria-label="Starting commit" value={base} onChange={e=>choose(e.target.value)}><option value="">Starting commit</option>{history.value?.map(r=><option key={r[0]} value={r[0]}>{short(r[0])} · {r[5]}</option>)}</select>
@@ -216,4 +218,57 @@ export function Workspace(props:Props){
       <button aria-label="Refresh view" onClick={()=>refresh(r=>r+1)}><RotateCw size={15}/></button></header>
     {page==='history'?<History {...props} run={run}/>:page==='simulate'?<Merge run={run} branch={snap.repo_status.branch}/>:<Recovery key={JSON.stringify([snap.active_project_id,snap.repo_path])} run={run} snap={snap}/>}
   </section>
+}
+type BranchRow={name:string,tip:string,original:string|null,busy:boolean,upstream:string}
+function LocalBranches({run}:{run:Run}){
+  const [version,refresh]=useState(0)
+  const rows=useRead<BranchRow[]>(run,'branch_inventory',String(version))
+  const [name,select]=useState('')
+  const [target,rename]=useState('')
+  const [message,report]=useState('')
+  const [busy,wait]=useState(false)
+  const row=rows.value?.find(r=>r.name===name)
+  async function move(){
+    wait(true)
+    try{report(await run<string>('move_local_branch',JSON.stringify(row),target));select('');refresh(v=>v+1)}
+    catch(e){report(String(e))}
+    finally{wait(false)}
+  }
+  return <details><summary>Retire or restore a local branch</summary>
+    <p>Retired branches move under naxios-retired/ and keep their history and upstream. Remote branches stay unchanged.</p>
+    <div className="nx-tools">
+      <select aria-label="Local branch" disabled={busy} value={name} onChange={e=>{select(e.target.value);rename(rows.value?.find(r=>r.name===e.target.value)?.original||'');report('')}}>
+        <option value="">Choose a branch</option>
+        {rows.value?.map(r=><option key={r.name} value={r.name} disabled={r.busy}>{r.original?'Retired · '+r.original:r.name} · {short(r.tip)}{r.busy?' (checked out)':''}</option>)}
+      </select>
+      {row&&<><code>{row.upstream||'No upstream'}</code>
+        {row.original&&<input aria-label="Restore as" value={target} onChange={e=>rename(e.target.value)}/>}
+        <button disabled={busy||row.busy||!!row.original&&!target.trim()} onClick={move}>{row.original?'Restore as '+target:'Retire '+row.name}</button></>}
+    </div><span role="status">{rows.error||message}</span>
+  </details>
+}
+type Reversal={branch:string,head:string,mainline:number,blocked:string,conflicts:string[],patch:string}
+function Revert({run,sha,parent,refresh}:{run:Run,sha:string,parent:string,refresh:()=>void}){
+  const [open,show]=useState(false)
+  const [busy,wait]=useState(false)
+  const [message,report]=useState('')
+  const preview=useRead<Reversal>(run,open?'revert_preview':'',sha,parent)
+  const plan=preview.value
+  async function apply(){
+    wait(true)
+    try{const result=await run<string>('apply_revert',JSON.stringify(plan));refresh();report(result)}
+    catch(e){report(String(e))}
+    finally{wait(false);show(false)}
+  }
+  return <div className="nx-review">
+    <div className="nx-tools"><button disabled={busy} onClick={()=>{report('');show(!open)}}>{open?'Cancel':'Preview revert'}</button>
+      <span role="status">{busy?'Creating revert…':message}</span></div>
+    {open&&(plan?<><strong>Reverse {short(sha)} on {label(plan.branch)} at {short(plan.head)}</strong>
+      <p>{plan.mainline>0&&'Keep parent '+plan.mainline+' ('+short(parent)+'). '}This creates a local commit and preserves existing history.</p>
+      {plan.blocked&&<p role="alert">{plan.blocked}</p>}
+      {plan.conflicts.map(file=><code key={file}>{file}</code>)}
+      <Patch value={plan.patch}/>
+      {!plan.blocked&&<button disabled={busy} onClick={apply}>Create revert commit</button>}
+    </>:preview.error||'Calculating changes…')}
+  </div>
 }
