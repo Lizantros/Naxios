@@ -3,7 +3,7 @@ use iced::{Alignment, Element, Font, Length};
 use naxios_core::{Issue, IssueStatus, Priority};
 use naxios_design::{self as ds, icons};
 
-use crate::views::overview::status_indicator;
+use crate::views::overview::status_icon;
 use crate::{bold_font, Message, NaxiosApp};
 
 pub fn view_board(app: &NaxiosApp) -> Element<'_, Message> {
@@ -118,9 +118,20 @@ pub fn view_board(app: &NaxiosApp) -> Element<'_, Message> {
     let mut out = column![header, controls, body].spacing(18);
     if let Some(toast) = &app.sync_toast {
         out = out.push(
-            container(text(toast).size(12).color(c.text_primary))
-                .padding([8, 14])
-                .style(ds::elevated_box_style),
+            container(
+                row![
+                    text(toast).size(12).color(c.text_primary),
+                    horizontal_space(),
+                    button(icons::icon(icons::CLOSE, 13.0, c.text_muted))
+                        .padding([2, 4])
+                        .style(ds::plain_button)
+                        .on_press(Message::DismissToasts),
+                ]
+                .align_y(Alignment::Center),
+            )
+            .padding([8, 14])
+            .width(Length::Fill)
+            .style(ds::elevated_box_style),
         );
     }
     out.into()
@@ -149,10 +160,8 @@ fn view_kanban_column(app: &NaxiosApp, status: IssueStatus) -> Element<'_, Messa
         .into_iter()
         .filter(|i| i.status == status)
         .collect();
-    let (dot, dot_color) = status_indicator(status, c);
-
     let col_header = row![
-        text(dot).size(12).color(dot_color),
+        status_icon(status, c),
         text(status.label())
             .size(13)
             .font(bold_font())
@@ -237,8 +246,8 @@ fn view_board_card(issue: &Issue, c: ds::Colors) -> Element<'_, Message> {
                 .font(Font::MONOSPACE)
                 .color(c.text_muted),
             horizontal_space(),
-            button(text("→").size(11).color(c.text_muted))
-                .padding([1, 5])
+            button(icons::icon(icons::ARROW_RIGHT, 13.0, c.text_muted))
+                .padding([2, 4])
                 .style(ds::ghost_button)
                 .on_press(Message::MoveIssue(issue.id.clone(), next_status)),
         ]
@@ -284,7 +293,6 @@ pub fn view_issues_list(app: &NaxiosApp) -> Element<'_, Message> {
     .spacing(6);
 
     for issue in filtered_issues(app) {
-        let (dot, dot_color) = status_indicator(issue.status, c);
         let p_color = priority_color(issue.priority, c);
         list = list.push(
             button(
@@ -300,12 +308,12 @@ pub fn view_issues_list(app: &NaxiosApp) -> Element<'_, Message> {
                         .width(Length::Fill),
                     container(
                         row![
-                            text(dot).size(12).color(dot_color),
+                            status_icon(issue.status, c),
                             text(issue.status.label())
                                 .size(12)
                                 .color(c.text_secondary),
                         ]
-                        .spacing(6)
+                        .spacing(8)
                         .align_y(Alignment::Center)
                     )
                     .width(140),

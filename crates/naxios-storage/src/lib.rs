@@ -303,6 +303,34 @@ impl Storage {
         Ok(())
     }
 
+    pub fn delete_project(&self, project_id: &str) -> CoreResult<()> {
+        self.conn
+            .execute(
+                "DELETE FROM issue_comments WHERE issue_id IN (SELECT id FROM issues WHERE project_id = ?1)",
+                params![project_id],
+            )
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        self.conn
+            .execute("DELETE FROM issues WHERE project_id = ?1", params![project_id])
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        self.conn
+            .execute("DELETE FROM sprints WHERE project_id = ?1", params![project_id])
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        self.conn
+            .execute("DELETE FROM activity_events WHERE project_id = ?1", params![project_id])
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        self.conn
+            .execute("DELETE FROM documents WHERE project_id = ?1", params![project_id])
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        self.conn
+            .execute("DELETE FROM pre_push_checks WHERE project_id = ?1", params![project_id])
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        self.conn
+            .execute("DELETE FROM projects WHERE id = ?1", params![project_id])
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
     // ---- Sprints ----
 
     pub fn list_sprints(&self, project_id: &str) -> CoreResult<Vec<Sprint>> {

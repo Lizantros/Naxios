@@ -83,7 +83,7 @@ fn view_changes_tab(app: &NaxiosApp) -> Element<'_, Message> {
         .padding([7, 12])
         .style(ds::elevated_box_style),
         row![
-            text("●").size(9).color(c.warning),
+            icons::icon(icons::DOT, 8.0, c.warning),
             text(format!("{} local changes", app.repo_status.files.len()))
                 .size(12)
                 .color(c.warning),
@@ -437,9 +437,20 @@ fn view_changes_tab(app: &NaxiosApp) -> Element<'_, Message> {
 
     if let Some(toast) = &app.git_toast {
         content = content.push(
-            container(text(toast).size(12).color(c.text_primary))
-                .padding([8, 12])
-                .style(ds::elevated_box_style),
+            container(
+                row![
+                    text(toast).size(12).color(c.text_primary),
+                    horizontal_space(),
+                    button(icons::icon(icons::CLOSE, 13.0, c.text_muted))
+                        .padding([2, 4])
+                        .style(ds::plain_button)
+                        .on_press(Message::DismissToasts),
+                ]
+                .align_y(Alignment::Center),
+            )
+            .padding([8, 12])
+            .width(Length::Fill)
+            .style(ds::elevated_box_style),
         );
     }
 
@@ -899,9 +910,9 @@ fn view_checks_tab(app: &NaxiosApp) -> Element<'_, Message> {
                     .padding([5, 12])
                     .style(ds::secondary_button)
                     .on_press(Message::RunSingleCheck(chk.id.clone())),
-                button(text("×").size(12).color(c.danger))
-                    .padding([5, 9])
-                    .style(ds::secondary_button)
+                button(icons::icon(icons::TRASH, 13.0, c.danger))
+                    .padding([5, 8])
+                    .style(ds::danger_button)
                     .on_press(Message::DeleteCheck(chk.id.clone())),
             ]
             .spacing(6)
