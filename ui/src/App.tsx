@@ -38,7 +38,6 @@ import {
   GlassButton,
   GlassButtonGroup,
   GlassButtonGroupItem,
-  GlassCard,
   GlassStyles,
   GlassTabs,
   QUICK,
@@ -47,6 +46,23 @@ import {
 
 // Use snappy Emil Kowalski timings so topbar tabs, dropdowns & buttons feel instant!
 setGlassTempo(QUICK)
+
+/** Zero-lag GPU-composited frosted glass panel for content tiles & Kanban cards. */
+function GlassPanel({
+  children,
+  className = '',
+}: {
+  children: React.ReactNode
+  className?: string
+}) {
+  return (
+    <div
+      className={`rounded-[22px] border border-white/65 bg-white/55 shadow-[0_8px_28px_rgba(24,27,44,0.06)] backdrop-blur-xl dark:border-white/[0.12] dark:bg-white/[0.06] dark:shadow-[0_12px_32px_rgba(0,0,0,0.35)] ${className}`}
+    >
+      {children}
+    </div>
+  )
+}
 import {
   GlassDropdownMenu,
   GlassDropdownMenuContent,
@@ -197,10 +213,6 @@ export default function App() {
 
   useEffect(() => {
     void loadState()
-    const id = window.setInterval(() => {
-      void api.getState().then(setSnap)
-    }, 5000)
-    return () => clearInterval(id)
   }, [loadState])
 
   useEffect(() => {
@@ -348,6 +360,14 @@ export default function App() {
 
   const nextLang: Language = lang === 'Fr' ? 'De' : lang === 'De' ? 'En' : 'Fr'
 
+  // Soft pastel Liquid Glass palette in Light Mode; rich smoked accents in Dark Mode
+  const btnPrimary = dark ? 'bg-indigo-500/85 text-white' : 'bg-indigo-400/90 text-white'
+  const btnSky = dark ? 'bg-sky-500/85 text-white' : 'bg-sky-400/90 text-white'
+  const btnEmerald = dark ? 'bg-emerald-500/85 text-white' : 'bg-emerald-400/90 text-white'
+  const btnRose = dark ? 'bg-rose-500/85 text-white' : 'bg-rose-400/90 text-white'
+  const btnSurface = dark ? 'bg-slate-800/80 text-slate-100' : ''
+  const btnSurfaceMat = dark ? ('tinted' as const) : ('clear' as const)
+
   // Distraction-free Focus Mode
   if (focusMode && selectedIssue) {
     return (
@@ -369,7 +389,7 @@ export default function App() {
             <h1 className="mt-1 text-3xl font-bold">{selectedIssue.title}</h1>
             <p className="mt-2 text-sm opacity-80">{selectedIssue.description}</p>
           </div>
-          <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="p-5">
+          <GlassPanel className="p-5">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-sm font-semibold">Acceptance criteria</h2>
               <span className="font-mono text-xs opacity-70">
@@ -391,7 +411,7 @@ export default function App() {
                 </label>
               ))}
             </div>
-          </GlassCard>
+          </GlassPanel>
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-2 font-mono text-xs opacity-70">
               <GitBranch className="size-3.5" />
@@ -447,9 +467,12 @@ export default function App() {
 
         {/* Main topbar content */}
         <div className="flex flex-1 items-center justify-between px-6">
-          {/* Project Switcher using VERBATIM GlassDropdownMenu */}
+          {/* Project Switcher using VERBATIM GlassDropdownMenu (dark-mode smoked glass!) */}
           <GlassDropdownMenu>
-            <GlassDropdownMenuTrigger className="gap-2 font-semibold">
+            <GlassDropdownMenuTrigger
+              material={btnSurfaceMat}
+              className={`gap-2 font-semibold ${btnSurface}`}
+            >
               <span>{activeProject?.name ?? 'Panier Futé'}</span>
               <ChevronDown className="size-3.5 opacity-60" />
             </GlassDropdownMenuTrigger>
@@ -511,7 +534,11 @@ export default function App() {
           />
 
           {/* Right Utility Group using VERBATIM GlassButtonGroup */}
-          <GlassButtonGroup size="sm">
+          <GlassButtonGroup
+            size="sm"
+            material={btnSurfaceMat}
+            className={btnSurface}
+          >
             <GlassButtonGroupItem onClick={() => setCmdOpen(true)}>
               <Search className="size-3.5" />
               <span className="ml-1 text-[11px] opacity-75">Ctrl K</span>
@@ -558,9 +585,9 @@ export default function App() {
           <GlassButton
             aria-label={t.settings}
             title={t.settings}
-            material={route === 'settings' ? 'tinted' : 'clear'}
+            material={route === 'settings' ? 'tinted' : btnSurfaceMat}
             className={`size-11 rounded-full! p-0! ${
-              route === 'settings' ? 'bg-indigo-600 text-white' : ''
+              route === 'settings' ? btnPrimary : btnSurface
             }`}
             onClick={() => {
               setRoute('settings')
@@ -574,12 +601,12 @@ export default function App() {
         {/* Main Scrollable Content */}
         <main className="min-w-0 flex-1 overflow-y-auto px-8 py-6">
           {toast && (
-            <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="mb-4 flex items-center justify-between px-4 py-2.5 text-xs">
+            <GlassPanel className="mb-4 flex items-center justify-between px-4 py-2.5 text-xs">
               <span>{toast}</span>
               <button onClick={() => setToast(null)} className="cursor-pointer opacity-70 hover:opacity-100">
                 <X className="size-3.5" />
               </button>
-            </GlassCard>
+            </GlassPanel>
           )}
 
           {/* ---------- ISSUE DETAIL ---------- */}
@@ -606,7 +633,7 @@ export default function App() {
                 </div>
 
                 {editing ? (
-                  <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="flex flex-col gap-3 p-5">
+                  <GlassPanel className="flex flex-col gap-3 p-5">
                     <GlassInput
                       value={editTitle}
                       onValueChange={setEditTitle}
@@ -638,7 +665,7 @@ export default function App() {
                       </div>
                       <GlassButton
                         material="tinted"
-                        className="bg-indigo-600 text-white"
+                        className={btnPrimary}
                         size="sm"
                         onClick={() =>
                           void api
@@ -652,7 +679,7 @@ export default function App() {
                         Save changes
                       </GlassButton>
                     </div>
-                  </GlassCard>
+                  </GlassPanel>
                 ) : (
                   <div className="flex flex-col gap-3">
                     <h1 className="text-2xl font-bold">{selectedIssue.title}</h1>
@@ -676,7 +703,7 @@ export default function App() {
                 )}
 
                 {/* Labels */}
-                <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="flex flex-col gap-3 p-4">
+                <GlassPanel className="flex flex-col gap-3 p-4">
                   <div className="text-xs font-semibold opacity-75">Labels</div>
                   <div className="flex flex-wrap items-center gap-2">
                     {selectedIssue.labels.map((lbl) => (
@@ -728,16 +755,16 @@ export default function App() {
                       type="submit"
                       size="sm"
                       material="tinted"
-                      className="bg-indigo-600 text-white"
+                      className={btnPrimary}
                       aria-label="Add label"
                     >
                       <ArrowRight className="size-4" />
                     </GlassButton>
                   </form>
-                </GlassCard>
+                </GlassPanel>
 
                 {/* Acceptance Criteria */}
-                <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="flex flex-col gap-3 p-4">
+                <GlassPanel className="flex flex-col gap-3 p-4">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold opacity-75">Acceptance criteria</span>
                     <span className="font-mono text-xs opacity-60">
@@ -783,16 +810,16 @@ export default function App() {
                       type="submit"
                       size="sm"
                       material="tinted"
-                      className="bg-indigo-600 text-white"
+                      className={btnPrimary}
                       aria-label="Add criterion"
                     >
                       <ArrowRight className="size-4" />
                     </GlassButton>
                   </form>
-                </GlassCard>
+                </GlassPanel>
 
                 {/* Comments */}
-                <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="flex flex-col gap-3 p-4">
+                <GlassPanel className="flex flex-col gap-3 p-4">
                   <span className="text-xs font-semibold opacity-75">
                     Comments ({comments.length})
                   </span>
@@ -830,18 +857,18 @@ export default function App() {
                       type="submit"
                       size="sm"
                       material="tinted"
-                      className="bg-indigo-600 text-white"
+                      className={btnPrimary}
                       aria-label="Post comment"
                     >
                       <ArrowRight className="size-4" />
                     </GlassButton>
                   </form>
-                </GlassCard>
+                </GlassPanel>
               </div>
 
               {/* Properties Card */}
               <div className="col-span-4">
-                <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="flex flex-col gap-3 p-5 text-sm">
+                <GlassPanel className="flex flex-col gap-3 p-5 text-sm">
                   <h2 className="font-semibold">Properties</h2>
                   <div className="flex justify-between">
                     <span className="opacity-60">Priority</span>
@@ -869,7 +896,7 @@ export default function App() {
                     <GlassButton
                       size="sm"
                       material="tinted"
-                      className="bg-rose-500/85 text-white"
+                      className={btnRose}
                       onClick={() =>
                         void api.deleteIssue(selectedIssue.id).then((s) => {
                           setSnap(s)
@@ -880,7 +907,7 @@ export default function App() {
                       <Trash2 className="mr-1.5 size-3.5" /> Delete issue
                     </GlassButton>
                   </div>
-                </GlassCard>
+                </GlassPanel>
               </div>
             </div>
           ) : null}
@@ -941,7 +968,7 @@ export default function App() {
 
                 {/* 2x2 Liquid Glass Bento Grid */}
                 <div className="col-span-7 grid grid-cols-2 gap-4">
-                  <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="flex h-44 flex-col justify-between p-5">
+                  <GlassPanel className="flex h-44 flex-col justify-between p-5">
                     <div className="flex justify-between text-xs font-semibold opacity-70">
                       <span>{t.sprintHealth}</span>
                       <span className="font-mono">{activeSprint?.date_range}</span>
@@ -953,9 +980,9 @@ export default function App() {
                     <GlassButton size="sm" onClick={() => setTab('board')}>
                       {t.board} <ArrowRight className="ml-1.5 size-3.5" />
                     </GlassButton>
-                  </GlassCard>
+                  </GlassPanel>
 
-                  <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="flex h-44 flex-col justify-between p-5">
+                  <GlassPanel className="flex h-44 flex-col justify-between p-5">
                     <div className="flex justify-between text-xs font-semibold opacity-70">
                       <span>{t.activeIssues}</span>
                       <span className="font-mono">{inProgressIssues.length}</span>
@@ -975,9 +1002,9 @@ export default function App() {
                     <GlassButton size="sm" onClick={() => setTab('issues')}>
                       {t.issues} <ArrowRight className="ml-1.5 size-3.5" />
                     </GlassButton>
-                  </GlassCard>
+                  </GlassPanel>
 
-                  <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="flex h-44 flex-col justify-between p-5">
+                  <GlassPanel className="flex h-44 flex-col justify-between p-5">
                     <div className="flex justify-between text-xs font-semibold opacity-70">
                       <span>{t.workingTree}</span>
                       <span className="font-mono">{snap.repo_status.branch}</span>
@@ -986,9 +1013,9 @@ export default function App() {
                     <GlassButton size="sm" onClick={() => setTab('git')}>
                       {t.git} <ArrowRight className="ml-1.5 size-3.5" />
                     </GlassButton>
-                  </GlassCard>
+                  </GlassPanel>
 
-                  <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="flex h-44 flex-col justify-between p-5">
+                  <GlassPanel className="flex h-44 flex-col justify-between p-5">
                     <div className="flex justify-between text-xs font-semibold opacity-70">
                       <span>{t.localMcp}</span>
                       <span className="font-semibold text-emerald-500">● {t.online}</span>
@@ -1002,13 +1029,13 @@ export default function App() {
                     <GlassButton size="sm" onClick={() => setRoute('mcp')}>
                       {t.mcp} <ArrowRight className="ml-1.5 size-3.5" />
                     </GlassButton>
-                  </GlassCard>
+                  </GlassPanel>
                 </div>
               </div>
 
               {/* Bottom Full-Width Row: Sprint Issues + Recent Activity */}
               <div className="grid grid-cols-12 gap-5">
-                <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="col-span-7 flex flex-col gap-3 p-5">
+                <GlassPanel className="col-span-7 flex flex-col gap-3 p-5">
                   <div className="flex items-center justify-between">
                     <h2 className="text-sm font-semibold">
                       {activeSprint?.name ?? 'Sprint'} · {t.issues}
@@ -1016,7 +1043,7 @@ export default function App() {
                     <GlassButton
                       size="sm"
                       material="tinted"
-                      className="bg-indigo-600 text-white"
+                      className={btnPrimary}
                       onClick={() => {
                         setNewIssueStatus('Todo')
                         setNewIssueOpen(true)
@@ -1042,9 +1069,9 @@ export default function App() {
                       </button>
                     ))}
                   </div>
-                </GlassCard>
+                </GlassPanel>
 
-                <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="col-span-5 flex flex-col gap-3 p-5">
+                <GlassPanel className="col-span-5 flex flex-col gap-3 p-5">
                   <div className="flex items-center justify-between">
                     <h2 className="text-sm font-semibold">Recent activity</h2>
                     <GlassButton size="sm" onClick={() => setRoute('guide')}>
@@ -1064,7 +1091,7 @@ export default function App() {
                       </div>
                     ))}
                   </div>
-                </GlassCard>
+                </GlassPanel>
               </div>
             </div>
           )}
@@ -1081,7 +1108,7 @@ export default function App() {
                   <GlassButton
                     size="sm"
                     material="tinted"
-                    className="bg-sky-500 text-white"
+                    className={btnSky}
                     onClick={() =>
                       void api
                         .syncGitHubIssues()
@@ -1097,7 +1124,7 @@ export default function App() {
                   <GlassButton
                     size="sm"
                     material="tinted"
-                    className="bg-indigo-600 text-white"
+                    className={btnPrimary}
                     onClick={() => {
                       setNewIssueStatus('Todo')
                       setNewIssueOpen(true)
@@ -1140,7 +1167,7 @@ export default function App() {
               </div>
 
               {tab === 'issues' || boardListMode ? (
-                <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="flex flex-col divide-y divide-black/5 p-3 dark:divide-white/8">
+                <GlassPanel className="flex flex-col divide-y divide-black/5 p-3 dark:divide-white/8">
                   {filteredIssues.map((iss) => (
                     <button
                       key={iss.id}
@@ -1161,7 +1188,7 @@ export default function App() {
                       </span>
                     </button>
                   ))}
-                </GlassCard>
+                </GlassPanel>
               ) : (
                 <div className="grid grid-cols-5 gap-3.5">
                   {STATUSES.map((col) => {
@@ -1211,7 +1238,7 @@ export default function App() {
                             onClick={() => openIssue(iss)}
                             className="cursor-grab active:cursor-grabbing"
                           >
-                            <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="flex flex-col gap-2 p-3.5">
+                            <GlassPanel className="flex flex-col gap-2 p-3.5">
                               <div className="flex items-center justify-between">
                                 <span className="font-mono text-[11px] opacity-55">{iss.id}</span>
                                 {iss.github_issue_number && (
@@ -1240,7 +1267,7 @@ export default function App() {
                                 </span>
                                 <span className="font-mono opacity-60">{iss.estimate_hours} h</span>
                               </div>
-                            </GlassCard>
+                            </GlassPanel>
                           </div>
                         ))}
                         <button
@@ -1263,7 +1290,7 @@ export default function App() {
           {/* ---------- SPRINTS ---------- */}
           {route === 'project' && !selectedIssue && tab === 'sprints' && (
             <div className="flex flex-col gap-5">
-              <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="flex items-center gap-3 p-4">
+              <GlassPanel className="flex items-center gap-3 p-4">
                 <div className="w-56">
                   <GlassInput value={spName} onValueChange={setSpName} placeholder="Sprint name" />
                 </div>
@@ -1273,7 +1300,7 @@ export default function App() {
                 <GlassButton
                   size="sm"
                   material="tinted"
-                  className="bg-indigo-600 text-white"
+                  className={btnPrimary}
                   onClick={() =>
                     void api.createSprint(spName, spGoal).then((s) => {
                       setSnap(s)
@@ -1284,10 +1311,10 @@ export default function App() {
                 >
                   <Plus className="mr-1 size-3.5" /> Create sprint
                 </GlassButton>
-              </GlassCard>
+              </GlassPanel>
               <div className="grid grid-cols-2 gap-4">
                 {snap.sprints.map((sp) => (
-                  <GlassCard tint={dark ? 0.50 : 0.65} blur={6} key={sp.id} className="flex items-center justify-between p-5">
+                  <GlassPanel key={sp.id} className="flex items-center justify-between p-5">
                     <div>
                       <div className="font-semibold">{sp.name}</div>
                       <div className="text-xs opacity-65">{sp.goal}</div>
@@ -1302,7 +1329,7 @@ export default function App() {
                         Set active
                       </GlassButton>
                     )}
-                  </GlassCard>
+                  </GlassPanel>
                 ))}
               </div>
             </div>
@@ -1316,7 +1343,13 @@ export default function App() {
                   aria-label="Git sections"
                   size="sm"
                   value={gitTab}
-                  onValueChange={(v) => setGitTab(v as GitSubTab)}
+                  onValueChange={(v) => {
+                    const next = v as GitSubTab
+                    setGitTab(next)
+                    if (next === 'prs') {
+                      void api.refreshPullRequests().then(setSnap)
+                    }
+                  }}
                   options={[
                     { value: 'changes', label: `Changes (${snap.repo_status.files.length})` },
                     { value: 'conflicts', label: `Conflicts (${snap.conflicts.length})` },
@@ -1330,7 +1363,7 @@ export default function App() {
                   <GlassButton
                     size="sm"
                     material="tinted"
-                    className="bg-sky-500 text-white"
+                    className={btnSky}
                     onClick={() =>
                       void api
                         .gitFetch()
@@ -1346,7 +1379,7 @@ export default function App() {
                   <GlassButton
                     size="sm"
                     material="tinted"
-                    className="bg-emerald-600 text-white"
+                    className={btnEmerald}
                     onClick={() =>
                       void api
                         .gitPush()
@@ -1362,7 +1395,7 @@ export default function App() {
                 </div>
               </div>
 
-              <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="flex items-center gap-3 p-3.5">
+              <GlassPanel className="flex items-center gap-3 p-3.5">
                 <div className="flex-1">
                   <GlassInput
                     value={repoInput}
@@ -1373,16 +1406,16 @@ export default function App() {
                 <GlassButton
                   size="sm"
                   material="tinted"
-                  className="bg-indigo-600 text-white"
+                  className={btnPrimary}
                   onClick={() => void api.attachRepo(repoInput).then(setSnap)}
                 >
                   Attach repo
                 </GlassButton>
-              </GlassCard>
+              </GlassPanel>
 
               {gitTab === 'changes' && (
                 <div className="grid grid-cols-12 gap-4">
-                  <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="col-span-4 flex flex-col gap-2 p-4">
+                  <GlassPanel className="col-span-4 flex flex-col gap-2 p-4">
                     <div className="text-xs font-semibold opacity-65">
                       Changed files ({snap.repo_status.files.length})
                     </div>
@@ -1428,7 +1461,7 @@ export default function App() {
                       <GlassButton
                         size="sm"
                         material="tinted"
-                        className="bg-indigo-600 text-white"
+                        className={btnPrimary}
                         onClick={() =>
                           void api
                             .commitChanges(commitMsg)
@@ -1443,9 +1476,9 @@ export default function App() {
                         Commit staged
                       </GlassButton>
                     </div>
-                  </GlassCard>
+                  </GlassPanel>
 
-                  <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="col-span-8 flex flex-col gap-2 p-4">
+                  <GlassPanel className="col-span-8 flex flex-col gap-2 p-4">
                     <div className="flex items-center justify-between font-mono text-xs">
                       <span>{snap.current_diff.path}</span>
                       <span>
@@ -1471,12 +1504,12 @@ export default function App() {
                         </div>
                       ))}
                     </div>
-                  </GlassCard>
+                  </GlassPanel>
                 </div>
               )}
 
               {gitTab === 'conflicts' && (
-                <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="flex flex-col gap-3 p-5">
+                <GlassPanel className="flex flex-col gap-3 p-5">
                   {snap.conflicts.length === 0 ? (
                     <div className="text-sm opacity-65">No merge conflicts detected.</div>
                   ) : (
@@ -1529,12 +1562,12 @@ export default function App() {
                       </div>
                     ))
                   )}
-                </GlassCard>
+                </GlassPanel>
               )}
 
               {gitTab === 'checks' && (
                 <div className="flex flex-col gap-4">
-                  <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="flex items-center gap-3 p-4">
+                  <GlassPanel className="flex items-center gap-3 p-4">
                     <div className="w-52">
                       <GlassInput value={chkName} onValueChange={setChkName} placeholder="Check name" />
                     </div>
@@ -1548,7 +1581,7 @@ export default function App() {
                     <GlassButton
                       size="sm"
                       material="tinted"
-                      className="bg-indigo-600 text-white"
+                      className={btnPrimary}
                       onClick={() =>
                         void api.addCheck(chkName, chkCmd).then((s) => {
                           setSnap(s)
@@ -1562,15 +1595,15 @@ export default function App() {
                     <GlassButton
                       size="sm"
                       material="tinted"
-                      className="bg-emerald-600 text-white"
+                      className={btnEmerald}
                       onClick={() => void api.runCheck(null).then(setSnap)}
                     >
                       <Play className="mr-1 size-3.5" /> Run all
                     </GlassButton>
-                  </GlassCard>
+                  </GlassPanel>
                   <div className="flex flex-col gap-2.5">
                     {snap.pre_push_checks.map((chk) => (
-                      <GlassCard tint={dark ? 0.50 : 0.65} blur={6} key={chk.id} className="flex items-center justify-between p-4">
+                      <GlassPanel key={chk.id} className="flex items-center justify-between p-4">
                         <div>
                           <div className="flex items-center gap-2 font-semibold">
                             <span>{chk.name}</span>
@@ -1608,20 +1641,20 @@ export default function App() {
                           <GlassButton
                             size="sm"
                             material="tinted"
-                            className="bg-rose-500 text-white"
+                            className={btnRose}
                             onClick={() => void api.deleteCheck(chk.id).then(setSnap)}
                           >
                             <Trash2 className="size-3.5" />
                           </GlassButton>
                         </div>
-                      </GlassCard>
+                      </GlassPanel>
                     ))}
                   </div>
                 </div>
               )}
 
               {gitTab === 'history' && (
-                <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="flex flex-col divide-y divide-black/5 p-4 dark:divide-white/8">
+                <GlassPanel className="flex flex-col divide-y divide-black/5 p-4 dark:divide-white/8">
                   {snap.recent_commits.map((c) => (
                     <div key={c.hash} className="flex items-center gap-4 py-2.5 text-sm">
                       <span className="font-mono text-xs text-indigo-500">{c.hash}</span>
@@ -1630,11 +1663,11 @@ export default function App() {
                       <span className="font-mono text-xs opacity-50">{c.date}</span>
                     </div>
                   ))}
-                </GlassCard>
+                </GlassPanel>
               )}
 
               {gitTab === 'branches' && (
-                <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="flex flex-col gap-3 p-4">
+                <GlassPanel className="flex flex-col gap-3 p-4">
                   <div className="flex gap-2">
                     <div className="flex-1">
                       <GlassInput
@@ -1684,11 +1717,11 @@ export default function App() {
                       </div>
                     ))}
                   </div>
-                </GlassCard>
+                </GlassPanel>
               )}
 
               {gitTab === 'prs' && (
-                <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="flex flex-col gap-2 p-4">
+                <GlassPanel className="flex flex-col gap-2 p-4">
                   {snap.pull_requests.length === 0 ? (
                     <div className="text-sm opacity-65">No pull requests found.</div>
                   ) : (
@@ -1702,7 +1735,7 @@ export default function App() {
                       </div>
                     ))
                   )}
-                </GlassCard>
+                </GlassPanel>
               )}
             </div>
           )}
@@ -1715,7 +1748,7 @@ export default function App() {
                 <GlassButton
                   size="sm"
                   material="tinted"
-                  className="bg-indigo-600 text-white"
+                  className={btnPrimary}
                   onClick={() => setNewProjOpen(true)}
                 >
                   <Plus className="mr-1 size-3.5" /> {t.newProject}
@@ -1723,7 +1756,7 @@ export default function App() {
               </div>
               <div className="grid grid-cols-2 gap-4">
                 {snap.projects.map((p) => (
-                  <GlassCard tint={dark ? 0.50 : 0.65} blur={6} key={p.id} className="flex items-center justify-between p-5">
+                  <GlassPanel key={p.id} className="flex items-center justify-between p-5">
                     <div>
                       <div className="flex items-center gap-2 font-semibold">
                         <span>{p.name}</span>
@@ -1753,14 +1786,14 @@ export default function App() {
                         <GlassButton
                           size="sm"
                           material="tinted"
-                          className="bg-rose-500 text-white"
+                          className={btnRose}
                           onClick={() => void api.deleteProject(p.id).then(setSnap)}
                         >
                           <Trash2 className="size-3.5" />
                         </GlassButton>
                       )}
                     </div>
-                  </GlassCard>
+                  </GlassPanel>
                 ))}
               </div>
             </div>
@@ -1768,7 +1801,7 @@ export default function App() {
 
           {/* ---------- INBOX ---------- */}
           {route === 'inbox' && (
-            <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="flex flex-col gap-3 p-5">
+            <GlassPanel className="flex flex-col gap-3 p-5">
               <h1 className="text-xl font-bold">{t.inbox}</h1>
               {snap.activity.map((ev) => (
                 <div key={ev.id} className="flex items-center justify-between py-2 text-sm">
@@ -1776,13 +1809,13 @@ export default function App() {
                   <span className="font-mono text-xs opacity-55">{ev.time_label}</span>
                 </div>
               ))}
-            </GlassCard>
+            </GlassPanel>
           )}
 
           {/* ---------- MCP & AGENTS ---------- */}
           {route === 'mcp' && (
             <div className="grid grid-cols-12 gap-5">
-              <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="col-span-4 flex flex-col gap-2 p-4">
+              <GlassPanel className="col-span-4 flex flex-col gap-2 p-4">
                 <h2 className="text-sm font-semibold">Connected Clients</h2>
                 {snap.mcp_clients.map((cl) => (
                   <button
@@ -1798,9 +1831,9 @@ export default function App() {
                     <span className="font-mono text-xs opacity-60">{cl.transport}</span>
                   </button>
                 ))}
-              </GlassCard>
+              </GlassPanel>
 
-              <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="col-span-8 flex flex-col gap-4 p-5">
+              <GlassPanel className="col-span-8 flex flex-col gap-4 p-5">
                 <h2 className="text-sm font-semibold">Permissions (click to cycle)</h2>
                 <div className="grid grid-cols-2 gap-2.5">
                   {Object.entries(
@@ -1830,7 +1863,7 @@ export default function App() {
                     </GlassButton>
                   ))}
                 </div>
-              </GlassCard>
+              </GlassPanel>
             </div>
           )}
 
@@ -1846,7 +1879,7 @@ export default function App() {
                 >
                   <Play className="mr-1.5 size-3.5" /> {t.startTour}
                 </GlassButton>
-                <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="flex flex-col gap-1 p-2">
+                <GlassPanel className="flex flex-col gap-1 p-2">
                   {docs.map((ch, idx) => (
                     <button
                       key={ch.id}
@@ -1860,9 +1893,9 @@ export default function App() {
                       {ch.title}
                     </button>
                   ))}
-                </GlassCard>
+                </GlassPanel>
               </div>
-              <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="col-span-8 flex flex-col gap-5 p-6">
+              <GlassPanel className="col-span-8 flex flex-col gap-5 p-6">
                 {docs[guideIdx] && (
                   <>
                     <div>
@@ -1879,7 +1912,7 @@ export default function App() {
                     ))}
                   </>
                 )}
-              </GlassCard>
+              </GlassPanel>
             </div>
           )}
 
@@ -1887,7 +1920,7 @@ export default function App() {
           {route === 'settings' && (
             <div className="flex max-w-2xl flex-col gap-4">
               <h1 className="text-2xl font-bold">{t.settings}</h1>
-              <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="flex items-center justify-between p-5">
+              <GlassPanel className="flex items-center justify-between p-5">
                 <div>
                   <div className="font-semibold">{t.language}</div>
                   <div className="text-xs opacity-65">Français / English / Deutsch</div>
@@ -1903,17 +1936,17 @@ export default function App() {
                     { value: 'De', label: 'Deutsch' },
                   ]}
                 />
-              </GlassCard>
+              </GlassPanel>
 
-              <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="flex items-center justify-between p-5">
+              <GlassPanel className="flex items-center justify-between p-5">
                 <div>
                   <div className="font-semibold">{t.darkMode}</div>
                   <div className="text-xs opacity-65">Aurora Light / Smoked Obsidian Dark</div>
                 </div>
                 <Switch checked={dark} theme={dark ? 'dark' : 'light'} onChange={setDark} />
-              </GlassCard>
+              </GlassPanel>
 
-              <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="flex items-center justify-between p-5">
+              <GlassPanel className="flex items-center justify-between p-5">
                 <div>
                   <div className="font-semibold">{t.replaySplash}</div>
                   <div className="text-xs opacity-65">1080p Blender MP4 (2 loops)</div>
@@ -1921,7 +1954,7 @@ export default function App() {
                 <GlassButton size="sm" onClick={() => setShowSplash(true)}>
                   <Play className="mr-1.5 size-3.5" /> Play
                 </GlassButton>
-              </GlassCard>
+              </GlassPanel>
             </div>
           )}
         </main>
@@ -2007,7 +2040,7 @@ export default function App() {
             <GlassButton
               size="sm"
               material="tinted"
-              className="bg-indigo-600 text-white"
+              className={btnPrimary}
               onClick={() =>
                 void api
                   .createIssue(niTitle, niDesc, newIssueStatus, niPrio, niHours)
@@ -2053,7 +2086,7 @@ export default function App() {
             <GlassButton
               size="sm"
               material="tinted"
-              className="bg-indigo-600 text-white"
+              className={btnPrimary}
               onClick={() =>
                 void api.createProject(npName, npKey, npRepo).then((s) => {
                   setSnap(s)
@@ -2075,7 +2108,7 @@ export default function App() {
       {/* ===== 10-STEP LIVE INTERACTIVE TOUR OVERLAY ===== */}
       {tourStep !== null && tutorialSteps[tourStep] && (
         <div className="fixed inset-x-0 bottom-6 z-40 flex justify-center px-6 pointer-events-none">
-          <GlassCard tint={dark ? 0.50 : 0.65} blur={6} className="pointer-events-auto flex w-full max-w-xl flex-col gap-3 p-5">
+          <GlassPanel className="pointer-events-auto flex w-full max-w-xl flex-col gap-3 p-5">
             <div className="flex items-center justify-between">
               <span className="font-mono text-xs opacity-65">
                 Step {tourStep + 1} / {tutorialSteps.length}
@@ -2104,7 +2137,7 @@ export default function App() {
               <GlassButton
                 size="sm"
                 material="tinted"
-                className="bg-indigo-600 text-white"
+                className={btnPrimary}
                 onClick={() => {
                   if (tourStep + 1 >= tutorialSteps.length) {
                     setTourStep(null)
@@ -2118,7 +2151,7 @@ export default function App() {
                 {tourStep + 1 >= tutorialSteps.length ? 'Finish' : 'Next'}
               </GlassButton>
             </div>
-          </GlassCard>
+          </GlassPanel>
         </div>
       )}
     </div>
