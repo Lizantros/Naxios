@@ -4,6 +4,7 @@ import type { AppSnapshot, IssueComment, IssueStatus, Priority } from './types'
 export const api = {
   getState: () => invoke<AppSnapshot>('get_state'),
   selectProject: (projectId: string) => invoke<AppSnapshot>('select_project', { projectId }),
+  refreshPullRequests: () => invoke<AppSnapshot>('refresh_pull_requests'),
   createProject: (name: string, key: string, repoPath: string) =>
     invoke<AppSnapshot>('create_project', { name, key, repoPath }),
   deleteProject: (projectId: string) => invoke<AppSnapshot>('delete_project', { projectId }),

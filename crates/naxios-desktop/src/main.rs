@@ -16,6 +16,7 @@ struct BackendState {
     storage: Storage,
     active_project_id: String,
     selected_diff_file: Option<String>,
+    cached_prs: Vec<PullRequestSummary>,
 }
 
 struct AppState(Mutex<BackendState>);
@@ -111,6 +112,7 @@ impl BackendState {
             storage,
             active_project_id,
             selected_diff_file: None,
+            cached_prs: vec![],
         }
     }
 
@@ -198,7 +200,9 @@ impl BackendState {
                         }
                     };
                     let commits = GitService::recent_commits(&path, 20).unwrap_or_default();
-                    let prs = GitService::list_pull_requests(&path);
+                    // Never block every UI click with a network `gh pr list` call;
+                    // use cached_prs (refreshed on demand when opening Git -> Pull Requests).
+                    let prs = self.cached_prs.clone();
                     let confs = GitService::list_conflicts(&path);
                     (true, st, diff, commits, prs, confs)
                 } else {
@@ -289,6 +293,21 @@ fn select_project(state: State<'_, AppState>, project_id: String) -> AppSnapshot
     let mut s = state.0.lock().unwrap();
     s.active_project_id = project_id;
     s.selected_diff_file = None;
+    s.cached_prs.clear();
+    s.snapshot()
+}
+
+#[tauri::command]
+fn refresh_pull_requests(state: State<'_, AppState>) -> AppSnapshot {
+    let repo = {
+        let s = state.0.lock().unwrap();
+        s.active_repo_path()
+    };
+    let prs = repo
+        .map(|p| GitService::list_pull_requests(&p))
+        .unwrap_or_default();
+    let mut s = state.0.lock().unwrap();
+    s.cached_prs = prs;
     s.snapshot()
 }
 
@@ -913,6 +932,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_state,
             select_project,
+            refresh_pull_requests,
             create_project,
             delete_project,
             create_issue,
