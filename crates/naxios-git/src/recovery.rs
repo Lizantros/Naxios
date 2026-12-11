@@ -553,6 +553,24 @@ impl GitService {
                     .map(|s| s.splitn(6, '\t').collect::<Vec<_>>())
                     .collect::<Vec<_>>()))
             }
+            "containing_refs" => {
+                let refs = git(
+                    path,
+                    &[
+                        "for-each-ref",
+                        "--contains",
+                        oid(a)?,
+                        "--format=%(refname)",
+                        "refs/heads",
+                        "refs/remotes",
+                        "refs/tags",
+                    ],
+                )?;
+                Ok(json!(refs
+                    .lines()
+                    .map(|r| r.strip_prefix("refs/").unwrap_or(r))
+                    .collect::<Vec<_>>()))
+            }
             "commit_diff" => {
                 oid(a)?;
                 let parents = git(path, &["show", "-s", "--format=%P", a, "--"])?;
@@ -1034,6 +1052,18 @@ mod tests {
             fs::read(Path::new(&dest).join("file")).unwrap(),
             b"manual resolution\n"
         );
+    }
+    #[test]
+    fn history_finds_containing_branches_and_release_tags() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        let tip = resolve(&p, "HEAD").unwrap();
+        git(&p, &["tag", "v0.1"]).unwrap();
+        git(&p, &["branch", "feature"]).unwrap();
+        git(&p, &["commit", "--allow-empty", "-m", "later"]).unwrap();
+        let refs = GitService::inspect(&p, "containing_refs", &tip, "").unwrap();
+        assert_eq!(refs, json!(["heads/feature", "heads/main", "tags/v0.1"]));
+        assert!(GitService::inspect(&p, "containing_refs", "--all", "").is_err());
     }
     #[test]
     fn actions_survive_reopen_and_explain_changed_head() {
