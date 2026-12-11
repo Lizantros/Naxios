@@ -1637,26 +1637,21 @@ impl NaxiosApp {
         let eased_in = 1.0 - (1.0 - self.anim_t).powi(3);
         let top_pad = 20.0 + (1.0 - eased_in) * 14.0;
 
-        let right_pane = column![
-            topbar,
-            container(
-                scrollable(
-                    container(main_body)
-                        .width(Length::Fill)
-                        .padding(iced::Padding {
-                            top: top_pad,
-                            right: 32.0,
-                            bottom: 24.0,
-                            left: 32.0,
-                        })
-                )
-                .style(ds::modern_scrollbar)
-                .width(Length::Fill)
-                .height(Length::Fill)
+        let main_scroll = container(
+            scrollable(
+                container(main_body)
+                    .width(Length::Fill)
+                    .padding(iced::Padding {
+                        top: top_pad,
+                        right: 32.0,
+                        bottom: 24.0,
+                        left: 32.0,
+                    })
             )
+            .style(ds::modern_scrollbar)
             .width(Length::Fill)
             .height(Length::Fill),
-        ]
+        )
         .width(Length::Fill)
         .height(Length::Fill);
 
@@ -1675,10 +1670,20 @@ impl NaxiosApp {
             }
         }
 
-        let base = container(row![sidebar, right_pane])
+        // Full-width top header (including 3D cube logo on the left) ABOVE the full-width 1px divider
+        let base = container(
+            column![
+                topbar,
+                row![sidebar, main_scroll]
+                    .width(Length::Fill)
+                    .height(Length::Fill),
+            ]
             .width(Length::Fill)
-            .height(Length::Fill)
-            .style(ds::aurora_canvas_style(self.dark_glass));
+            .height(Length::Fill),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(ds::aurora_canvas_style(self.dark_glass));
 
         if let Some(step) = self.tutorial_step {
             stack![base, self.view_tutorial_modal(step, &s)].into()
@@ -1824,7 +1829,7 @@ impl NaxiosApp {
             if self.dark_glass { 0.62 } else { 0.56 },
         ));
 
-        // Standalone Settings button (NO button-inside-a-button wrapper!)
+        // Standalone Settings button (circular, no button-inside-a-button wrapper)
         let bottom_settings = self.rail_btn(
             4,
             icons::SETTINGS,
@@ -1832,34 +1837,8 @@ impl NaxiosApp {
             Message::SelectRoute(SidebarRoute::Settings),
         );
 
-        // Clean floating 3D Blender glass cube logo (zero clunky shadow, zero caustic bleed)
-        let wave = (self.float_phase * 2.2).sin();
-        let bob_top = 4.0 + wave * 3.5;
-
-        let floating_logo = button(
-            container(
-                image(self.media.logo_cube(self.dark_glass))
-                    .width(42)
-                    .height(42)
-                    .content_fit(ContentFit::Contain),
-            )
-            .padding(iced::Padding {
-                top: bob_top,
-                right: 0.0,
-                bottom: 0.0,
-                left: 0.0,
-            })
-            .width(48)
-            .height(52)
-            .align_x(Alignment::Center),
-        )
-        .padding(0)
-        .style(ds::plain_button)
-        .on_press(Message::SelectProjectTab(ProjectTab::Overview));
-
         container(
             column![
-                floating_logo,
                 vertical_space(),
                 rail_pill,
                 vertical_space(),
@@ -1870,7 +1849,7 @@ impl NaxiosApp {
         .width(86)
         .height(Length::Fill)
         .padding(iced::Padding {
-            top: 8.0,
+            top: 12.0,
             right: 12.0,
             bottom: 22.0,
             left: 12.0,
@@ -1887,8 +1866,6 @@ impl NaxiosApp {
         msg: Message,
     ) -> Element<'_, Message> {
         let c = self.colors();
-        let hover_t = self.rail_hover_t.get(slot).copied().unwrap_or(0.0);
-        let nudge_x = hover_t * 3.0;
         let icon_color = if active {
             c.accent_text
         } else {
@@ -1901,17 +1878,10 @@ impl NaxiosApp {
             .style(ds::rail_icon_button(active))
             .on_press(msg);
 
-        mouse_area(
-            container(btn).padding(iced::Padding {
-                top: 0.0,
-                right: 0.0,
-                bottom: 0.0,
-                left: nudge_x,
-            }),
-        )
-        .on_enter(Message::HoverRail(Some(slot)))
-        .on_exit(Message::HoverRail(None))
-        .into()
+        mouse_area(btn)
+            .on_enter(Message::HoverRail(Some(slot)))
+            .on_exit(Message::HoverRail(None))
+            .into()
     }
 
     /// Minimalist centered top navigation bar — Airy text+chevron project dropdown trigger (left) + Project tabs (center) + Utilities (right).
@@ -2026,21 +1996,63 @@ impl NaxiosApp {
             if self.dark_glass { 0.62 } else { 0.56 },
         ));
 
+        // Clean floating 3D Blender glass cube logo inside the left 86px header slot
+        let wave = (self.float_phase * 2.2).sin();
+        let bob_top = 4.0 + wave * 3.5;
+
+        let floating_logo = container(
+            button(
+                container(
+                    image(self.media.logo_cube(self.dark_glass))
+                        .width(40)
+                        .height(40)
+                        .content_fit(ContentFit::Contain),
+                )
+                .padding(iced::Padding {
+                    top: bob_top,
+                    right: 0.0,
+                    bottom: 0.0,
+                    left: 0.0,
+                })
+                .width(46)
+                .height(48)
+                .align_x(Alignment::Center),
+            )
+            .padding(0)
+            .style(ds::plain_button)
+            .on_press(Message::SelectProjectTab(ProjectTab::Overview)),
+        )
+        .width(86)
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center);
+
         column![
             row![
-                project_switcher,
-                horizontal_space(),
-                center_nav,
-                horizontal_space(),
-                right_pill,
+                floating_logo,
+                row![
+                    project_switcher,
+                    horizontal_space(),
+                    center_nav,
+                    horizontal_space(),
+                    right_pill,
+                ]
+                .width(Length::Fill)
+                .padding(iced::Padding {
+                    top: 10.0,
+                    right: 32.0,
+                    bottom: 10.0,
+                    left: 32.0,
+                })
+                .align_y(Alignment::Center),
             ]
-            .padding([16, 32])
+            .width(Length::Fill)
             .align_y(Alignment::Center),
             container(horizontal_space())
                 .height(1)
                 .width(Length::Fill)
                 .style(ds::divider_style),
         ]
+        .width(Length::Fill)
         .into()
     }
 
@@ -2453,7 +2465,7 @@ impl NaxiosApp {
             );
         }
 
-        let modal = container(
+        let modal = container(liquid_glass::liquid_glass(
             column![
                 row![
                     text("New issue")
@@ -2522,10 +2534,13 @@ impl NaxiosApp {
                 .spacing(10),
             ]
             .spacing(14),
-        )
-        .width(500)
-        .padding(20)
-        .style(ds::glass_modal_style);
+            22.0,
+            22,
+            self.dark_glass,
+            self.float_phase,
+            if self.dark_glass { 0.86 } else { 0.84 },
+        ))
+        .width(508);
 
         container(modal)
             .width(Length::Fill)
@@ -2541,7 +2556,7 @@ impl NaxiosApp {
 
     fn view_new_project_modal(&self) -> Element<'_, Message> {
         let c = self.colors();
-        let modal = container(
+        let modal = container(liquid_glass::liquid_glass(
             column![
                 row![
                     text("New project")
@@ -2584,10 +2599,13 @@ impl NaxiosApp {
                 .spacing(10),
             ]
             .spacing(14),
-        )
-        .width(480)
-        .padding(20)
-        .style(ds::glass_modal_style);
+            22.0,
+            22,
+            self.dark_glass,
+            self.float_phase,
+            if self.dark_glass { 0.86 } else { 0.84 },
+        ))
+        .width(488);
 
         // Anchor at bottom-center without a full-screen dark backdrop so the live page is clearly visible!
         container(modal)
