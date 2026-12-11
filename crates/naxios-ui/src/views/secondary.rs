@@ -89,7 +89,7 @@ pub fn view_projects_directory(app: &NaxiosApp) -> Element<'_, Message> {
             )
             .padding([14, 12])
             .width(Length::Fill)
-            .style(ds::row_button(is_active))
+            .style(ds::row_button(false))
             .on_press(Message::SelectProject(proj.id.clone())),
         );
         if idx + 1 < app.projects.len() {

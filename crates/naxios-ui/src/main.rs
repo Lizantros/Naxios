@@ -6,8 +6,8 @@ use std::time::Duration;
 use iced::keyboard;
 use iced::time;
 use iced::widget::{
-    button, column, container, horizontal_space, row, scrollable, stack, text, text_input,
-    vertical_space,
+    button, column, container, horizontal_space, mouse_area, row, scrollable, stack, text,
+    text_input, vertical_space,
 };
 use iced::{Alignment, Element, Font, Length, Subscription, Task, Theme};
 use naxios_core::*;
@@ -144,6 +144,10 @@ pub struct NaxiosApp {
     pub tutorial_step: Option<usize>,
     pub guide_chapter: usize,
     pub anim_t: f32,
+    pub project_menu_open: bool,
+    pub menu_anim_t: f32,
+    pub hovered_rail: Option<usize>,
+    pub rail_hover_t: [f32; 5],
 
     // Filters & inline issue editing
     pub issue_search: String,
@@ -205,6 +209,8 @@ pub enum Message {
     // Command palette, theme, language & tutorial
     ToggleCommandPalette,
     CommandQueryChanged(String),
+    ToggleProjectMenu,
+    HoverRail(Option<usize>),
     ToggleTheme,
     SetLanguage(Language),
     OpenTutorial,
@@ -375,6 +381,10 @@ impl NaxiosApp {
             tutorial_step: None,
             guide_chapter: 0,
             anim_t: 0.0,
+            project_menu_open: false,
+            menu_anim_t: 0.0,
+            hovered_rail: None,
+            rail_hover_t: [0.0; 5],
             issue_search: String::new(),
             issue_priority_filter: None,
             editing_issue: false,
@@ -591,7 +601,13 @@ impl NaxiosApp {
             _ => None,
         });
         let tick = time::every(Duration::from_secs(3)).map(|_| Message::LiveTick);
-        if self.anim_t < 1.0 {
+        let needs_anim = self.anim_t < 1.0
+            || (self.project_menu_open && self.menu_anim_t < 1.0)
+            || self.rail_hover_t.iter().enumerate().any(|(i, &v)| {
+                let target = if self.hovered_rail == Some(i) { 1.0 } else { 0.0 };
+                (v - target).abs() > 0.01
+            });
+        if needs_anim {
             let anim = time::every(Duration::from_millis(16)).map(|_| Message::AnimTick);
             Subscription::batch([keys, tick, anim])
         } else {
@@ -605,6 +621,7 @@ impl NaxiosApp {
                 self.route = r;
                 self.selected_issue_id = None;
                 self.command_palette_open = false;
+                self.project_menu_open = false;
                 self.anim_t = 0.0;
                 self.reload_project_data();
             }
@@ -612,6 +629,7 @@ impl NaxiosApp {
                 self.active_project_id = id;
                 self.route = SidebarRoute::ProjectDetail;
                 self.selected_issue_id = None;
+                self.project_menu_open = false;
                 self.anim_t = 0.0;
                 self.reload_project_data();
             }
@@ -620,6 +638,7 @@ impl NaxiosApp {
                 self.project_tab = tab;
                 self.selected_issue_id = None;
                 self.command_palette_open = false;
+                self.project_menu_open = false;
                 self.anim_t = 0.0;
             }
             Message::OpenIssue(id) => {
@@ -687,6 +706,7 @@ impl NaxiosApp {
                 self.command_palette_open = false;
                 self.new_issue_open = false;
                 self.new_project_open = false;
+                self.project_menu_open = false;
                 self.tutorial_step = None;
             }
             Message::NewIssueTitleChanged(v) => self.new_issue_title = v,
@@ -762,9 +782,19 @@ impl NaxiosApp {
             }
             Message::ToggleCommandPalette => {
                 self.command_palette_open = !self.command_palette_open;
+                self.project_menu_open = false;
                 self.command_query.clear();
             }
             Message::CommandQueryChanged(q) => self.command_query = q,
+            Message::ToggleProjectMenu => {
+                self.project_menu_open = !self.project_menu_open;
+                if self.project_menu_open {
+                    self.menu_anim_t = 0.0;
+                }
+            }
+            Message::HoverRail(idx) => {
+                self.hovered_rail = idx;
+            }
             Message::ToggleTheme => {
                 self.dark_glass = !self.dark_glass;
             }
@@ -1096,7 +1126,17 @@ impl NaxiosApp {
                 self.audit_log = self.storage.list_audit_log(30).unwrap_or_default();
             }
             Message::AnimTick => {
-                self.anim_t = (self.anim_t + 0.045).min(1.0);
+                self.anim_t = (self.anim_t + 0.065).min(1.0);
+                if self.project_menu_open {
+                    self.menu_anim_t = (self.menu_anim_t + 0.11).min(1.0);
+                }
+                for (i, val) in self.rail_hover_t.iter_mut().enumerate() {
+                    let target = if self.hovered_rail == Some(i) { 1.0 } else { 0.0 };
+                    *val += (target - *val) * 0.28;
+                    if (*val - target).abs() < 0.01 {
+                        *val = target;
+                    }
+                }
             }
             Message::SelectDiffFile(path, staged) => {
                 self.selected_diff_file = Some(path.clone());
@@ -1449,13 +1489,21 @@ impl NaxiosApp {
             SidebarRoute::Settings => views::secondary::view_settings(self, &s),
         };
 
+        let eased_in = 1.0 - (1.0 - self.anim_t).powi(3);
+        let top_pad = 20.0 + (1.0 - eased_in) * 14.0;
+
         let right_pane = column![
             topbar,
             container(
                 scrollable(
                     container(main_body)
                         .width(Length::Fill)
-                        .padding([20, 32])
+                        .padding(iced::Padding {
+                            top: top_pad,
+                            right: 32.0,
+                            bottom: 24.0,
+                            left: 32.0,
+                        })
                 )
                 .style(ds::modern_scrollbar)
                 .width(Length::Fill)
@@ -1489,6 +1537,8 @@ impl NaxiosApp {
 
         if let Some(step) = self.tutorial_step {
             stack![base, self.view_tutorial_modal(step, &s)].into()
+        } else if self.project_menu_open {
+            stack![base, self.view_project_dropdown(&s)].into()
         } else if self.command_palette_open {
             stack![base, self.view_command_palette()].into()
         } else if self.new_issue_open {
@@ -1511,10 +1561,10 @@ impl NaxiosApp {
 
         let rail_pill = container(
             column![
-                self.rail_btn(icons::FOLDER, is_projects, Message::SelectRoute(SidebarRoute::Projects)),
-                self.rail_btn(icons::INBOX, is_inbox, Message::SelectRoute(SidebarRoute::Inbox)),
-                self.rail_btn(icons::PLUG, is_mcp, Message::SelectRoute(SidebarRoute::McpAgents)),
-                self.rail_btn(icons::BOOK_OPEN, is_guide, Message::SelectRoute(SidebarRoute::Guide)),
+                self.rail_btn(0, icons::FOLDER, is_projects, Message::SelectRoute(SidebarRoute::Projects)),
+                self.rail_btn(1, icons::INBOX, is_inbox, Message::SelectRoute(SidebarRoute::Inbox)),
+                self.rail_btn(2, icons::PLUG, is_mcp, Message::SelectRoute(SidebarRoute::McpAgents)),
+                self.rail_btn(3, icons::BOOK_OPEN, is_guide, Message::SelectRoute(SidebarRoute::Guide)),
             ]
             .spacing(10)
             .align_x(Alignment::Center),
@@ -1522,13 +1572,13 @@ impl NaxiosApp {
         .padding([10, 8])
         .style(ds::floating_rail_style);
 
-        let bottom_settings = container(self.rail_btn(
+        // Standalone Settings button (NO button-inside-a-button wrapper!)
+        let bottom_settings = self.rail_btn(
+            4,
             icons::SETTINGS,
             is_settings,
             Message::SelectRoute(SidebarRoute::Settings),
-        ))
-        .padding(6)
-        .style(ds::floating_rail_style);
+        );
 
         container(
             column![
@@ -1552,63 +1602,62 @@ impl NaxiosApp {
 
     fn rail_btn(
         &self,
+        slot: usize,
         svg_src: &'static str,
         active: bool,
         msg: Message,
     ) -> Element<'_, Message> {
         let c = self.colors();
+        let hover_t = self.rail_hover_t.get(slot).copied().unwrap_or(0.0);
+        let nudge_x = hover_t * 3.0;
         let icon_color = if active {
             c.accent_text
         } else {
             c.text_primary
         };
-        button(icons::icon(svg_src, 17.0, icon_color))
+        let btn = button(icons::icon(svg_src, 17.0, icon_color))
             .width(40)
             .height(40)
             .padding(11)
             .style(ds::rail_icon_button(active))
-            .on_press(msg)
-            .into()
+            .on_press(msg);
+
+        mouse_area(
+            container(btn).padding(iced::Padding {
+                top: 0.0,
+                right: 0.0,
+                bottom: 0.0,
+                left: nudge_x,
+            }),
+        )
+        .on_enter(Message::HoverRail(Some(slot)))
+        .on_exit(Message::HoverRail(None))
+        .into()
     }
 
-    /// Minimalist centered top navigation bar — Project Switcher (left) + Active Project tabs ONLY (center) + Utilities (right).
+    /// Minimalist centered top navigation bar — Airy text+chevron project dropdown trigger (left) + Project tabs (center) + Utilities (right).
     fn view_topbar(&self, s: &Strings) -> Element<'_, Message> {
         let c = self.colors();
         let project_name = self
             .active_project()
             .map(|p| p.name.as_str())
             .unwrap_or("Panier Futé");
-        let project_key = self
-            .active_project()
-            .map(|p| p.key.as_str())
-            .unwrap_or("PF");
 
+        // Airy borderless dropdown trigger: just project title + subtle chevron (no clunky box!)
         let project_switcher = button(
-            container(
-                row![
-                    container(
-                        text(project_key)
-                            .size(10)
-                            .font(bold_font())
-                            .color(c.text_primary)
-                    )
-                    .padding([3, 7])
-                    .style(ds::pf_badge_style),
-                    text(project_name)
-                        .size(13)
-                        .font(bold_font())
-                        .color(c.text_primary),
-                    icons::icon(icons::CHEVRON_DOWN, 13.0, c.text_muted),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
-            )
-            .padding([5, 12])
-            .style(ds::glass_pill_style),
+            row![
+                text(project_name)
+                    .size(15)
+                    .font(bold_font())
+                    .color(c.text_primary),
+                icons::icon(icons::CHEVRON_DOWN, 14.0, c.text_muted),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
         )
-        .padding(0)
+        .padding([6, 8])
         .style(ds::plain_button)
-        .on_press(Message::SelectRoute(SidebarRoute::Projects));
+        .on_press(Message::ToggleProjectMenu);
 
         let nav_items: [(&str, bool, Message); 5] = [
             (
@@ -1710,6 +1759,91 @@ impl NaxiosApp {
                 .width(Length::Fill)
                 .style(ds::divider_style),
         ]
+        .into()
+    }
+
+    /// Sleek animated floating dropdown menu for switching or creating projects (inspired by user's reference).
+    fn view_project_dropdown<'a>(&'a self, s: &Strings) -> Element<'a, Message> {
+        let c = self.colors();
+        let eased = 1.0 - (1.0 - self.menu_anim_t).powi(3);
+        let top_offset = 54.0 + (1.0 - eased) * 14.0;
+
+        let mut proj_items = column![
+            text(s.nav_projects).size(11).color(c.text_muted),
+        ]
+        .spacing(6);
+
+        for proj in &self.projects {
+            let is_active = proj.id == self.active_project_id;
+            proj_items = proj_items.push(
+                button(
+                    row![
+                        text(&proj.name)
+                            .size(16)
+                            .font(if is_active { bold_font() } else { Font::DEFAULT })
+                            .color(c.text_primary),
+                        horizontal_space(),
+                        if is_active {
+                            Element::from(text("●").size(9).color(c.success))
+                        } else {
+                            Element::from(horizontal_space().width(0))
+                        },
+                    ]
+                    .align_y(Alignment::Center),
+                )
+                .width(Length::Fill)
+                .padding([7, 6])
+                .style(ds::row_button(false))
+                .on_press(Message::SelectProject(proj.id.clone())),
+            );
+        }
+
+        let menu = container(
+            column![
+                proj_items,
+                container(horizontal_space())
+                    .height(1)
+                    .width(Length::Fill)
+                    .style(ds::divider_style),
+                button(
+                    row![
+                        icons::icon(icons::FOLDER, 14.0, c.text_secondary),
+                        text("Manage all projects")
+                            .size(13)
+                            .color(c.text_secondary),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center)
+                )
+                .width(Length::Fill)
+                .padding([7, 6])
+                .style(ds::row_button(false))
+                .on_press(Message::SelectRoute(SidebarRoute::Projects)),
+                button(text(format!("+ {}", s.new_project)).size(13).font(bold_font()))
+                    .width(Length::Fill)
+                    .padding([10, 16])
+                    .style(ds::primary_button)
+                    .on_press(Message::OpenNewProject),
+            ]
+            .spacing(12),
+        )
+        .width(270)
+        .padding(18)
+        .style(ds::glass_modal_style);
+
+        // Clicking outside closes the dropdown
+        mouse_area(
+            container(menu)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .padding(iced::Padding {
+                    top: top_offset,
+                    right: 0.0,
+                    bottom: 0.0,
+                    left: 112.0,
+                }),
+        )
+        .on_press(Message::ToggleProjectMenu)
         .into()
     }
 
