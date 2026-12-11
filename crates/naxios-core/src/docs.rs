@@ -197,114 +197,130 @@ static DOCS_FR: [DocChapter; 6] = [
     DocChapter {
         id: "quickstart",
         title: "Démarrage rapide",
-        subtitle: "Prendre en main Naxios en 2 minutes et comprendre son architecture.",
+        subtitle: "Prendre en main Naxios de A à Z : philosophie, workflow complet et raccourcis.",
         sections: &[
             DocSection {
-                heading: "Qu'est-ce que Naxios ?",
-                body: "Naxios est une application desktop native en Rust qui combine un gestionnaire de projet agile (comme Linear/Jira), un client Git complet et un serveur MCP local. Toutes vos données sont enregistrées sur votre disque dans une base SQLite (zéro cloud obligatoire, utilisable hors ligne).",
+                heading: "1. Qu'est-ce que Naxios et pourquoi Local-First ?",
+                body: "Naxios est une application desktop native écrite en Rust qui réunit trois outils essentiels du développeur au même endroit :\n• Un gestionnaire de projet agile (inspiré de Linear et Jira) : projets, sprints, tableau Kanban avec drag-and-drop, tâches, critères d'acceptation, labels et commentaires.\n• Un vrai client Git intégré : détection en direct de vos fichiers modifiés, diffs colorés, staging, commits, branches, historique, résolution visuelle des conflits de merge et vérifications automatiques avant push.\n• Un serveur MCP local (Model Context Protocol) permettant de connecter vos agents IA (Claude Code, Codex, Gemini CLI) sans jamais ouvrir de port réseau.\n\nToutes vos données sont stockées localement sur votre ordinateur dans une base SQLite : démarrage instantané, confidentialité totale et fonctionnement 100 % hors ligne.",
             },
             DocSection {
-                heading: "Comprendre la navigation",
-                body: "• Rail gauche (Espace global) : Projets (changer/créer un projet), Boîte (notifications & activité), MCP & Agents (permissions & audit), Guide (cette documentation) et Paramètres (langue FR/DE/EN et thème Clair/Sombre).\n• Barre du haut (Projet actif) : Sélecteur de projet à gauche, puis les 5 vues du projet actif : Aperçu, Tableau, Tâches, Sprints et Git.",
+                heading: "2. Playbook complet : livrer une fonctionnalité de A à Z",
+                body: "Voici le cycle de travail recommandé dans Naxios :\n1) Créez un projet (rail gauche → Projets → + New project) avec un préfixe court (ex. NX) et le chemin de votre dossier Git local.\n2) Créez et activez un Sprint (onglet Sprints → + Create sprint → Set active) pour fixer votre objectif de la semaine.\n3) Créez une tâche (Tableau → + New issue) avec un titre clair, une priorité, une estimation en heures (boutons − / +) et 3 à 5 Acceptance Criteria concrets.\n4) Créez une branche dédiée (Git → Branches → Create branch, ex. feat/12-login) et glissez votre tâche dans « In progress ».\n5) Codez en Mode Focus (bouton Focus dans la tâche) et cochez chaque Acceptance Criterion au fur et à mesure.\n6) Vérifiez vos diffs (Git → Changes), stagez vos fichiers (+), lancez vos vérifications pré-push (Git → Checks), commitez puis poussez (Push).\n7) Glissez la tâche dans « Done » : si GitHub est lié, l'Issue GitHub correspondante est automatiquement fermée !",
             },
             DocSection {
-                heading: "Raccourcis clavier essentiels",
-                body: "• Ctrl + K (ou Cmd + K) : ouvre la Command Palette pour chercher une tâche ou sauter instantanément vers n'importe quel écran.\n• Échap (Esc) : ferme la modale ouverte ou quitte le Mode Focus.\n• Bouton « ? » en haut à droite : relance le tutoriel guidé en 10 étapes à tout moment.",
+                heading: "3. Comprendre la navigation sans jamais se perdre",
+                body: "• Rail gauche (Espace global — commun à tous vos projets) :\n  - Projets : créer, ouvrir ou supprimer un projet.\n  - Boîte (Inbox) : fil d'activité global et notifications.\n  - MCP & Agents : configurer Claude Code / Codex / Gemini CLI, permissions et journal d'audit.\n  - Guide : ce centre de documentation complet + lancement du tutoriel interactif.\n  - Paramètres : langue (Français / English / Deutsch) et thème (Clair / Sombre).\n\n• Barre supérieure (Projet actif uniquement) :\n  - Menu déroulant à gauche (ex. PF · Panier Futé) : basculer en 1 clic vers un autre projet.\n  - 5 onglets du projet : Aperçu, Tableau, Tâches, Sprints et Git.",
+            },
+            DocSection {
+                heading: "4. Raccourcis clavier & astuces de productivité",
+                body: "• Ctrl + K (ou Cmd + K) : ouvre la Command Palette pour rechercher instantanément une tâche ou naviguer au clavier.\n• Échap (Esc) : ferme la fenêtre modale active, le menu projet ou quitte le Mode Focus.\n• Entrée (Enter) : valide directement l'ajout d'un critère d'acceptation, d'un label ou d'un commentaire.\n• Glisser-déposer (Drag & Drop) : maintenez le clic sur une carte Kanban et déposez-la dans une autre colonne pour changer son statut.\n• Bouton « ? » (en haut à droite) : relance le tutoriel guidé interactif en 10 étapes à tout moment.",
             },
         ],
     },
     DocChapter {
         id: "projects",
         title: "Projets & Sprints",
-        subtitle: "Structurer vos projets, lier vos dossiers Git et planifier vos sprints.",
+        subtitle: "Structurer vos projets, isoler vos dépôts Git et piloter vos sprints.",
         sections: &[
             DocSection {
-                heading: "Créer un projet et lier un dossier Git",
-                body: "Cliquez sur le sélecteur de projet en haut à gauche (ex. PF · Panier Futé) ou sur l'icône Dossier du rail gauche, puis cliquez sur « + New project ».\n• Nom : le nom affiché du projet.\n• Préfixe : 2 à 4 lettres utilisées pour numéroter vos tâches automatiquement (ex. NX → NX-001, NX-002).\n• Chemin Git local : indiquez le dossier contenant votre .git (ex. C:\\Users\\...\\MonProjet) pour activer la détection des changements, le git log, les branches et la synchro GitHub.",
+                heading: "1. Créer un projet et choisir son préfixe",
+                body: "Ouvrez le menu projet en haut à gauche ou cliquez sur Projets dans le rail gauche, puis cliquez sur « + New project » :\n• Nom du projet : nom lisible affiché dans l'interface (ex. « Panier Futé », « API Paiements »).\n• Clé / Préfixe (2 à 4 lettres) : sert à générer automatiquement des identifiants uniques pour chaque tâche (ex. PF → PF-001, PF-002).\n• Dossier Git local (optionnel) : chemin absolu vers votre dossier contenant .git (ex. C:\\Users\\Moi\\code\\mon-app). Vous pouvez aussi l'attacher plus tard dans l'onglet Git.",
             },
             DocSection {
-                heading: "Créer et activer un Sprint",
-                body: "Un Sprint est une itération courte (1 à 2 semaines) focalisée sur un objectif clair. Ouvrez l'onglet Sprints dans la barre du haut, renseignez le nom (ex. Sprint 04) et l'objectif (ex. Authentification), puis cliquez sur « + Create sprint ». Cliquez ensuite sur « Set active » pour que ce sprint devienne le sprint principal suivi sur l'Aperçu et le Tableau.",
+                heading: "2. Isolation stricte des dépôts Git & GitHub par projet",
+                body: "Chaque projet dans Naxios possède son propre dossier Git local indépendant.\n• Si vous créez un nouveau projet sans renseigner de dossier Git, l'onglet Git reste propre et vide (aucun fichier d'un autre projet ne s'y mélange).\n• De la même manière, la synchronisation GitHub utilise uniquement le dépôt lié au projet actif : vos tâches ne risquent jamais d'être envoyées vers le mauvais dépôt GitHub.\n• Si vous souhaitez supprimer un projet de test, utilisez le bouton supprimer (corbeille) sur la page Projets.",
             },
             DocSection {
-                heading: "Lire la progression du Sprint",
-                body: "Sur l'Aperçu, l'anneau animé indique le pourcentage de tâches au statut Done par rapport au nombre total de tâches du projet, tandis que la carte Progression Sprint affiche les heures estimées restantes.",
+                heading: "3. Concevoir et activer un Sprint efficace",
+                body: "Un Sprint est une période courte (souvent 1 à 2 semaines) dédiée à un objectif mesurable.\n• Ouvrez l'onglet Sprints dans la barre du haut.\n• Saisissez un nom clair (ex. « Sprint 04 — Authentification ») et un objectif précis (ex. « Connexion OAuth + tests E2E »).\n• Cliquez sur « + Create sprint », puis cliquez sur « Set active » pour en faire votre sprint courant.\n• Bonne pratique : gardez un sprint réaliste (ex. 20 à 40 heures estimées) afin de livrer régulièrement des incréments terminés.",
+            },
+            DocSection {
+                heading: "4. Exploiter l'écran Aperçu (Overview)",
+                body: "L'Aperçu vous donne un diagnostic instantané de votre sprint :\n• Anneau de progression animé : pourcentage de tâches au statut Done.\n• Grille Bento (4 cartes) : heures estimées restantes, tâches actuellement en cours, nombre de fichiers modifiés dans Git et statut du serveur MCP.\n• Panneau bas : accès direct à la liste des tâches du sprint (cliquables) et au journal d'activité récente.",
             },
         ],
     },
     DocChapter {
         id: "issues",
         title: "Tâches, Critères & Focus",
-        subtitle: "Maîtriser le Kanban, les Acceptance Criteria, les Labels et la synchro GitHub.",
+        subtitle: "Maîtriser le Kanban, les Acceptance Criteria, les Labels, le Focus et GitHub.",
         sections: &[
             DocSection {
-                heading: "Créer et faire avancer une tâche",
-                body: "Cliquez sur « + New issue » (ou sur « + Add issue » en bas d'une colonne Kanban). Choisissez un titre clair, une description optionnelle, une priorité (Low, Medium, High, Urgent) et une estimation en heures. Sur le Tableau, cliquez sur la flèche « → » d'une carte pour la faire passer à la colonne suivante, ou ouvrez la tâche pour changer son statut directement.",
+                heading: "1. Cycle de vie d'une tâche & Tableau Kanban",
+                body: "Chaque tâche traverse 5 statuts clairs :\n• Backlog : idée ou besoin identifié pour plus tard.\n• To do : tâche prête à être démarrée dans le sprint actif.\n• In progress : vous travaillez activement dessus (limitez-vous à 1 ou 2 tâches simultanées).\n• In review : code terminé, en attente de relecture / PR / tests.\n• Done : tous les critères d'acceptation sont validés et le code est mergé.\n\nSur le Tableau, vous pouvez déplacer une carte par glisser-déposer (Drag & Drop), cliquer sur sa flèche rapide, ou basculer en vue Liste pour filtrer par mot-clé et priorité.",
             },
             DocSection {
-                heading: "À quoi servent les Acceptance Criteria ?",
-                body: "Les Acceptance Criteria (critères d'acceptation) répondent à la question : « Comment savoir de manière objective que cette tâche est terminée ? ». Par exemple, pour une tâche « Comparateur de prix », les critères sont : 1) Récupérer les prix depuis l'API, 2) Trier par prix croissant, 3) Gérer les erreurs réseau, 4) Valider les calculs. Cocher chaque critère vous évite d'oublier des cas limites avant de fermer la tâche.",
+                heading: "2. Écrire d'excellents Acceptance Criteria",
+                body: "Les Acceptance Criteria (critères d'acceptation) forment le contrat objectif qui prouve qu'une tâche est réellement terminée.\n• Exemple faible (trop vague) : « Faire marcher le login ».\n• Exemple excellent (vérifiable) :\n  1) Le formulaire valide le format d'email et affiche une erreur claire si invalide.\n  2) Un mot de passe incorrect renvoie une erreur 401 sans fuiter l'existence du compte.\n  3) Après connexion réussie, le token JWT est stocké et l'utilisateur est redirigé vers /dashboard.\n  4) Les tests unitaires d'authentification passent à 100 %.\n\nAjoutez vos critères directement dans la fiche tâche (tapez puis Entrée ou cliquez sur la flèche) et cochez-les un par un.",
             },
             DocSection {
-                heading: "Labels, Commentaires, Édition & Mode Focus",
-                body: "• Labels : ajoutez des tags courts (api, bug, ui, urgent) pour catégoriser visuellement vos cartes.\n• Commentaires : gardez une trace datée de vos notes techniques ou décisions sur la tâche.\n• Edit issue : modifie le titre, la description et l'estimation inline.\n• Focus : isole uniquement la tâche active et sa checklist sans aucune distraction.",
+                heading: "3. Labels, Estimations, Commentaires & Mode Focus",
+                body: "• Labels rapides avec icônes vectorielles : cliquez sur bug, feat, ui, perf ou security, ou créez vos propres tags personnalisés (ex. backend, hotfix).\n• Estimation en heures : ajustez rapidement la durée grâce aux boutons − et + dans la création ou l'édition de tâche.\n• Commentaires : consignez vos décisions techniques, liens de PR ou blocages rencontrés.\n• Mode Focus : cliquez sur « Focus » en haut à droite d'une tâche pour masquer toute l'interface et afficher uniquement la tâche active, sa checklist et sa branche Git.",
             },
             DocSection {
-                heading: "Synchronisation bidirectionnelle avec GitHub",
-                body: "Si le projet est lié à un dépôt GitHub et que GitHub CLI (gh) est connecté :\n• Créer une tâche dans Naxios crée automatiquement l'Issue correspondante sur GitHub (badge GH #N).\n• Passer une tâche synchronisée à Done ferme l'Issue sur GitHub (et la ressortir de Done la rouvre).\n• Le bouton « Sync GitHub » sur le Tableau importe les Issues GitHub existantes sans doublons.",
+                heading: "4. Synchronisation bidirectionnelle avec GitHub Issues",
+                body: "Prérequis : votre projet doit pointer vers un dossier Git ayant un remote GitHub, et GitHub CLI (gh) doit être connecté (vérifiable avec « gh auth status »).\n• Création automatique : créer une tâche dans Naxios crée immédiatement l'Issue correspondante sur GitHub et affiche le badge vert « GH #N ».\n• Fermeture / Réouverture auto : déplacer une tâche vers « Done » ferme l'Issue sur GitHub ; la ressortir de « Done » la rouvre.\n• Import sans doublons : cliquez sur « Sync GitHub » sur le Tableau pour importer les Issues GitHub déjà ouvertes sur le dépôt du projet actif.",
             },
         ],
     },
     DocChapter {
         id: "git",
         title: "Git, Conflits & Checks",
-        subtitle: "Gérer vos diffs, branches, conflits de merge et vérifications automatiques pré-push.",
+        subtitle: "Diffs en temps réel, branches, résolution de conflits et vérifications pré-push.",
         sections: &[
             DocSection {
-                heading: "Changes, Staging & Diffs",
-                body: "Dans Git → Changes, Naxios surveille automatiquement votre dépôt local. Cliquez sur un fichier modifié pour inspecter son diff coloré (lignes + en vert, - en rouge). Cliquez sur « + » pour stager un fichier (ou « − » pour le retirer du staging), puis écrivez un message de commit (ou cliquez sur « Review commit » pour reprendre la suggestion) et validez avec Commit.",
+                heading: "1. Changes, Staging & Diffs en temps réel",
+                body: "Dans Git → Changes, Naxios surveille votre dossier local en continu :\n• Chaque fichier modifié, ajouté ou supprimé apparaît automatiquement dans la liste.\n• Cliquez sur un fichier pour lire son diff unifié (vert = lignes ajoutées, rouge = lignes supprimées).\n• Cliquez sur « + » pour stager un fichier (l'inclure dans le prochain commit) ou « − » pour le retirer du staging.\n• Rédigez un message de commit clair (ou cliquez sur la suggestion automatique), puis cliquez sur Commit, Fetch ou Push.",
             },
             DocSection {
-                heading: "Branches, History & Pull Requests",
-                body: "• History : affiche les derniers commits (hash court, message, auteur, date).\n• Branches : permet de changer de branche (Checkout) ou d'en créer une nouvelle (Create branch).\n• Pull Requests : liste vos PRs GitHub (OPEN, MERGED, CLOSED) via gh.",
+                heading: "2. Historique, Branches & Pull Requests",
+                body: "• History : consulte les derniers commits du dépôt (hash court, message, auteur et date).\n• Branches : liste toutes vos branches locales, permet de basculer en 1 clic (Checkout) ou de créer une nouvelle branche (ex. feat/42-export-csv).\n• Pull Requests : affiche les Pull Requests GitHub du dépôt (OPEN, MERGED, CLOSED) via GitHub CLI.",
             },
             DocSection {
-                heading: "Résoudre un conflit de merge dans l'app",
-                body: "Si un merge ou un rebase provoque un conflit (marqueurs <<<<<<< / ======= / >>>>>>>), ouvrez Git → Conflicts. Naxios affiche côte à côte votre version (Ours) et la version entrante (Theirs), et vous permet de résoudre en 1 clic : Keep Ours, Keep Theirs ou Keep Both (le fichier est automatiquement réécrit et stagé).",
+                heading: "3. Résoudre un conflit de merge étape par étape",
+                body: "Lorsqu'un merge ou un rebase modifie les mêmes lignes sur deux branches, Git insère des marqueurs de conflit (<<<<<<< / ======= / >>>>>>>). Dans Git → Conflicts :\n1) Naxios détecte automatiquement chaque fichier en conflit et chaque bloc concerné.\n2) Comparez votre version locale (Ours) avec la version entrante (Theirs).\n3) Choisissez en un clic :\n   - Keep Ours : conserve uniquement votre version.\n   - Keep Theirs : adopte uniquement la version entrante.\n   - Keep Both : conserve les deux blocs l'un à la suite de l'autre.\n4) Naxios réécrit proprement le fichier et le stage automatiquement : vous n'avez plus qu'à commiter !",
             },
             DocSection {
-                heading: "Vérifications personnalisées pré-push (Git → Checks)",
-                body: "Avant de pousser du code sur GitHub, vous pouvez imposer des vérifications automatiques (ex. vérifier que le projet compile, que les tests passent, ou que l'app démarre bien). Ajoutez un preset (+ Cargo Check, + Cargo Test, + Build Desktop UI) ou créez votre propre commande shell. Toute vérification activée et marquée « Blocks Push » s'exécute automatiquement quand vous cliquez sur Push et bloque l'envoi en cas d'échec !",
+                heading: "4. Vérifications personnalisées pré-push (Git → Checks)",
+                body: "Les Pre-Push Checks empêchent de pousser du code cassé sur GitHub. Toute règle activée et marquée « Blocks Push » s'exécute avant git push et annule l'envoi si la commande échoue.\n\nExemples de commandes prêtes à l'emploi selon votre stack :\n• Rust : cargo check --workspace  |  cargo test --workspace  |  cargo clippy -- -D warnings\n• Node / TypeScript : npm run build  |  npm test  |  npx tsc --noEmit\n• Python : pytest  |  ruff check .\n• Test de démarrage (boot check) : lancez un script qui démarre votre serveur ou binaire pendant 3 secondes et vérifie qu'il répond 200 OK avant de le fermer.\n\nVous pouvez tester chaque règle individuellement (Run) ou toutes ensemble (Run all checks).",
             },
         ],
     },
     DocChapter {
         id: "mcp",
         title: "MCP, Agents & Sécurité",
-        subtitle: "Connecter Claude Code, Codex ou Gemini CLI en toute sécurité.",
+        subtitle: "Connecter Claude Code, Codex ou Gemini CLI en local avec contrôle total.",
         sections: &[
             DocSection {
-                heading: "Comment fonctionne le serveur MCP local ?",
-                body: "Naxios inclut un vrai serveur MCP JSON-RPC 2.0 (naxios-mcp) qui tourne localement via stdio — jamais exposé sur Internet. Il partage la même base SQLite que l'interface graphique : toute action effectuée par un agent apparaît en direct dans Naxios.",
+                heading: "1. Architecture du serveur MCP local (naxios-mcp)",
+                body: "Naxios embarque un véritable serveur MCP JSON-RPC 2.0 (binaire naxios-mcp) qui communique exclusivement via stdio (entrée/sortie standard) :\n• Aucun serveur HTTP exposé sur le réseau.\n• Partage en direct de la même base SQLite que l'application desktop : quand un agent crée une tâche ou lit un sprint, l'interface se met à jour automatiquement.",
             },
             DocSection {
-                heading: "Permissions granulaires par agent",
-                body: "Dans MCP & Agents, sélectionnez un client (Claude Code, Codex, Gemini CLI) et cliquez sur n'importe quelle capacité pour faire tourner sa politique :\n• Allowed (vert) : l'agent peut exécuter l'action librement.\n• Approval (ambre) : l'action est mise en file d'attente et exige votre clic Approve ou Reject.\n• Blocked (rouge) : l'action est strictement refusée et enregistrée comme Denied dans l'Audit Log.",
+                heading: "2. Connecter Claude Code, Codex ou Gemini CLI",
+                body: "1) Compilez ou localisez le binaire naxios-mcp (généré dans target/debug/naxios-mcp.exe ou target/release/naxios-mcp.exe).\n2) Ouvrez l'écran MCP & Agents dans le rail gauche de Naxios.\n3) Copiez le bloc de configuration JSON affiché dans le panneau de droite et collez-le dans le fichier de configuration MCP de votre outil (Claude Code, Codex ou Gemini CLI).\n4) Outils exposés par Naxios : lecture des projets/sprints/tâches, création/mise à jour de tâches, inspection du statut Git et journalisation d'activité.",
+            },
+            DocSection {
+                heading: "3. Permissions granulaires, File d'approbation & Audit Log",
+                body: "Dans MCP & Agents, cliquez sur un client connecté puis sur chaque capacité pour choisir sa politique :\n• Allowed (vert) : exécution immédiate autorisée.\n• Approval (ambre) : l'action est mise en pause dans la file « Pending Approvals » jusqu'à ce que vous cliquiez sur Approve ou Reject.\n• Blocked (rouge) : action strictement interdite et refusée.\n\nChaque appel d'outil (autorisé, en attente ou refusé) est enregistré avec son horodatage dans l'Audit Log pour une traçabilité complète.",
             },
         ],
     },
     DocChapter {
         id: "glossary",
-        title: "Glossaire (Agile & Git)",
-        subtitle: "Définitions simples de tous les termes utilisés dans Naxios.",
+        title: "Glossaire (Agile, Git & MCP)",
+        subtitle: "Définitions claires et concrètes de tous les termes utilisés dans Naxios.",
         sections: &[
             DocSection {
-                heading: "Termes de gestion de projet (Agile / Linear / Jira)",
-                body: "• Issue / Tâche : une unité de travail concrète (fonctionnalité, bug ou amélioration) avec un identifiant unique (ex. PF-024).\n• Backlog : la liste des tâches prévues pour plus tard, pas encore démarrées.\n• Sprint : une période fixe (1 à 2 semaines) regroupant les tâches prioritaires à livrer ensemble.\n• Epic : un grand thème qui regroupe plusieurs tâches liées (ex. « Système d'authentification »).\n• Acceptance Criteria : la checklist précise des conditions à remplir pour qu'une tâche soit considérée comme terminée.\n• Priority vs Difficulty : la Priorité mesure l'urgence métier (Low → Urgent), tandis que la Difficulté mesure la complexité technique.",
+                heading: "Gestion de projet (Agile / Linear / Jira)",
+                body: "• Issue / Tâche : unité de travail concrète (fonctionnalité, correction de bug ou refactoring) identifiée par une clé unique (ex. PF-024).\n• Backlog : réservoir ordonné des tâches prévues pour plus tard mais pas encore commencées.\n• Sprint : période fixe (1 à 2 semaines) avec un objectif clair et une capacité estimée en heures.\n• Epic : grand chantier regroupant plusieurs tâches liées autour d'un même objectif produit.\n• Acceptance Criteria : checklist objective de conditions vérifiables prouvant qu'une tâche est finie.\n• Priority vs Difficulty : la Priorité mesure l'urgence métier (Low → Urgent) ; la Difficulté mesure la complexité technique.\n• Kanban : tableau visuel en colonnes permettant de suivre le flux de travail et d'éviter les goulots d'étranglement.",
             },
             DocSection {
-                heading: "Termes Git & MCP",
-                body: "• Working Tree : l'état actuel de vos fichiers locaux modifiés mais pas encore commités.\n• Staged : les fichiers sélectionnés (« + ») qui feront partie du prochain commit.\n• Diff : la comparaison ligne par ligne entre l'ancienne et la nouvelle version d'un fichier.\n• Merge Conflict : deux branches ont modifié les mêmes lignes d'un fichier ; il faut choisir quelle version garder.\n• Pre-Push Check : une commande automatique (tests, build, boot) vérifiée avant d'autoriser git push.\n• MCP (Model Context Protocol) : protocole standard permettant à un agent IA d'appeler des outils métier de Naxios de façon contrôlée.",
+                heading: "Git & Qualité logicielle",
+                body: "• Working Tree : ensemble des fichiers modifiés sur votre disque mais pas encore commités.\n• Staging Area (Staged) : sélection précise des fichiers (« + ») qui composeront le prochain commit.\n• Unified Diff : comparaison ligne par ligne montrant les ajouts (+) et suppressions (−).\n• Branch : ligne de développement isolée permettant de coder une fonctionnalité sans casser main.\n• Fetch vs Push : Fetch télécharge l'état du serveur sans toucher vos fichiers ; Push envoie vos commits locaux vers GitHub.\n• Merge Conflict : deux branches ont modifié les mêmes lignes ; vous devez choisir la version finale dans Git → Conflicts.\n• Pre-Push Check : vérification automatisée (compilation, tests, lint, boot) exécutée avant d'autoriser git push.",
+            },
+            DocSection {
+                heading: "MCP & Architecture",
+                body: "• MCP (Model Context Protocol) : protocole ouvert standard permettant à un agent IA d'interagir avec vos outils locaux.\n• stdio : mode de communication local par flux d'entrée/sortie standard (zéro port TCP ouvert).\n• Approval Queue : file de validation humaine pour les actions sensibles demandées par un agent.\n• Audit Log : historique immuable de chaque outil appelé par chaque agent, avec son résultat (Allowed / Denied).",
             },
         ],
     },
@@ -314,72 +330,92 @@ static DOCS_EN: [DocChapter; 6] = [
     DocChapter {
         id: "quickstart",
         title: "Quick Start",
-        subtitle: "Learn Naxios in 2 minutes and understand how everything fits together.",
+        subtitle: "Master Naxios from A to Z: local-first architecture, full playbook, and shortcuts.",
         sections: &[
             DocSection {
-                heading: "What is Naxios?",
-                body: "Naxios is a native Rust desktop application combining agile project tracking (Linear/Jira), real Git tooling, and a local MCP server. All data stays locally on your machine in SQLite.",
+                heading: "1. What is Naxios & Why Local-First?",
+                body: "Naxios is a native Rust desktop application unifying three core developer workflows in one calm workspace:\n• Agile project tracking (inspired by Linear & Jira): projects, sprints, drag-and-drop Kanban board, issues, acceptance criteria, SVG labels, and comments.\n• Real Git tooling: live file watcher, syntax-colored unified diffs, staging, commits, branches, commit history, visual merge conflict resolver, and custom pre-push verification gates.\n• A local MCP server (Model Context Protocol) letting AI tools (Claude Code, Codex, Gemini CLI) connect securely over stdio with zero exposed network ports.\n\nEverything is stored locally on your machine in SQLite: instant startup, full privacy, and 100% offline support.",
             },
             DocSection {
-                heading: "Navigation Mental Model",
-                body: "• Left Rail (Workspace): Projects, Inbox, MCP & Agents, Guide, and Settings.\n• Top Bar (Active Project): Project switcher on the left, plus Overview, Board, Issues, Sprints, and Git.",
+                heading: "2. End-to-End Feature Playbook",
+                body: "Recommended workflow for shipping any feature in Naxios:\n1) Create a Project (Left Rail → Projects → + New project) with a short key prefix (e.g. NX) and your local Git folder path.\n2) Create and activate a Sprint (Sprints tab → + Create sprint → Set active) with a clear weekly goal.\n3) Create an Issue (Board → + New issue) with priority, hour estimate (− / + stepper), and 3–5 verifiable Acceptance Criteria.\n4) Create a feature branch (Git → Branches → Create branch, e.g. feat/12-login) and drag the issue into 'In progress'.\n5) Switch on Focus Mode while coding and check off each Acceptance Criterion as you complete it.\n6) Review diffs (Git → Changes), stage files (+), run your Pre-Push Checks (Git → Checks), commit, and push.\n7) Drag the issue to 'Done' — if linked to GitHub, the corresponding GitHub Issue closes automatically!",
             },
             DocSection {
-                heading: "Keyboard Shortcuts",
-                body: "• Ctrl+K / Cmd+K: Open Command Palette.\n• Esc: Close modal or exit Focus Mode.\n• '?' button (top-right): Replay the 10-step live guided tour anytime.",
+                heading: "3. Navigation Mental Model",
+                body: "• Left Rail (Workspace — shared across all projects): Projects, Inbox, MCP & Agents, Guide (this documentation), and Settings (EN/FR/DE language & Light/Dark Glass theme).\n• Top Bar (Active Project only): Project Switcher dropdown on the left, followed by the 5 active project views: Overview, Board, Issues, Sprints, and Git.",
+            },
+            DocSection {
+                heading: "4. Keyboard Shortcuts & Productivity Tips",
+                body: "• Ctrl+K / Cmd+K: Open Command Palette to jump to any issue or view.\n• Esc: Close active modal, dropdown, or exit Focus Mode.\n• Enter: Submit new Acceptance Criteria, Labels, or Comments immediately.\n• Drag & Drop: Press and drag any Kanban card to move it across columns.\n• '?' button (top-right): Replay the 10-step live interactive tour anytime.",
             },
         ],
     },
     DocChapter {
         id: "projects",
         title: "Projects & Sprints",
-        subtitle: "Create projects, attach Git folders, and plan focused sprints.",
+        subtitle: "Create projects, isolate Git repositories, and plan focused sprints.",
         sections: &[
             DocSection {
-                heading: "Creating a Project",
-                body: "Open Projects from the top-left switcher or left rail and click '+ New project'. Set a name, a short issue key prefix (e.g. PF), and optionally attach a local Git repository path.",
+                heading: "1. Creating a Project & Key Prefix",
+                body: "Open the top-left Project Switcher or Projects in the left rail and click '+ New project':\n• Name: Display name shown across the app (e.g. 'Payments API').\n• Key Prefix (2–4 letters): Automatically numbers every issue (e.g. PAY → PAY-001, PAY-002).\n• Local Git Path (optional): Absolute path to the folder containing .git. You can also attach or change it later in the Git tab.",
             },
             DocSection {
-                heading: "Managing Sprints",
-                body: "A Sprint is a focused 1–2 week iteration with a clear goal. Open the Sprints tab, create a new sprint with a goal, and click 'Set active' to track it on Overview and Board.",
+                heading: "2. Strict Per-Project Git & GitHub Isolation",
+                body: "Every project owns its own independent local repository path:\n• A newly created project without a linked Git folder displays a clean, empty Git view — never leaking files from another project.\n• GitHub Issues sync always targets the active project's own GitHub remote, preventing cross-project sync mistakes.\n• Delete unwanted or test projects anytime from the Projects screen.",
+            },
+            DocSection {
+                heading: "3. Planning & Activating Sprints",
+                body: "A Sprint is a focused 1–2 week timebox with a concrete goal. Open Sprints, enter a name (e.g. 'Sprint 04') and goal, click '+ Create sprint', then click 'Set active'. Keep sprints realistically sized (20–40 estimated hours) so work finishes cleanly.",
+            },
+            DocSection {
+                heading: "4. Reading the Overview Dashboard",
+                body: "Overview combines a 60fps animated Sprint Progress Ring, a 2×2 Bento grid (remaining hours, active issues, working tree file count, MCP status), and a full-width bottom row listing active Sprint Issues alongside Recent Activity.",
             },
         ],
     },
     DocChapter {
         id: "issues",
         title: "Issues, Criteria & Focus",
-        subtitle: "Master Kanban, Acceptance Criteria, Labels, Comments, and GitHub Sync.",
+        subtitle: "Master Kanban, Acceptance Criteria, Labels, Focus Mode, and GitHub Sync.",
         sections: &[
             DocSection {
-                heading: "What are Acceptance Criteria?",
-                body: "Acceptance Criteria are the concrete 'Definition of Done' checklist for an issue. Checking off each requirement ensures nothing is missed before marking a task Done.",
+                heading: "1. Issue Lifecycle & Kanban Drag-and-Drop",
+                body: "Issues move through 5 stages: Backlog → To do → In progress → In review → Done. Drag and drop cards directly between columns, click the quick-advance arrow, or switch to List mode to filter by keyword and priority.",
             },
             DocSection {
-                heading: "GitHub Issues Sync",
-                body: "When linked to a GitHub repo via gh CLI: creating an issue also creates it on GitHub (GH #N), moving to/from Done closes/reopens it on GitHub, and 'Sync GitHub' imports existing GitHub issues.",
+                heading: "2. Writing Verifiable Acceptance Criteria",
+                body: "Acceptance Criteria are the objective 'Definition of Done' checklist for an issue.\n• Weak: 'Make login work'.\n• Strong:\n  1) Email format is validated client-side with clear inline error feedback.\n  2) Invalid credentials return HTTP 401 without leaking whether the email exists.\n  3) Successful login stores the session token and redirects to /dashboard.\n  4) Unit tests for auth handlers pass 100%.\n\nPress Enter or click the arrow button to add criteria, then click each row to check it off.",
             },
             DocSection {
-                heading: "Focus Mode",
-                body: "Click 'Focus' on any issue to hide menus and work exclusively on that task's acceptance criteria and linked branch.",
+                heading: "3. SVG Quick Tags, Steppers, Comments & Focus Mode",
+                body: "• Quick tags (bug, feat, ui, perf, security) use crisp vector icons, plus you can add custom tags.\n• Use − / + steppers to adjust hour estimates with the mouse.\n• Record technical decisions in Comments.\n• Click 'Focus' to hide all navigation chrome and concentrate on the active issue, its checklist, and its Git branch.",
+            },
+            DocSection {
+                heading: "4. Bidirectional GitHub Issues Sync",
+                body: "Requirements: a local Git repo with a GitHub remote attached to the project, and GitHub CLI authenticated ('gh auth status').\n• Creating an issue in Naxios creates a matching GitHub Issue and attaches a green 'GH #N' badge.\n• Moving a synced issue to Done closes it on GitHub; moving it back reopens it.\n• Click 'Sync GitHub' on the Board to import existing GitHub issues without duplicates.",
             },
         ],
     },
     DocChapter {
         id: "git",
         title: "Git, Conflicts & Checks",
-        subtitle: "Inspect diffs, manage branches, resolve merge conflicts, and gate git push.",
+        subtitle: "Live diffs, branches, merge conflict resolution, and custom pre-push gates.",
         sections: &[
             DocSection {
-                heading: "Changes, History, Branches & PRs",
-                body: "Attach any local Git folder in Git → Changes to see live file edits, syntax-colored diffs, stage/unstage, commit, browse git log, checkout/create branches, and list GitHub PRs.",
+                heading: "1. Live Working Tree, Staging & Diffs",
+                body: "Attach any local Git folder in Git → Changes. Naxios watches the folder automatically, displays color-coded unified diffs (green additions, red deletions), lets you stage (+) or unstage (−) individual files, suggests commit messages, and runs Commit, Fetch, and Push.",
             },
             DocSection {
-                heading: "Merge Conflict Resolver",
-                body: "Open Git → Conflicts to view unmerged files side-by-side (Ours vs Theirs) and resolve them in 1 click (Keep Ours, Keep Theirs, or Keep Both).",
+                heading: "2. History, Branches & Pull Requests",
+                body: "• History: browse recent commits with short hashes, messages, authors, and timestamps.\n• Branches: switch branches (Checkout) or create new feature branches in 1 click.\n• Pull Requests: inspect GitHub PR status (OPEN, MERGED, CLOSED) via gh CLI.",
             },
             DocSection {
-                heading: "Custom Pre-Push Checks",
-                body: "In Git → Checks, add presets or custom shell commands (e.g. compile, test, or boot checks). Any enabled 'Blocks Push' check runs automatically before Push and stops pushing if it fails.",
+                heading: "3. Visual Merge Conflict Resolver",
+                body: "When a merge or rebase triggers conflicts (<<<<<<< / ======= / >>>>>>>), open Git → Conflicts to compare Ours vs Theirs side-by-side and resolve each hunk in 1 click: Keep Ours, Keep Theirs, or Keep Both. Naxios rewrites and stages the resolved file automatically.",
+            },
+            DocSection {
+                heading: "4. Custom Pre-Push Verification Checks",
+                body: "In Git → Checks, define automated verification commands that run before git push. Any enabled check marked 'Blocks Push' stops the push if it fails.\n\nReady-to-use recipes:\n• Rust: cargo check --workspace  |  cargo test --workspace\n• Node / TypeScript: npm run build  |  npm test  |  npx tsc --noEmit\n• Python: pytest  |  ruff check .\n• App Boot / Smoke Test: run a script that starts your app/server for 3 seconds and verifies a healthy exit or HTTP 200.",
             },
         ],
     },
@@ -389,23 +425,31 @@ static DOCS_EN: [DocChapter; 6] = [
         subtitle: "Connect Claude Code, Codex, or Gemini CLI safely over local stdio.",
         sections: &[
             DocSection {
-                heading: "Permissions & Audit Log",
-                body: "Every MCP client has per-capability policies (Allowed / Approval / Blocked). Every tool call is recorded in the SQLite Audit Log and visible live in the UI.",
+                heading: "1. Local stdio MCP Server",
+                body: "Naxios ships with a real JSON-RPC 2.0 MCP server (naxios-mcp) communicating over local stdio with zero open network ports. It shares the exact same SQLite database as the desktop UI, so agent actions appear live.",
+            },
+            DocSection {
+                heading: "2. Connecting External Clients",
+                body: "Open MCP & Agents in the left rail, copy the ready-made JSON config snippet, and paste it into your Claude Code, Codex, or Gemini CLI MCP configuration.",
+            },
+            DocSection {
+                heading: "3. Per-Capability Permissions & Audit Log",
+                body: "Click any capability for a client to cycle between Allowed (immediate), Approval (queued in Pending Approvals for human Approve/Reject), and Blocked (denied). Every call is persisted in the SQLite Audit Log.",
             },
         ],
     },
     DocChapter {
         id: "glossary",
-        title: "Glossary (Agile & Git)",
+        title: "Glossary (Agile, Git & MCP)",
         subtitle: "Plain-language definitions for every term used in Naxios.",
         sections: &[
             DocSection {
                 heading: "Agile Terms",
-                body: "• Issue: A trackable unit of work (feature, bug, task).\n• Backlog: Planned tasks waiting for a future sprint.\n• Sprint: A timeboxed iteration with a focused goal.\n• Acceptance Criteria: Objective checklist proving an issue is complete.\n• Priority vs Difficulty: Business urgency vs technical complexity.",
+                body: "• Issue: A concrete unit of work (feature, bug, task) with a unique key (e.g. PF-024).\n• Backlog: Ordered list of planned tasks waiting for a future sprint.\n• Sprint: Fixed 1–2 week iteration with a clear goal and hour capacity.\n• Epic: High-level initiative grouping related issues.\n• Acceptance Criteria: Objective checklist proving an issue is complete.\n• Priority vs Difficulty: Business urgency (Low → Urgent) vs technical complexity.",
             },
             DocSection {
                 heading: "Git & MCP Terms",
-                body: "• Working Tree: Uncommitted local file modifications.\n• Staged: Files selected for the next commit.\n• Diff: Line-by-line comparison of changes.\n• Merge Conflict: Overlapping edits between two branches.\n• Pre-Push Check: Automated verification command run before git push.\n• MCP: Model Context Protocol for safe AI tool access.",
+                body: "• Working Tree: Uncommitted local file edits on disk.\n• Staged: Files selected (+) for the next commit.\n• Unified Diff: Line-by-line comparison of additions and deletions.\n• Merge Conflict: Overlapping edits between two branches requiring resolution.\n• Pre-Push Check: Automated shell verification run before allowing git push.\n• MCP (Model Context Protocol): Open standard for controlled AI tool access over local stdio.\n• Audit Log: Timestamped history of every MCP tool invocation and policy decision.",
             },
         ],
     },
@@ -415,70 +459,86 @@ static DOCS_DE: [DocChapter; 6] = [
     DocChapter {
         id: "quickstart",
         title: "Schnellstart",
-        subtitle: "Naxios in 2 Minuten verstehen und sofort loslegen.",
+        subtitle: "Naxios von A bis Z: Local-First-Architektur, Workflow-Playbook & Tastenkürzel.",
         sections: &[
             DocSection {
-                heading: "Was ist Naxios?",
-                body: "Naxios ist eine native Rust-Desktop-App, die agiles Projektmanagement, echte Git-Werkzeuge und einen lokalen MCP-Server vereint. Alle Daten bleiben lokal in SQLite.",
+                heading: "1. Was ist Naxios & warum Local-First?",
+                body: "Naxios ist eine native Rust-Desktop-App, die agiles Projektmanagement (wie Linear/Jira), echte lokale Git-Werkzeuge (Diffs, Branches, Konfliktlösung, Pre-Push-Checks) und einen lokalen MCP-Server vereint. Alle Daten bleiben lokal in SQLite — schnell, privat und 100 % offline nutzbar.",
             },
             DocSection {
-                heading: "Navigation & Tastenkürzel",
-                body: "• Linke Leiste (Workspace): Projekte, Posteingang, MCP & Agenten, Anleitung, Einstellungen.\n• Obere Leiste (Aktives Projekt): Übersicht, Board, Aufgaben, Sprints, Git.\n• Strg+K: Command Palette öffnen | Esc: Schließen / Fokus beenden.",
+                heading: "2. Feature-Playbook von A bis Z",
+                body: "1) Projekt anlegen (Projekte → + New project) mit kurzem Präfix (z. B. NX) und lokalem Git-Pfad.\n2) Sprint anlegen und mit 'Set active' aktivieren.\n3) Aufgabe erstellen (+ New issue) mit Priorität, Stundenschätzung (− / +) und 3–5 klaren Akzeptanzkriterien.\n4) Feature-Branch anlegen (Git → Branches) und Karte auf dem Board per Drag & Drop in 'In progress' ziehen.\n5) Im Fokus-Modus programmieren und Kriterien abhaken.\n6) Diffs prüfen, stagen (+), Pre-Push-Checks ausführen, committen und pushen.\n7) Aufgabe in 'Done' ziehen — verknüpfte GitHub-Issues werden automatisch geschlossen.",
+            },
+            DocSection {
+                heading: "3. Navigation & Tastenkürzel",
+                body: "• Linke Leiste (Workspace): Projekte, Posteingang, MCP & Agenten, Anleitung, Einstellungen.\n• Obere Leiste (Aktives Projekt): Projektwechsler, Übersicht, Board, Aufgaben, Sprints, Git.\n• Strg+K: Command Palette | Esc: Schließen / Fokus beenden | Enter: Kriterium/Label/Kommentar absenden.",
             },
         ],
     },
     DocChapter {
         id: "projects",
         title: "Projekte & Sprints",
-        subtitle: "Projekte anlegen, Git-Ordner verbinden und Sprints steuern.",
+        subtitle: "Projekte anlegen, Git-Ordner sauber isolieren und Sprints steuern.",
         sections: &[
             DocSection {
-                heading: "Projekte & Sprints verwalten",
-                body: "Klicke auf '+ New project', wähle Name, Präfix (z. B. PF) und lokalen Git-Pfad. Im Tab 'Sprints' erstellst du neue Sprints und aktivierst sie mit 'Set active'.",
+                heading: "1. Projekte & strikte Git-Isolation",
+                body: "Jedes Projekt hat seinen eigenen lokalen Git-Pfad. Ein neues Projekt ohne verknüpften Git-Ordner zeigt einen sauberen, leeren Git-Bereich — ohne Dateien oder GitHub-Issues aus anderen Projekten zu vermischen.",
+            },
+            DocSection {
+                heading: "2. Sprints & Übersicht",
+                body: "Lege im Tab 'Sprints' kurze 1–2-wöchige Sprints mit klarem Ziel an und aktiviere sie mit 'Set active'. Die Übersicht zeigt den animierten Fortschrittsring, 4 Bento-Kennzahlen sowie die Aufgabenliste und letzte Aktivitäten.",
             },
         ],
     },
     DocChapter {
         id: "issues",
         title: "Aufgaben, Kriterien & Fokus",
-        subtitle: "Kanban, Akzeptanzkriterien, Labels, Kommentare und GitHub-Sync.",
+        subtitle: "Kanban Drag & Drop, Akzeptanzkriterien, Labels, Fokus-Modus und GitHub-Sync.",
         sections: &[
             DocSection {
-                heading: "Wofür sind Akzeptanzkriterien?",
-                body: "Akzeptanzkriterien (Acceptance Criteria) sind die verbindliche Checkliste, wann eine Aufgabe wirklich abgeschlossen ist. Mit 'Sync GitHub' werden Issues direkt mit GitHub synchronisiert.",
+                heading: "1. Akzeptanzkriterien richtig formulieren",
+                body: "Akzeptanzkriterien (Acceptance Criteria) sind die objektive Checkliste für 'Fertig'. Statt 'Login bauen' formuliere überprüfbare Punkte (z. B. E-Mail-Validierung, HTTP 401 bei falschem Passwort, Weiterleitung nach Login, grüne Unit-Tests).",
+            },
+            DocSection {
+                heading: "2. Labels, Fokus-Modus & GitHub-Synchronisation",
+                body: "• Nutze Vektor-Quick-Tags (bug, feat, ui, perf, security) oder eigene Labels.\n• Der Fokus-Modus blendet alle Menüs aus.\n• Bei verknüpftem GitHub-Repo (gh auth status) werden neue Aufgaben auf GitHub angelegt (GH #N), bei 'Done' automatisch geschlossen und per 'Sync GitHub' ohne Duplikate importiert.",
             },
         ],
     },
     DocChapter {
         id: "git",
         title: "Git, Konflikte & Checks",
-        subtitle: "Diffs, Branches, Merge-Konfliktlösung und eigene Pre-Push-Checks.",
+        subtitle: "Live-Diffs, Branches, Merge-Konfliktlösung und eigene Pre-Push-Checks.",
         sections: &[
             DocSection {
-                heading: "Konflikte & Pre-Push-Checks",
-                body: "Unter Git → Conflicts löst du Merge-Konflikte per Klick (Keep Ours / Theirs / Both). Unter Git → Checks definierst du eigene Shell-Prüfungen, die bei Fehlern den Push blockieren.",
+                heading: "1. Changes, History, Branches & PRs",
+                body: "Verbinde jeden lokalen Git-Ordner für automatische Dateierkennung, farbige Unified Diffs, Staging (+ / −), Commits, git log, Branch-Wechsel/Erstellung und GitHub Pull Requests.",
+            },
+            DocSection {
+                heading: "2. Merge-Konflikte & eigene Pre-Push-Checks",
+                body: "• Git → Conflicts: vergleicht Ours vs. Theirs und löst Konflikte mit 1 Klick (Keep Ours / Keep Theirs / Keep Both) inklusive automatischem Staging.\n• Git → Checks: definiere eigene Shell-Befehle (z. B. cargo test, npm run build, pytest oder einen App-Boot-Test). Aktivierte 'Blocks Push'-Regeln stoppen git push bei jedem Fehler.",
             },
         ],
     },
     DocChapter {
         id: "mcp",
         title: "MCP, Agenten & Sicherheit",
-        subtitle: "Claude Code, Codex und Gemini CLI lokal und sicher verbinden.",
+        subtitle: "Claude Code, Codex und Gemini CLI lokal und sicher über stdio verbinden.",
         sections: &[
             DocSection {
-                heading: "Granulare Berechtigungen",
-                body: "Steuere jede Fähigkeit pro Client (Allowed / Approval / Blocked) mit vollständigem Audit-Log in SQLite.",
+                heading: "Lokaler MCP-Server, Berechtigungen & Audit-Log",
+                body: "Der lokale JSON-RPC-2.0-Server (naxios-mcp) läuft ohne Netzwerkport direkt über stdio und teilt die SQLite-Datenbank mit der UI. Kopiere die JSON-Konfiguration aus 'MCP & Agenten' und steuere jede Fähigkeit pro Client (Allowed / Approval / Blocked) mit vollständigem Audit-Log.",
             },
         ],
     },
     DocChapter {
         id: "glossary",
-        title: "Glossar (Agile & Git)",
+        title: "Glossar (Agile, Git & MCP)",
         subtitle: "Klare Erklärungen aller Fachbegriffe in Naxios.",
         sections: &[
             DocSection {
-                heading: "Wichtige Begriffe",
-                body: "• Issue: Konkrete Aufgabe.\n• Backlog: Geplante Aufgaben für später.\n• Sprint: Zeitbox (1–2 Wochen) mit festem Ziel.\n• Acceptance Criteria: Fertigstellungs-Checkliste.\n• Working Tree / Staging / Diff: Lokale Git-Änderungen.\n• Pre-Push Check: Automatischer Test vor git push.",
+                heading: "Agile, Git & MCP Begriffe",
+                body: "• Issue: Konkrete Aufgabe mit eindeutiger ID (z. B. PF-024).\n• Backlog: Geplante Aufgaben für spätere Sprints.\n• Sprint: Zeitbox (1–2 Wochen) mit klarem Ziel.\n• Acceptance Criteria: Überprüfbare Fertigstellungs-Checkliste.\n• Working Tree / Staged / Diff: Lokale Änderungen, ausgewählte Commit-Dateien und Zeilenvergleich.\n• Merge Conflict: Überschneidende Änderungen zweier Branches.\n• Pre-Push Check: Automatische Prüfung vor git push.\n• MCP & Audit Log: Standardisiertes KI-Tool-Protokoll über stdio mit lückenlosem Protokoll.",
             },
         ],
     },
