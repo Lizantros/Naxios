@@ -1,5 +1,6 @@
 mod seed;
 mod plans;
+mod spending;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -164,6 +165,28 @@ impl Storage {
             )
             .map_err(|e| CoreError::Storage(e.to_string()))?;
 
+        self.conn.execute_batch("
+          CREATE TABLE IF NOT EXISTS issue_spending(project TEXT NOT NULL,issue TEXT NOT NULL,
+            cap INTEGER NOT NULL DEFAULT 0,used INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(project,issue));
+          CREATE TABLE IF NOT EXISTS issue_touch(id TEXT PRIMARY KEY, stamp INTEGER NOT NULL);
+          CREATE TRIGGER IF NOT EXISTS nx_new AFTER INSERT ON issues BEGIN
+            INSERT INTO issue_touch VALUES(new.id,unixepoch()) ON CONFLICT(id) DO UPDATE SET stamp=excluded.stamp;
+          END;
+          CREATE TRIGGER IF NOT EXISTS nx_changed AFTER UPDATE ON issues
+          WHEN old.status IS NOT new.status OR old.title IS NOT new.title OR old.description IS NOT new.description
+            OR old.assignee IS NOT new.assignee OR old.criteria_json IS NOT new.criteria_json OR old.sprint_id IS NOT new.sprint_id
+            OR old.branch IS NOT new.branch OR old.labels_json IS NOT new.labels_json OR old.priority IS NOT new.priority
+            OR old.agent IS NOT new.agent OR old.estimate_hours IS NOT new.estimate_hours
+          BEGIN
+            INSERT INTO issue_touch VALUES(new.id,unixepoch()) ON CONFLICT(id) DO UPDATE SET stamp=excluded.stamp;
+          END;
+          CREATE TRIGGER IF NOT EXISTS nx_comment AFTER INSERT ON issue_comments BEGIN
+            INSERT INTO issue_touch VALUES(new.issue_id,unixepoch()) ON CONFLICT(id) DO UPDATE SET stamp=excluded.stamp;
+          END;
+          CREATE TRIGGER IF NOT EXISTS nx_removed AFTER DELETE ON issues BEGIN
+            DELETE FROM issue_touch WHERE id=old.id;
+          END;
+        ").map_err(|e|CoreError::Storage(e.to_string()))?;
         // Safe additive migrations for existing local SQLite databases
         let _ = self
             .conn
@@ -624,6 +647,12 @@ impl Storage {
         Ok(())
     }
 
+    pub fn issue_times(&self, project:&str)->CoreResult<BTreeMap<String,i64>> {
+        let err=|e:rusqlite::Error|CoreError::Storage(e.to_string());
+        let mut q=self.conn.prepare("SELECT t.id,t.stamp FROM issue_touch t JOIN issues i ON t.id=i.id WHERE i.project_id=?1 AND i.status!='done'").map_err(err)?;
+        let rows=q.query_map([project],|row|Ok((row.get(0)?,row.get(1)?))).map_err(err)?;
+        rows.collect::<Result<_,_>>().map_err(err)
+    }
     pub fn list_comments(&self, issue_id: &str) -> CoreResult<Vec<IssueComment>> {
         let mut stmt = self
             .conn
@@ -1052,6 +1081,22 @@ impl Storage {
 mod tests {
     use super::*;
 
+    #[test]
+    fn activity_uses_real_edits_and_comments_only(){
+        let db=Storage::open_in_memory().unwrap();
+        let mut issue=db.get_issue("PF-024").unwrap();
+        issue.status=IssueStatus::Todo;
+        db.upsert_issue(&issue).unwrap();
+        let times=||db.issue_times(&issue.project_id).unwrap();
+        db.conn.execute("UPDATE issue_touch SET stamp=1 WHERE id='PF-024'",[]).unwrap();
+        db.upsert_issue(&issue).unwrap();
+        assert_eq!(times()["PF-024"],1);
+        db.add_comment(&issue.id,"Tester","Follow up").unwrap();
+        assert!(times()["PF-024"]>1);
+        issue.status=IssueStatus::Done;
+        db.upsert_issue(&issue).unwrap();
+        assert!(!times().contains_key("PF-024"));
+    }
     #[test]
     fn desktop_detects_mcp_batch_without_replacing_criteria() {
         let path = std::env::temp_dir().join(format!("nx-{}.db", uuid::Uuid::new_v4()));

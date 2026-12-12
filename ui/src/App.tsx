@@ -147,7 +147,9 @@ export default function App() {
   // Navigation
   const [route, setRoute] = useState<SidebarRoute>('project')
   const [tab, setTab] = useState<ProjectTab>('overview')
+  const [splitRequest,requestSplit]=useState(0)
   const [gitTab, setGitTab] = useState<GitSubTab>('changes')
+  useEffect(()=>{if(gitTab!=='changes'||tab!=='git')requestSplit(0)},[gitTab,tab,snap?.active_project_id])
   const [selectedIssueId, setSelectedIssueId] = useState<string | null>(null)
   const [focusMode, setFocusMode] = useState(false)
   const [boardListMode, setBoardListMode] = useState(false)
@@ -171,6 +173,15 @@ export default function App() {
 
   // Modals
   const [cmdOpen, setCmdOpen] = useState(false)
+  useEffect(()=>{
+    if(!cmdOpen)return
+    const previous=document.activeElement as HTMLElement
+    const id=requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('#nx-palette input')?.focus())
+    return ()=>{
+      cancelAnimationFrame(id)
+      requestAnimationFrame(()=>{if(previous?.isConnected)previous.focus()})
+    }
+  },[cmdOpen])
   const [cmdQuery, setCmdQuery] = useState('')
   const [newIssueOpen, setNewIssueOpen] = useState(false)
   const [newIssueStatus, setNewIssueStatus] = useState<IssueStatus>('Todo')
@@ -1710,7 +1721,7 @@ export default function App() {
 
                 return (
                 <div className="flex flex-col gap-4">
-                  {snap.using_real_repo && <Groups key={snap.active_project_id+snap.repo_path} snap={snap} onRefresh={()=>void api.getState().then(setSnap)} onStage={(title,id)=>{
+                  {snap.using_real_repo && <Groups split={splitRequest} key={snap.active_project_id+snap.repo_path} snap={snap} onRefresh={()=>void api.getState().then(setSnap)} onStage={(title,id)=>{
                     setGitLinkedIssueId(id)
                     setCommitMsg(title)
                     void api.getState().then(setSnap)
@@ -2505,7 +2516,7 @@ export default function App() {
 
               {gitTab === 'checks' && (
                 <div className="flex flex-col gap-4">
-                  <Health key={snap.active_project_id+snap.repo_path} snap={snap}/>
+                  <Health openIssue={openIssue} key={snap.active_project_id+snap.repo_path} snap={snap}/>
                   <GlassPanel className="flex items-center gap-3 p-4">
                     <div className="w-52">
                       <GlassInput {...inputDarkProps} value={chkName} onValueChange={setChkName} placeholder="Check name" />
@@ -2917,13 +2928,13 @@ export default function App() {
       <GlassDialog open={cmdOpen} onOpenChange={setCmdOpen}>
         <GlassDialogContent className="max-w-lg">
           <GlassDialogTitle>Command Palette</GlassDialogTitle>
-          <div onKeyDown={e=>{
+          <div id="nx-palette" onKeyDown={e=>{
             if(!['ArrowUp','ArrowDown','Enter'].includes(e.key))return
             const list=Array.from(e.currentTarget.querySelectorAll<HTMLElement>('input,button:enabled'))
             const index=list.indexOf(e.target as HTMLElement)
             if(index<0)return
             if(e.key==='Enter'){
-              if(index===0){e.preventDefault();list[1]?.focus()}
+              if(index===0){e.preventDefault();const first=list[1];if(first?.tagName==='BUTTON'&&!first.hasAttribute('data-write'))first.click();else first?.focus()}
               return
             }
             e.preventDefault()
@@ -2934,7 +2945,7 @@ export default function App() {
               {...inputDarkProps}
               value={cmdQuery}
               onValueChange={setCmdQuery}
-              placeholder="Search issues or jump to view..."
+              placeholder="Search issues or plan a change…"
               start={<Search className="size-3.5 opacity-60" />}
             />
           </div>
@@ -2952,6 +2963,7 @@ export default function App() {
                 setTab('git')
                 setSelectedIssueId(null)
                 setGitTab(view)
+                if(view==='changes')requestSplit(n=>n+1)
                 setCmdOpen(false)
               }}>{title}</button>
             ))}

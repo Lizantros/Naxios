@@ -157,11 +157,12 @@ impl GitService {
                         "--untracked-files=all",
                     ],
                 )?;
+                let recent=git(dir,&["log","-6","--format=%h %s"])?;
                 let changed = status.split_terminator('\0').count();
                 let last = git(dir, &["log", "-1", "--format=%ct"])?;
                 let ahead = git(dir, &["rev-list", "--count", &format!("{target}..HEAD")])?;
                 Ok(
-                    json!({"changed":changed,"last":last,"ahead":ahead,"summary":status.split_terminator('\0').take(50).collect::<Vec<_>>()}),
+                    json!({"recent":recent.lines().collect::<Vec<_>>(),"changed":changed,"last":last,"ahead":ahead,"summary":status.split_terminator('\0').take(50).collect::<Vec<_>>()}),
                 )
             };
             match inspect() {

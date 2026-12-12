@@ -1,5 +1,16 @@
 use super::*;
 impl GitService {
+    pub fn check_revision(path: &Path) -> String {
+        let Ok(sha) = resolve(path, "HEAD") else {
+            return "unknown".into();
+        };
+        let state = match git(path, &["status", "--porcelain"]) {
+            Ok(s) if s.is_empty() => "",
+            Ok(_) => " + local edits",
+            Err(_) => " + unknown working state",
+        };
+        format!("{sha}{state}")
+    }
     pub(super) fn since_tag(path: &Path, tag: &str) -> CoreResult<Value> {
         let start = resolve(path, &format!("refs/tags/{tag}"))
             .map_err(|_| invalid("Tag not found in this repository"))?;
@@ -65,11 +76,17 @@ impl GitService {
                 "*.vue",
                 "*.cs",
                 "*.cpp",
-                ":(exclude)**/dist/**",
-                ":(exclude)**/node_modules/**",
-                ":(exclude)**/vendor/**",
-                ":(exclude)**/target/**",
-                ":(exclude)**/*.generated.*",
+                ":(glob,exclude)**/dist/**",
+                ":(glob,exclude)**/node_modules/**",
+                ":(glob,exclude)**/vendor/**",
+                ":(glob,exclude)**/target/**",
+                ":(glob,exclude)**/build/**",
+                ":(glob,exclude)**/out/**",
+                ":(glob,exclude)**/generated/**",
+                ":(glob,exclude)**/coverage/**",
+                ":(glob,exclude)**/.next/**",
+                ":(glob,exclude)**/*.min.*",
+                ":(glob,exclude)**/*.generated.*",
             ])
             .output();
         let markers = output
@@ -96,7 +113,8 @@ impl GitService {
                 }
                 rows
             });
-        Ok(json!({"head":head,"branches":branches,"markers":markers}))
+        let maintenance = maintenance::scan(path, &head).ok();
+        Ok(json!({"head":head,"branches":branches,"markers":markers,"maintenance":maintenance}))
     }
     pub(super) fn source_lines(path: &Path, rev: &str, file: &str) -> CoreResult<Value> {
         oid(rev)?;

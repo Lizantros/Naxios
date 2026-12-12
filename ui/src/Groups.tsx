@@ -1,16 +1,17 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import type { AppSnapshot } from './types'
 import { assignments, dependencies, identity } from './planner.mjs'
 
 type Block={id:number,file:string,patch:string,kind:string,binary:boolean,identity:string}
-type Plan={version:string,branch:string,blocks:Block[],staged:string|null,imports:Record<string,string[]>}
+type Plan={version:string,branch:string,blocks:Block[],incomplete:string[],staged:string|null,imports:Record<string,string[]>}
 type Review={branch:string,head:string,steps:{message:string,tree:string,patch:string}[]}
 type Isolated={review:Review,branch:string,destination:string}
 const areas=['Frontend','Backend','Documentation']
 
-export function Groups({snap,onStage,onRefresh}:{snap:AppSnapshot,onStage:(title:string,id:string)=>void,onRefresh:()=>void}){
+export function Groups({snap,onStage,onRefresh,split}:{split:number,snap:AppSnapshot,onStage:(title:string,id:string)=>void,onRefresh:()=>void}){
   const [plan,setPlan]=useState<Plan>()
+  const [retry,resume]=useState(false)
   const [review,preview]=useState<Review>()
   const [isolated,inspect]=useState<Isolated>()
   const [groups,setGroups]=useState<Record<number,string>>({})
@@ -28,7 +29,7 @@ export function Groups({snap,onStage,onRefresh}:{snap:AppSnapshot,onStage:(title
   const items=(g:string)=>plan?.blocks.filter(b=>groups[b.id]===g)||[]
   const title=(g:string)=>issues.find(i=>i.id===g)?.title
   const message=(g:string)=>messages[g]??(title(g)?g+' '+title(g):areas.includes(g)?'Update '+g.toLowerCase():'')
-  function invalidate(){preview(undefined);inspect(undefined);justify('');report('');tell('')}
+  function invalidate(){resume(false);preview(undefined);inspect(undefined);justify('');report('');tell('')}
   async function scan(byArea:boolean){
     invalidate();wait(true);setPlan(undefined)
     try{
@@ -40,12 +41,35 @@ export function Groups({snap,onStage,onRefresh}:{snap:AppSnapshot,onStage:(title
       if(next.stale)tell(next.stale+' previous assignments changed or disappeared. Review new suggestions.')
     }catch(e){report(String(e))}finally{wait(false)}
   }
+  const panel=useRef<HTMLDetailsElement>(null)
+  const requested=useRef(0)
+  useEffect(()=>{
+    if(!split||split===requested.current||busy)return
+    requested.current=split
+    panel.current.open=true
+    panel.current.scrollIntoView({block:'nearest'})
+    void scan(true)
+  },[split,busy])
   function assign(block:Block,group:string){
     invalidate()
     setGroups({...groups,[block.id]:group})
     explain({...reasons,[block.id]:'Manual assignment'})
     remember(new Map(manual).set(identity(block),group))
-    if(group&&!order.includes(group))reorder([...order,group])
+    const next=order.filter(g=>g!==groups[block.id]||items(g).length>1)
+    reorder(group&&!next.includes(group)?[...next,group]:next)
+  }
+  function resolveWarning(w){
+    const block=plan.blocks.find(b=>b.id===w.provider)
+    if(w.caller<0)return stage([block],'')
+    if(w.group)return assign(block,w.group)
+    const caller=plan.blocks.find(b=>b.id===w.caller)
+    let n=1;while(options.includes('Draft '+n))n++
+    const group=groups[block.id]||'Draft '+n
+    invalidate()
+    setGroups({...groups,[block.id]:group,[caller.id]:group})
+    remember(new Map(manual).set(identity(block),group).set(identity(caller),group))
+    explain({...reasons,[block.id]:'Dependency pair',[caller.id]:'Dependency pair'})
+    if(!order.includes(group))reorder([...order,group])
   }
   function move(index:number,delta:number){
     invalidate()
@@ -86,6 +110,7 @@ export function Groups({snap,onStage,onRefresh}:{snap:AppSnapshot,onStage:(title
   }
   async function commit(){
     if(!review)return
+    let keep=false
     wait(true);report('')
     try{
       if(isolated){
@@ -93,13 +118,13 @@ export function Groups({snap,onStage,onRefresh}:{snap:AppSnapshot,onStage:(title
         tell('Staged in '+result.destination+'. The original changes remain here.')
         inspect(undefined);return
       }
-      const result=await run<{commits:string[],backup:string}>('commit_sequence',JSON.stringify(review))
+      const result=await run<{commits:string[],backup:string}>(retry?'resume_sequence':'commit_sequence',JSON.stringify(review))
       tell('Committed locally · '+result.commits.map(id=>id.slice(0,8)).join(', ')+' · Backup '+result.backup.slice(0,8))
       remember(new Map());edit({});reorder([])
-    }catch(e){report(String(e))}finally{preview(undefined);setPlan(undefined);wait(false);onRefresh()}
+    }catch(e){keep=retry||String(e).includes('Retry available');resume(keep);report(String(e))}finally{if(!keep){resume(false);preview(undefined);setPlan(undefined)}wait(false);onRefresh()}
   }
   const options=Array.from(new Set([...order,...areas,...issues.map(i=>i.id)]))
-  return <details className="nx-workspace">
+  return <details ref={panel} className="nx-workspace">
     <summary className="cursor-pointer font-semibold">Organize changes into commits</summary>
     <p>Review local suggestions. Each block belongs to one draft. Unassigned changes stay local.</p>
     <div className="nx-tools">
@@ -122,12 +147,14 @@ export function Groups({snap,onStage,onRefresh}:{snap:AppSnapshot,onStage:(title
       <details open={!!checks.warnings.length}>
         <summary>Dependency review · {checks.warnings.length} warnings</summary>
         <p>Checks direct JS/TS, Python and Rust imports against changed definitions. Dynamic imports and indirect references need manual review.</p>
+        {!!plan.incomplete?.length&&<p>Import context unavailable for {plan.incomplete.join(', ')}. Check these files manually.</p>}
         {checks.unknown.length>0&&<p>Unknown syntax or file type · {checks.unknown.join(', ')}</p>}
         {plan.staged===null&&<p>Staged diff too large to check.</p>}
         {checks.warnings.map((w,i)=>{
-          const b=plan.blocks.find(b=>b.id===w.provider)!
+          const draft=groups[w.provider]
           return <div key={i} className="nx-tools"><code>{w.message}</code>
-            <button disabled={busy||!!review} onClick={()=>w.caller<0?stage([b],''):assign(b,w.group)}>{w.caller<0?'Stage missing block':'Include in caller draft'}</button></div>
+            <button disabled={busy||!!review} onClick={()=>resolveWarning(w)}>{w.caller<0?'Stage missing block':w.group?'Include in caller draft':'Group caller and definition'}</button>
+            {w.caller>=0&&draft&&w.group&&<button disabled={busy||!!review} onClick={()=>move(order.indexOf(draft),order.indexOf(w.group)-order.indexOf(draft))}>Move {draft} before {w.group}</button>}</div>
         })}
         {checks.warnings.length>0&&<label>Override reason <input disabled={busy||!!review} value={override} onChange={e=>justify(e.target.value)} placeholder="Why is this order safe?"/></label>}
       </details>
@@ -162,8 +189,8 @@ export function Groups({snap,onStage,onRefresh}:{snap:AppSnapshot,onStage:(title
         {isolated&&<p>Stage only this draft at {isolated.destination}. No commit will be created. Changes in the original checkout stay in place.</p>}
         {review.steps.map((step,i)=><details key={i}><summary>{i+1}. {step.message}</summary><pre className="nx-patch">{step.patch}</pre></details>)}
         {override&&<p>Dependency override · {override}</p>}
-        <div className="nx-tools"><button disabled={busy} onClick={()=>preview(undefined)}>Back to drafts</button>
-          <button className="nx-primary" disabled={busy||blocked||staged} onClick={commit}>{isolated?'Create worktree and stage draft':'Confirm '+order.length+' local commits'}</button></div>
+        <div className="nx-tools"><button disabled={busy} onClick={()=>{if(retry)setPlan(undefined);invalidate()}}>{retry?'Discard retry and keep staging':'Back to drafts'}</button>
+          <button className="nx-primary" disabled={busy||blocked||staged&&!retry} onClick={commit}>{retry?'Retry remaining reviewed commits':isolated?'Create worktree and stage draft':'Confirm '+order.length+' local commits'}</button></div>
       </div>}
       {invalid&&<p>Remove empty drafts and enter a message for every commit.</p>}
       {!review&&<button className="nx-primary" disabled={busy||staged||blocked||invalid||!order.length} onClick={prepare}>Review ordered patches</button>}

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import type { AppSnapshot,Issue } from './types'
 import { api } from './api'
-import { parseRequest,report,rank } from './insights.mjs'
+import { parseRequest,report,rank,inactiveIssues } from './insights.mjs'
 
 type Props={snap:AppSnapshot,refresh:(s:AppSnapshot)=>void}
 function git(s:AppSnapshot,action:string,a='',b=''){
@@ -14,15 +14,34 @@ function task(s:AppSnapshot,action:string,payload:unknown){
 function Output({value}:{value:string}){
   return value?<pre className="nx-patch max-h-60 overflow-auto whitespace-pre-wrap">{value}</pre>:null
 }
-export function Health({snap}:{snap:AppSnapshot}){
+export function Health({snap,openIssue}:{snap:AppSnapshot,openIssue:(issue:Issue)=>void}){
   const [scan,setScan]=useState<any>()
   const [days,setDays]=useState(90)
+  const [age,setAge]=useState(14)
+  const [zone,setZone]=useState(Intl.DateTimeFormat().resolvedOptions().timeZone)
+  const [target,setTarget]=useState('HEAD')
+  const [simulation,simulate]=useState('')
+  const storage='health.hidden.'+snap.active_project_id
+  const [hidden,hide]=useState<string[]>(()=>{try{return JSON.parse(localStorage.getItem(storage)||'[]')}catch{return []}})
+  function suppress(keys:string[]){hide(keys);localStorage.setItem(storage,JSON.stringify(keys))}
+  const key=m=>JSON.stringify([m.kind,m.file,m.name])
+  const quiet=scan?.times&&inactiveIssues(snap.issues,scan.times,age,zone,scan.time)
+  const data=scan?.maintenance
+  async function compare(b){
+    setBusy(true);simulate('')
+    try{
+      const p=await git(snap,'simulate','refs/heads/'+b.name,target)
+      const base=target==='HEAD'?scan.head:scan.branches.find(t=>'refs/heads/'+t.name===target)?.sha
+      if(p.theirs!==b.sha||p.ours!==base)throw Error('Branch changed. Scan again.')
+      simulate([b.name+' → '+target+' · '+p.kind,...p.conflicts,p.patch].join('\n'))
+    }catch(e){simulate(String(e))}finally{setBusy(false)}
+  }
   const [busy,setBusy]=useState(false)
   const [msg,setMsg]=useState('')
   const [preview,setPreview]=useState('')
   async function reload(){
-    setBusy(true);setScan(null);setMsg('');setPreview('')
-    try{setScan({...await git(snap,'health'),time:Date.now()})}
+    setBusy(true);setScan(null);setMsg('');setPreview('');simulate('');setTarget('HEAD')
+    try{setScan({...await git(snap,'health'),times:await task(snap,'issue_times',{}).catch(()=>null),time:Date.now()})}
     catch(e){setMsg('Scan unavailable. '+e)}
     finally{setBusy(false)}
   }
@@ -42,17 +61,50 @@ export function Health({snap}:{snap:AppSnapshot}){
       <small>Local branches and tracked source · {scan.head.slice(0,10)} · {new Date(scan.time).toLocaleString()}</small>
       <details><summary>TODO and FIXME · {scan.markers?scan.markers.length>500?'500+':scan.markers.length:'Unavailable'}</summary>
         <div className="nx-scroll">{scan.markers?.slice(0,500).map((m,i)=><button key={i} className="nx-row" disabled={busy} onClick={()=>show(m)}>{m.kind} · {m.file}:{m.line}</button>)}</div>
-        <Output value={preview}/>
       </details>
+      {!data?<p>Maintenance scan unavailable</p>:<>
+        <small>JS/TS, Vue, npm and Markdown · {data.files} files · {data.skipped} skipped · {data.links}{data.more?'+':''} links reviewed. {data.dynamic?'Dynamic loading detected. ':''}Verify candidates manually.</small>
+        {[['packages','Possibly unused dependencies'],['functions','Possibly unused functions'],['docs','Documentation to review']].map(([id,label])=>{
+          const visible=data[id].filter(m=>!hidden.includes(key(m)))
+          return <details key={id}><summary>{label} · {visible.length}</summary>
+            <div className="nx-scroll">{visible.map((m,n)=><div key={n} className="nx-tools my-2">
+              <button disabled={busy} onClick={()=>show(m)}>{m.file}:{m.line} · {m.kind} · {m.name}</button>
+              <button onClick={()=>suppress([...hidden,key(m)])}>Dismiss</button>
+            </div>)}</div>
+          </details>
+        })}
+        {!!hidden.length&&<button onClick={()=>suppress([])}>Restore {hidden.length} dismissed findings</button>}
+      </>}
+      <Output value={preview}/>
       <details><summary>Branches with no commits in {days} days · {stale.length}</summary>
-        <label>Minimum age<select value={days} onChange={e=>setDays(+e.target.value)}>{[7,30,60,90,180].map(n=><option key={n}>{n}</option>)}</select></label>
-        <div className="nx-scroll">{stale.map(b=><details key={b.name}><summary>{b.name} · {new Date(b.time*1000).toLocaleDateString()}</summary><code>{b.sha}</code></details>)}</div>
+        <div className="nx-tools">
+          <label>Minimum age<select value={days} onChange={e=>{setDays(+e.target.value);simulate('')}}>{[0,7,30,60,90,180].map(n=><option key={n}>{n}</option>)}</select></label>
+          <label>Merge into<select disabled={busy} value={target} onChange={e=>{setTarget(e.target.value);simulate('')}}><option>HEAD</option>{scan.branches.map(b=><option key={b.name} value={'refs/heads/'+b.name}>{b.name}</option>)}</select></label>
+        </div>
+        <div className="nx-scroll">{stale.map(b=><button className="nx-row" key={b.name} disabled={busy||target==='refs/heads/'+b.name} onClick={()=>compare(b)}>Simulate {b.name} · {b.sha.slice(0,8)} · {new Date(b.time*1000).toLocaleDateString()}</button>)}</div>
+        <Output value={simulation}/>
+      </details>
+      <details><summary>Inactive open issues · {quiet?quiet.rows.length:'Unavailable'}</summary>
+        {quiet&&<>
+          <div className="nx-tools">
+            <label>Days<select value={age} onChange={e=>setAge(+e.target.value)}>{[1,7,14,30,60,90].map(n=><option key={n}>{n}</option>)}</select></label>
+            <label>Timezone<select value={zone} onChange={e=>setZone(e.target.value)}>{[...new Set([zone,'UTC',...(Intl as any).supportedValuesOf?.('timeZone')||[]])].map(z=><option key={z}>{z}</option>)}</select></label>
+          </div>
+          <small>Since last recorded edit or comment at scan time. {quiet.missing.length} without dated activity.</small>
+          {quiet.rows.map(r=><button key={r.issue.id} className="nx-row" onClick={()=>openIssue(r.issue)}>{r.issue.id} · {r.days} days · {r.issue.title}</button>)}
+        </>}
       </details>
     </>}
     <details><summary>Saved test reports · {reports.filter(r=>r.stats).length} of {reports.length} readable</summary>
-      <small>Cargo and Node summaries from saved check output. Revision unknown.</small>
+      <small>Cargo and Node summaries from saved check output.</small>
       {!reports.length&&<p>Unavailable. Add and run a check below.</p>}
-      {reports.map(({stats:s,...c})=><details key={c.id}><summary>{c.name} · {s?(s.rate===null?'No tests executed':s.rate+'% passed')+' · '+s.pass+' passed, '+s.fail+' failed, '+s.skip+' skipped':'Summary unavailable'}</summary><Output value={c.last_output}/></details>)}
+      {reports.map(({stats:s,...c})=>{
+        const revision=c.last_output?.match(/^\[Naxios revision ([^\]]+)\]/)?.[1]
+        return <details key={c.id}><summary>{c.name} · {s?(s.rate===null?'No tests executed':s.rate+'% passed')+' · '+s.pass+' passed, '+s.fail+' failed, '+s.skip+' skipped':'Summary unavailable'}</summary>
+          <p>{revision||'Revision unknown'} {scan&&revision&&!revision.startsWith(scan.head)&&' · Different from scanned HEAD'}</p>
+          <Output value={c.last_output}/>
+        </details>
+      })}
     </details>
   </section>
 }
@@ -94,6 +146,89 @@ export function CommandPlan({snap,query,refresh}:Props&{query:string}){
   </>
 }
 
+function FocusProcesses({snap,issue,row}:{snap:AppSnapshot,issue:Issue,row:any}){
+  const [session]=useState(()=>crypto.randomUUID())
+  const [review,inspect]=useState<any>()
+  const [notes,annotate]=useState('')
+  const [approved,approve]=useState(false)
+  const [result,reportResult]=useState('')
+  useEffect(()=>{inspect(null);approve(false);annotate('')},[row?.path,row?.head,issue.agent])
+  const [jobs,setJobs]=useState<any>({})
+  const [pending,wait]=useState('')
+  const [error,fail]=useState('')
+  const [selected,choose]=useState<Record<string,string>>({})
+  const request=(op,p={})=>task(snap,'focus_'+op,{session,id:issue.id,...p})
+  useEffect(()=>{
+    let live=true
+    let timer:number
+    async function read(){
+      try{
+        const value=await request('poll')
+        if(live)setJobs(value)
+      }catch(e){if(live)fail(String(e))}
+      if(live)timer=window.setTimeout(read,1000)
+    }
+    void read()
+    return ()=>{live=false;clearTimeout(timer);void request('stop').catch(()=>{})}
+  },[])
+  async function action(slot,fn){
+    wait(slot);fail('')
+    if(slot!=='merge'){inspect(null);approve(false)}
+    try{await fn();setJobs(await request('poll'))}catch(e){fail(String(e))}finally{wait('')}
+  }
+  return <div>
+    <h3>Session commands</h3>
+    <small>Review the command and working directory. Leaving Focus stops both processes.</small>
+    {['Server','Test'].map(slot=>{
+      const presets=slot==='Server'?['npm run dev','npm start','cargo run']:['cargo test','npm test','node --test']
+      const options=[...presets.map(command=>({id:'preset',command,name:command})),...snap.pre_push_checks.filter(c=>c.enabled)]
+      const key=o=>JSON.stringify([o.id,o.command])
+      const opt=options.find(o=>key(o)===selected[slot])||options[0]
+      const job=jobs[slot]
+      const active=job?.status==='Running'
+      const output=job?.log.join('\n')||''
+      return <details key={slot} className="mt-3">
+        <summary>{slot} · {job?job.status+' · '+job.seconds+'s':'Idle'}</summary>
+        {!active&&<label>Command<select disabled={!!pending} value={key(opt)} onChange={e=>choose({...selected,[slot]:e.target.value})}>
+          {options.map(o=><option key={key(o)} value={key(o)}>{o.name}</option>)}
+        </select></label>}
+        <p><code>{active?job.command:opt.command}</code></p>
+        <p>{active?job.path:row?.path} · {(active?job.head:row?.head)?.slice(0,10)}</p>
+        {active?<button disabled={!!pending} onClick={()=>action(slot,()=>request('stop',{slot}))}>Stop {slot.toLowerCase()}</button>:
+          <button disabled={!row?.detail||!!pending} onClick={()=>action(slot,()=>request('start',{slot,command:opt.command,check:opt.id,path:row.path,head:row.head}))}>{job?'Run again':'Approve and run'}</button>}
+        {job&&!active&&<small> Last run · {job.command} · {job.path} · {job.head.slice(0,10)}</small>}
+        {/EADDRINUSE|address already in use|port .*in use/i.test(output)&&<p>Port busy. Choose another command or free the port and retry.</p>}
+        <Output value={output}/>
+      </details>
+    })}
+    {issue.agent&&row?.task===issue.id&&!row.primary&&<details className="mt-3">
+      <summary>Independent review and local merge</summary>
+      <p>Use a clean task checkout. Run a test here before requesting review.</p>
+      <button disabled={!!pending} onClick={()=>action('review',async()=>{
+        reportResult('');annotate('')
+        inspect(await request('review',{path:row.path,head:row.head}))
+      })}>Review changes against current branch</button>
+      {review&&<div className="mt-3 grid gap-2">
+        <p>{review.preview.kind} · {review.agent} → {review.preview.branch}</p>
+        <code>{review.preview.theirs} → {review.preview.ours}</code>
+        <p>{review.test?'Passed · '+review.test:'No qualifying test'} · {review.used} of {review.cap} US cents charged or reserved</p>
+        <Output value={review.preview.patch}/>
+        <textarea value={notes} className="rounded-lg border p-3" placeholder="Record review findings, including file and line" onChange={e=>{annotate(e.target.value);approve(false)}}/>
+        <label><input type="checkbox" checked={approved} onChange={e=>approve(e.target.checked)}/> I independently reviewed this revision and approve its local merge.</label>
+        <div className="nx-tools">
+          <button disabled={!!pending} onClick={()=>{inspect(null);approve(false)}}>Reject and retain checkout</button>
+          <button className="nx-primary" disabled={!!pending||!approved||!review.test||!['Fast-forward','Clean merge'].includes(review.preview.kind)} onClick={()=>action('merge',async()=>{
+            const r=await request('merge',{path:row.path,head:row.head,review,approved:review.preview.theirs,independent:approved,notes})
+            reportResult(r.result+(r.saved?'':' · Review comment unavailable'));inspect(null);approve(false)
+          })}>Merge {review.preview.theirs.slice(0,8)}</button>
+        </div>
+      </div>}
+      <p role="status">{result}</p>
+    </details>}
+    {error&&<p role="alert">{error}</p>}
+  </div>
+}
+
 export function FocusTools({snap,issue,refresh}:Props&{issue:Issue}){
   const key='naxios.focus.'+JSON.stringify([snap.active_project_id,issue.id])
   const [elapsed,setElapsed]=useState(()=>Number(localStorage.getItem(key))||0)
@@ -105,10 +240,24 @@ export function FocusTools({snap,issue,refresh}:Props&{issue:Issue}){
   const [agent,setAgent]=useState(issue.agent||'Me')
   const [seconds,limit]=useState(120)
   const [cents,budget]=useState(50)
+  const [link,setLink]=useState(()=>localStorage.getItem(key+'.link')||'')
+  const [source,setSource]=useState<any>()
+  const [funds,setFunds]=useState({cap:0,used:0})
+  const [cap,setCap]=useState(100)
   const [job,setJob]=useState<any>({status:'Idle'})
   const [msg,setMsg]=useState('')
   const [busy,setBusy]=useState(false)
   const row=rows.find(r=>r.path.replaceAll('\\','/')===folder.replaceAll('\\','/'))
+  const linked=[...new Set([...files.split('\n'),...Array.from(issue.description.matchAll(/\]\(([^)#]+)(?:#[^)]*)?\)/g),m=>m[1])].filter(f=>/^[^:\\]+\.[A-Za-z0-9]+$/.test(f)))]
+  function relink(value:string){setSource(null);setLink(value);localStorage.setItem(key+'.link',value)}
+  async function readFile(){
+    setSource(null)
+    const text=await task(snap,'read_link',{id:issue.id,path:row.path,head:row.head,file:link})
+    setSource({path:row.path,head:row.head,file:link,original:text})
+    const next=[...new Set([...files.split('\n'),link])].filter(Boolean).join('\n')
+    setFiles(next);localStorage.setItem(key+'.files',next)
+  }
+  const shown=source&&source.path===row?.path&&source.head===row?.head&&link===source.file
   const running=job.status==='Running'
   useEffect(()=>{
     if(!active)return
@@ -146,6 +295,10 @@ export function FocusTools({snap,issue,refresh}:Props&{issue:Issue}){
     async function poll(){
       try{
         const value=await task(snap,'poll',{id:issue.id})
+        if(value.status!=='Running'){
+          const current=await task(snap,'budget',{id:issue.id})
+          if(live){setFunds(current);setCap(current.cap||100)}
+        }
         if(live){
           setJob(value)
           if(value.status==='Running')timer=window.setTimeout(poll,1000)
@@ -168,6 +321,16 @@ export function FocusTools({snap,issue,refresh}:Props&{issue:Issue}){
         <button disabled={busy} onClick={()=>execute(load)}>Refresh</button>
       </div>
       <code>{folder}</code>
+      <details>
+        <summary>Linked files and docs · {linked.length}</summary>
+        <div className="nx-tools">{linked.map(file=><button key={file} onClick={()=>relink(file)}>{file}</button>)}</div>
+        <div className="nx-tools">
+          <input aria-label="Repository file" value={link} onChange={e=>relink(e.target.value)} placeholder="Relative path, e.g. docs/guide.md"/>
+          <button disabled={busy||!row?.detail||!link} onClick={()=>execute(readFile)}>Open and remember</button>
+        </div>
+        <small>If a file moved, edit the path and remove the old entry from your notes.</small>
+        {shown&&<Output value={source.original}/>}
+      </details>
       {!row?.detail?<p>Checkout unavailable. Choose another folder or refresh.</p>:<>
         <small>{row.head.slice(0,8)} · {row.detail.changed} changes · Opening keeps existing edits in place.</small>
         <div className="nx-tools">{['edit_worktree','open_worktree'].map(action=><button key={action} disabled={busy} onClick={()=>execute(async()=>setMsg(await git(snap,action,row.path)))}>{action==='edit_worktree'?'Open VS Code':'Open folder'}</button>)}
@@ -177,16 +340,10 @@ export function FocusTools({snap,issue,refresh}:Props&{issue:Issue}){
           <button disabled={busy} onClick={()=>execute(async()=>{const path=await git(snap,'provision_worktree',JSON.stringify(review));await load();select(path.replaceAll("\\","/"))})}>Create {review.branch}</button></div>}
         {row.detail.summary.map((f,i)=><button className="text-left" key={i} onClick={()=>{const next=[...new Set([...files.split('\n'),f.slice(3)])].filter(Boolean).join('\n');setFiles(next);localStorage.setItem(key+'.files',next)}}>+ {f}</button>)}
       </>}
-      <details><summary>Recent commits · {snap.repo_status.branch}</summary>
-        {snap.recent_commits.slice(0,6).map(c=><p key={c.hash}>{c.hash.slice(0,8)} · {c.summary}</p>)}
-      </details>
-      <details><summary>Run a configured check in the primary checkout</summary><code>{snap.repo_path}</code>
-        {snap.pre_push_checks.map(c=><details key={c.id}><summary>{c.name} · {c.last_status}</summary>
-          <pre className="whitespace-pre-wrap">{c.command}</pre>
-          <button disabled={busy||!c.enabled||!row?.primary} onClick={()=>execute(async()=>refresh(await api.runCheck(c.id)))}>Run in primary checkout</button>
-          <Output value={c.last_output}/>
-        </details>)}
-      </details>
+      <FocusProcesses snap={snap} issue={issue} row={row}/>
+      {row?.detail&&<details><summary>Recent commits · {row.branch||row.head.slice(0,8)}</summary>
+        {row.detail.recent?.map(c=><p key={c}>{c}</p>)}
+      </details>}
     </>}
     <h3>Task handoff</h3>
     <div className="nx-tools">
@@ -198,13 +355,32 @@ export function FocusTools({snap,issue,refresh}:Props&{issue:Issue}){
       <p>Send this issue’s ID, title, description and criteria to Claude Code for a planning review. Tools disabled. Requires an isolated checkout for {issue.id}. Charges may apply.</p>
       <div className="nx-tools">
         <label>Seconds <input type="number" min="5" max="900" value={seconds} onChange={e=>limit(+e.target.value)}/></label>
+        <p>Issue budget · {funds.used} of {funds.cap} US cents charged or reserved. Unreported costs retain the reservation.</p>
+        <label>Issue cap (US cents) <input type="number" min="0" max="10000" value={cap} onChange={e=>setCap(+e.target.value)}/></label>
+        <button disabled={busy||running} onClick={()=>execute(async()=>setFunds(await task(snap,'set_budget',{id:issue.id,cap})))}>Save cap</button>
         <label>CLI budget per run (US cents) <input type="number" min="1" max="500" value={cents} onChange={e=>budget(+e.target.value)}/></label>
-        <button disabled={busy||running||!row?.detail||row.primary||row.task!==issue.id} onClick={()=>execute(async()=>setJob(await task(snap,'review',{id:issue.id,issue,path:row.path,head:row.head,seconds,cents})))}>Send brief and start</button>
+        <button disabled={busy||running||cents>funds.cap-funds.used||!row?.detail||row.primary||row.task!==issue.id} onClick={()=>execute(async()=>setJob(await task(snap,'review',{id:issue.id,issue,path:row.path,head:row.head,seconds,cents})))}>Send brief and start</button>
+        {shown&&<details className="min-w-0">
+          <summary>Request a single edit · {source.file}</summary>
+          <p>Send this file, title, description and criteria to Claude Code. Check for private content before sending. Only a proposal comes back. You approve writing it separately.</p>
+          <Output value={source.original}/>
+          <button disabled={busy||running||cents>funds.cap-funds.used||row.primary||row.task!==issue.id||!!row.detail?.changed}
+            onClick={()=>execute(async()=>setJob(await task(snap,'review',{id:issue.id,issue,...source,seconds,cents})))}>Send this file for a proposed edit</button>
+        </details>}
       </div>
     </details>}
     {job.status!=='Idle'&&<div>{job.status} · {job.seconds}s {job.cost!=null&&' · $'+job.cost}
       {running&&<button onClick={()=>execute(async()=>{await task(snap,'stop',{id:issue.id})})}>Stop review</button>}
       <Output value={job.output}/>
+      {job.edit&&<div>
+        <p>{job.path} · {job.head.slice(0,8)} · {job.edit.file}</p>
+        <strong>Replace</strong><Output value={job.edit.before}/>
+        <strong>With</strong><Output value={job.edit.after||'(delete selection)'}/>
+        <button disabled={busy||job.applied||job.path!==row?.path||job.head!==row?.head} onClick={()=>execute(async()=>{
+          await task(snap,'apply_edit',{id:issue.id,edit:job.edit,path:job.path,head:job.head})
+          setJob({...job,applied:true});setSource(null);await load()
+        })}>{job.applied?'Applied locally':'Apply this replacement to '+job.edit.file}</button>
+      </div>}
     </div>}
     <p role="status">{busy?'Working…':msg}</p>
   </section>

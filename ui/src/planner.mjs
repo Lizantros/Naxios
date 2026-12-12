@@ -95,7 +95,10 @@ function symbols(b){
     const m=language==='js'?text.match(/^\s*import\s+(?:type\s+)?\{([^}]+)\}\s+from\s+['"]([.][^'"]+)['"]/):
       language==='py'?text.match(/^from\s+([.\w]+)\s+import\s+([\w, ]+)/):
       text.match(/^\s*(?:pub\s+)?use\s+(crate::[\w:]+)::(?:\{([^}]+)\}|(\w+(?:\s+as\s+\w+)?))\s*;/)
-    if(!m)return false
+    if(!m){
+      if(context&&/^\s*(?:import|from|use|pub use)\b/.test(text))unknown=true
+      return false
+    }
     const target=linked(b.file,language==='js'?m[2]:m[1])
     if(!target){unknown=true;return true}
     for(const item of (language==='js'?m[1]:m[2]||m[3]).split(',')){
@@ -110,6 +113,7 @@ function symbols(b){
     const def=language==='js'?text.match(/^\s*export\s+(?:async\s+)?(?:function|const|let|class|interface|type|enum)\s+([\w$]+)/):
       language==='py'?text.match(/^(?:async\s+)?(?:def|class)\s+(\w+)/):
       text.match(/^\s*pub(?:\(crate\))?\s+(?:async\s+)?(?:fn|struct|enum|type|trait|const)\s+(\w+)/)
+    if(/\b(?:import|require)\s*\(|\bimportlib\.|\b__import__\s*\(/.test(text))unknown=true
     if(def)defs.push({b,name:def[1],line})
     else if(!addImport(text,line,false)&&/^\s*(import|export|from|use|pub)\b/.test(text))unknown=true
   }
@@ -132,7 +136,7 @@ export function dependencies(blocks,groups,order,staged='',context={}){
     const def=candidates[0]
     if(!def)continue
     if(consumer.b.id>=0&&def.b.id>=0&&groups[consumer.b.id]!==groups[def.b.id])dependent.add(groups[consumer.b.id])
-    const key=[consumer.b.id,def.b.id,consumer.name].join(':')
+    const key=[consumer.b.id,def.b.id,consumer.name,consumer.b.file].join(':')
     if(position(def.b)<=position(consumer.b)||seen.has(key))continue
     seen.add(key)
     warnings.push({caller:consumer.b.id,provider:def.b.id,group:groups[consumer.b.id],message:consumer.b.file+':'+consumer.line+' imports '+consumer.name+' before '+def.b.file+':'+def.line})
