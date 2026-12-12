@@ -87,6 +87,36 @@ fn definitions() -> Vec<(&'static str, Capability, Value)> {
         "Switch to or create a local branch from a clean checkout with the expected HEAD SHA",
         json!({"branch":{"type":"string"},"head":{"type":"string"},"create":{"type":"boolean"}}),
     );
+    define(
+        "git_plan_groups",
+        ReadProjectContext,
+        "List changed blocks. Enable include_new only after reviewing untracked paths for secrets.",
+        json!({"include_new":{"type":"boolean"}}),
+    );
+    define(
+        "git_sequence_preview",
+        ReadProjectContext,
+        "Preview ordered commits from the plan version and disjoint block IDs without staging",
+        json!({"version":{"type":"string"},"drafts":{"type":"array","items":{"type":"object","properties":{"ids":{"type":"array","items":{"type":"integer"}},"message":{"type":"string"}},"required":["ids","message"]}}}),
+    );
+    define(
+        "git_commit_sequence",
+        CommitChanges,
+        "Commit exactly the reviewed local sequence. Stops at the first failure. Never pushes.",
+        json!({"review":{"type":"object"}}),
+    );
+    define(
+        "git_draft_preview",
+        ReadProjectContext,
+        "Preview one isolated branch, path and patch from a change plan",
+        json!({"version":{"type":"string"},"draft":{"type":"object","required":["label","message","ids"],"properties":{"label":{"type":"string"},"message":{"type":"string"},"ids":{"type":"array","items":{"type":"integer"}}}}}),
+    );
+    define(
+        "git_prepare_draft",
+        CreateBranches,
+        "Create the reviewed worktree and stage the approved draft without committing",
+        json!({"review":{"type":"object"}}),
+    );
     tools
 }
 
@@ -130,7 +160,17 @@ impl McpServer {
                     .ok_or_else(bad)?,
             );
             let review = &args["review"];
-            if name == "git_file_review" {
+            if name == "git_draft_preview" {
+                GitService::draft_checkout_preview(path, required("version")?, &args["draft"])?
+            } else if name == "git_prepare_draft" {
+                GitService::prepare_draft(path, review)?
+            } else if name == "git_plan_groups" {
+                GitService::group_plan(path, args["include_new"].as_bool().ok_or_else(bad)?)?
+            } else if name == "git_sequence_preview" {
+                GitService::sequence_preview(path, required("version")?, &args["drafts"])?
+            } else if name == "git_commit_sequence" {
+                GitService::commit_sequence(path, review)?
+            } else if name == "git_file_review" {
                 GitService::file_review(path, args["path"].as_str().ok_or_else(bad)?)?
             } else {
                 json!(match name {

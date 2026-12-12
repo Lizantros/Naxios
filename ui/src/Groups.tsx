@@ -1,89 +1,172 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import type { AppSnapshot, Issue } from './types'
+import type { AppSnapshot } from './types'
+import { assignments, dependencies, identity } from './planner.mjs'
 
-type Block = { id:number, file:string, patch:string }
-type Plan = {version:string,blocks:Block[]}
-const words=(s:string)=>new Set(s.replace(/([a-z])([A-Z])/g,'$1 $2').toLowerCase().split(/[^\p{L}\d]+/u)
-  .filter(w=>w.length>=3&&!['add','fix','the','and','for','new','when','with','from','this','return','const','let','var','function','class','src','use','git','file','test','user','into','true','false'].includes(w)))
-function match(block:Block,issues:Issue[]){
-  const changed=block.patch.split('\n').filter(line=>/^[+-][^+-]/.test(line)).join('\n')
-  const text=block.file+' '+changed
-  const tokens=words(text)
-  const ranked=issues.map(issue=>{
-    const direct=text.toUpperCase().split(/[^A-Z0-9-]/).includes(issue.id.toUpperCase())
-    const hits=[...words(issue.title+' '+issue.labels.join(' '))].filter(w=>tokens.has(w))
-    return {id:issue.id,score:direct?100:hits.length,reason:direct?'Issue ID in change':hits.join(', ')}
-  }).sort((a,b)=>b.score-a.score)
-  const first=ranked[0]
-  if(!first||first.score<2||first.score===ranked[1]?.score)return {id:'',reason:'No clear match'}
-  return first
-}
-function area(file:string){
-  if(/^(ui|frontend|client|web)\/|\.(tsx|css|vue|jsx)$/.test(file))return 'Frontend'
-  if(/^(crates|backend|server|api)\/|\.rs$/.test(file))return 'Backend'
-  if(/^(docs)\/|\.md$/.test(file))return 'Documentation'
-  return ''
-}
-export function Groups({snap,onStage}:{snap:AppSnapshot,onStage:(title:string,id:string)=>void}){
+type Block={id:number,file:string,patch:string,kind:string,binary:boolean,identity:string}
+type Plan={version:string,branch:string,blocks:Block[],staged:string|null}
+type Review={branch:string,head:string,steps:{message:string,tree:string,patch:string}[]}
+type Isolated={review:Review,branch:string,destination:string}
+const areas=['Frontend','Backend','Documentation']
+
+export function Groups({snap,onStage,onRefresh}:{snap:AppSnapshot,onStage:(title:string,id:string)=>void,onRefresh:()=>void}){
   const [plan,setPlan]=useState<Plan>()
+  const [review,preview]=useState<Review>()
+  const [isolated,inspect]=useState<Isolated>()
   const [groups,setGroups]=useState<Record<number,string>>({})
-  const [reasons,setReasons]=useState<Record<number,string>>({})
-  const [busy,setBusy]=useState(false)
+  const [reasons,explain]=useState<Record<number,string>>({})
+  const [manual,remember]=useState(new Map<string,string>())
+  const [order,reorder]=useState<string[]>([])
+  const [messages,edit]=useState<Record<string,string>>({})
+  const [include,toggle]=useState(false)
+  const [override,justify]=useState('')
+  const [busy,wait]=useState(false)
   const [error,report]=useState('')
-  const issues=snap.issues.filter(i=>i.status!=='Done')
+  const [notice,tell]=useState('')
+  const issues=snap.issues.filter(i=>i.status!=='Done'&&i.project_id===snap.active_project_id)
   const run=<T,>(action:string,a='',b='')=>invoke<T>('git_workspace',{projectId:snap.active_project_id,repoPath:snap.repo_path,action,a,b})
+  const items=(g:string)=>plan?.blocks.filter(b=>groups[b.id]===g)||[]
+  const title=(g:string)=>issues.find(i=>i.id===g)?.title
+  const message=(g:string)=>messages[g]??(title(g)?g+' '+title(g):areas.includes(g)?'Update '+g.toLowerCase():'')
+  function invalidate(){preview(undefined);inspect(undefined);justify('');report('');tell('')}
   async function scan(byArea:boolean){
-    setBusy(true);report('');setPlan(undefined)
+    invalidate();wait(true);setPlan(undefined)
     try{
-      const result=await run<Plan>('groups')
-      const next:Record<number,string>={},why:Record<number,string>={}
-      for(const block of result.blocks){
-        const result=byArea?{id:area(block.file),reason:'Path and extension'}:match(block,issues)
-        next[block.id]=result.id
-        why[block.id]=result.reason
-      }
-      setGroups(next);setReasons(why);setPlan(result)
-    }catch(e){report(String(e))}finally{setBusy(false)}
+      const result=await run<Plan>('groups',include?'include':'')
+      const next=assignments(result.blocks,issues,byArea,manual)
+      setGroups(next.groups);explain(next.reasons);remember(next.kept);setPlan(result)
+      const active=[...new Set<string>(Object.values(next.groups))].filter(Boolean)
+      reorder([...order.filter(g=>active.includes(g)),...active.filter(g=>!order.includes(g))])
+      if(next.stale)tell(next.stale+' previous assignments changed or disappeared. Review new suggestions.')
+    }catch(e){report(String(e))}finally{wait(false)}
   }
-  async function stage(group:string,blocks:Block[]){
+  function assign(block:Block,group:string){
+    invalidate()
+    setGroups({...groups,[block.id]:group})
+    explain({...reasons,[block.id]:'Manual assignment'})
+    remember(new Map(manual).set(identity(block),group))
+    if(group&&!order.includes(group))reorder([...order,group])
+  }
+  function move(index:number,delta:number){
+    invalidate()
+    const next=order.slice()
+    next.splice(index+delta,0,...next.splice(index,1))
+    reorder(next)
+  }
+  const staged=!!plan?.staged||plan?.staged===null||snap.repo_status.files.some(f=>f.staged)
+  const checks=useMemo(()=>dependencies(plan?.blocks||[],groups,order,plan?.staged),[plan,groups,order])
+  const blocked=checks.warnings.length>0&&!override.trim()
+  const invalid=order.some(g=>!items(g).length||!message(g).trim())
+  async function stage(blocks:Block[],group:string){
     if(!plan)return
-    setBusy(true);report('')
+    wait(true);report('')
     try{
       await run('stage_group',plan.version,JSON.stringify(blocks.map(b=>b.id)))
-      const issue=issues.find(i=>i.id===group)
-      onStage(issue?issue.id+' '+issue.title:'Update '+group.toLowerCase(),issue?.id||'')
-      setPlan(undefined)
-    }catch(e){report(String(e))}finally{setBusy(false)}
+      if(group)onStage(message(group),title(group)?group:'')
+      else onRefresh()
+      setPlan(undefined);invalidate();tell('Staged '+blocks.length+' blocks. Rescan to review the remaining work.')
+    }catch(e){report(String(e))}finally{wait(false)}
   }
-  const staged=snap.repo_status.files.some(f=>f.staged)
+  async function isolate(group:string){
+    if(!plan)return
+    wait(true);report('')
+    try{
+      const draft={label:group.replace(/[^a-z0-9-]/gi,'-'),message:message(group),ids:items(group).map(b=>b.id)}
+      const result=await run<Isolated>('draft_preview',plan.version,JSON.stringify(draft))
+      inspect(result);preview(result.review)
+    }catch(e){report(String(e))}finally{wait(false)}
+  }
+  async function prepare(){
+    if(!plan)return
+    wait(true);report('')
+    try{
+      const drafts=order.map(g=>({message:message(g),ids:items(g).map(b=>b.id)}))
+      inspect(undefined);preview(await run<Review>('sequence_preview',plan.version,JSON.stringify(drafts)))
+    }catch(e){report(String(e))}finally{wait(false)}
+  }
+  async function commit(){
+    if(!review)return
+    wait(true);report('')
+    try{
+      if(isolated){
+        const result=await run<Isolated>('prepare_draft',JSON.stringify(isolated))
+        tell('Staged in '+result.destination+'. The original changes remain here.')
+        inspect(undefined);return
+      }
+      const result=await run<{commits:string[],backup:string}>('commit_sequence',JSON.stringify(review))
+      tell('Committed locally · '+result.commits.map(id=>id.slice(0,8)).join(', ')+' · Backup '+result.backup.slice(0,8))
+      remember(new Map());edit({});reorder([])
+    }catch(e){report(String(e))}finally{preview(undefined);setPlan(undefined);wait(false);onRefresh()}
+  }
+  const options=Array.from(new Set([...order,...areas,...issues.map(i=>i.id)]))
   return <details className="nx-workspace">
     <summary className="cursor-pointer font-semibold">Organize changes into commits</summary>
-    <p className="my-3">Review unstaged changes to tracked files. Suggestions use local keywords or paths. New files stay in Changes. Rescanning replaces manual assignments.</p>
-    <div className="nx-tools"><button disabled={busy} onClick={()=>scan(false)}>Match to issues</button><button disabled={busy} onClick={()=>scan(true)}>Split by area</button></div>
-    {busy&&<p role="status">Working…</p>}
+    <p>Review local suggestions. Each block belongs to one draft. Unassigned changes stay local.</p>
+    <div className="nx-tools">
+      <button disabled={busy} onClick={()=>scan(false)}>Match to issues</button>
+      <button disabled={busy} onClick={()=>scan(true)}>Split by area</button>
+      <label><input type="checkbox" disabled={busy} checked={include} onChange={e=>{toggle(e.target.checked);setPlan(undefined);invalidate()}}/> Include new files</label>
+    </div>
+    {include&&<p>Check new files for secrets first. Scanning stores non-ignored content in the local Git object database.</p>}
+    <div role="status">{busy?'Working…':notice}</div>
     {error&&<p role="alert">{error}</p>}
-    {plan&&!plan.blocks.length&&<p>No unstaged tracked changes.</p>}
-    {plan&&staged&&<p>Commit or unstage the current selection before staging a new group.</p>}
-    {plan&&[...new Set(Object.values(groups))].map(group=>{
-      const blocks=plan.blocks.filter(b=>groups[b.id]===group)
-      const issue=issues.find(i=>i.id===group)
-      const files=new Set(blocks.map(b=>b.file)).size
-      return <section key={group} className="my-4">
-        <div className="nx-tools"><strong>{group||'Unassigned'} {issue?.title}</strong>
-          <span>{files} {files===1?'file':'files'} · {blocks.length} {blocks.length===1?'block':'blocks'}</span>
-          {group&&<button disabled={busy||staged} onClick={()=>stage(group,blocks)}>Stage this group</button>}</div>
-        {blocks.map(b=><details key={b.id} className="my-2">
-          <summary className="cursor-pointer"><code>{b.file}</code> · {b.patch.split('\n')[0].slice(0,80)}</summary>
-          <div className="nx-tools my-2"><span>{reasons[b.id]}</span>
-            <select aria-label={'Assign block '+(b.id+1)} value={group} disabled={busy} onChange={e=>{setGroups({...groups,[b.id]:e.target.value});setReasons({...reasons,[b.id]:'Manual assignment'})}}>
-              <option value="">Unassigned</option>
-              {['Frontend','Backend','Documentation'].map(a=><option key={a}>{a}</option>)}
-              {issues.map(i=><option key={i.id} value={i.id}>{i.id} · {i.title}</option>)}
-            </select></div>
-          <pre className="nx-patch">{b.patch}</pre>
-        </details>)}
-      </section>
-    })}
+    {plan&&!plan.blocks.length&&<p>No matching unstaged changes.</p>}
+    {plan&&!!plan.blocks.length&&<>
+      <div className="nx-tools"><strong>{plan.branch}</strong><span>{plan.blocks.length} blocks · {items('').length} unassigned</span>
+        <button disabled={busy||!!review} onClick={()=>{
+          invalidate();let n=1;while(options.includes('Draft '+n))n++
+          reorder([...order,'Draft '+n])
+        }}>New draft</button>
+      </div>
+      {staged&&<p>Commit or unstage the current selection before starting a sequence.</p>}
+      <details open={!!checks.warnings.length}>
+        <summary>Dependency review · {checks.warnings.length} warnings</summary>
+        <p>Checks newly added relative named JS/TS imports against changed exports. Other dependencies are unverified.</p>
+        {checks.unknown.length>0&&<p>Unknown syntax or file type · {checks.unknown.join(', ')}</p>}
+        {plan.staged===null&&<p>Staged diff too large to check.</p>}
+        {checks.warnings.map((w,i)=>{
+          const b=plan.blocks.find(b=>b.id===w.provider)!
+          return <div key={i} className="nx-tools"><code>{w.message}</code>
+            <button disabled={busy||!!review} onClick={()=>w.caller<0?stage([b],''):assign(b,w.group)}>{w.caller<0?'Stage missing block':'Include in caller draft'}</button></div>
+        })}
+        {checks.warnings.length>0&&<label>Override reason <input disabled={busy||!!review} value={override} onChange={e=>justify(e.target.value)} placeholder="Why is this order safe?"/></label>}
+      </details>
+      {!review?[...order,...(items('').length?['']:[])].map((group,index)=>{
+        const blocks=items(group)
+        const files=new Set(blocks.map(b=>b.file)).size
+        return <section key={group} className="nx-review">
+          <div className="nx-tools"><strong>{group?(index+1)+'. '+group:'Unassigned'}</strong>
+            <span>{files} files · {blocks.length} blocks</span>
+            {group&&<>
+              <button disabled={busy||!index} onClick={()=>move(index,-1)}>Earlier</button>
+              <button disabled={busy||index===order.length-1} onClick={()=>move(index,1)}>Later</button>
+              {!!blocks.length&&checks.dependent.has(group)&&<span>Depends on another draft. Include it or use the ordered sequence.</span>}
+              {!!blocks.length&&<button disabled={busy||staged||blocked||checks.dependent.has(group)||!message(group).trim()} onClick={()=>isolate(group)}>Preview separate branch</button>}
+              {!blocks.length?<button disabled={busy} onClick={()=>{invalidate();reorder(order.filter(g=>g!==group))}}>Remove empty draft</button>:
+                <button disabled={busy||staged||blocked||checks.dependent.has(group)||!message(group).trim()} onClick={()=>stage(blocks,group)}>Stage this group</button>}
+            </>}
+          </div>
+          {group&&<div className="nx-tools"><input aria-label={'Message for '+group} disabled={busy} value={message(group)} placeholder="Commit message" onChange={e=>{invalidate();edit({...messages,[group]:e.target.value})}}/></div>}
+          {blocks.map(b=><details key={b.id}>
+            <summary><code>{b.file}</code> · {b.kind} · {b.patch.split('\n')[0].slice(0,75)}</summary>
+            <div className="nx-tools"><span>{reasons[b.id]}</span>
+              <select aria-label={'Assign block '+(b.id+1)} value={group} disabled={busy} onChange={e=>assign(b,e.target.value)}>
+                <option value="">Unassigned</option>
+                {options.map(o=><option key={o} value={o}>{o} {title(o)}</option>)}
+              </select></div>
+            <pre className="nx-patch">{b.patch}</pre>
+          </details>)}
+        </section>
+      }):<div className="nx-review">
+        <h3>{isolated?'New branch '+isolated.branch:'Commit on '+review.branch} · {review.head.slice(0,8)}</h3>
+        {isolated&&<p>Stage only this draft at {isolated.destination}. No commit will be created. Changes in the original checkout stay in place.</p>}
+        {review.steps.map((step,i)=><details key={i}><summary>{i+1}. {step.message}</summary><pre className="nx-patch">{step.patch}</pre></details>)}
+        {override&&<p>Dependency override · {override}</p>}
+        <div className="nx-tools"><button disabled={busy} onClick={()=>preview(undefined)}>Back to drafts</button>
+          <button className="nx-primary" disabled={busy||blocked||staged} onClick={commit}>{isolated?'Create worktree and stage draft':'Confirm '+order.length+' local commits'}</button></div>
+      </div>}
+      {invalid&&<p>Remove empty drafts and enter a message for every commit.</p>}
+      {!review&&<button className="nx-primary" disabled={busy||staged||blocked||invalid||!order.length} onClick={prepare}>Review ordered patches</button>}
+    </>}
   </details>
 }

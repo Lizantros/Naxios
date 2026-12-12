@@ -1234,7 +1234,23 @@ async fn git_workspace(
     };
     tauri::async_runtime::spawn_blocking(move || {
         match action.as_str() {
-            "groups" => GitService::group_preview(&repo),
+            "groups" => GitService::group_plan(&repo,a=="include"),
+            "draft_preview" => {
+                let draft = serde_json::from_str(&b).map_err(|e|e.to_string())?;
+                GitService::draft_checkout_preview(&repo,&a,&draft)
+            }
+            "prepare_draft" => {
+                let review = serde_json::from_str(&a).map_err(|e|e.to_string())?;
+                GitService::prepare_draft(&repo,&review)
+            }
+            "sequence_preview" => {
+                let drafts = serde_json::from_str(&b).map_err(|e|e.to_string())?;
+                GitService::sequence_preview(&repo,&a,&drafts)
+            }
+            "commit_sequence" => {
+                let review = serde_json::from_str(&a).map_err(|e|e.to_string())?;
+                GitService::commit_sequence(&repo,&review)
+            }
             "abort_reviewed" => {
                 let review = serde_json::from_str(&a).map_err(|e|e.to_string())?;
                 GitService::abort_reviewed(&repo,&review).map(serde_json::Value::String)
