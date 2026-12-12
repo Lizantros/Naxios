@@ -1293,6 +1293,23 @@ async fn git_workspace(
             }
             "unarchive" => GitService::unarchive_point(&repo,&a).map(serde_json::Value::String),
             "recover" => GitService::recover(&repo, &a).map(serde_json::Value::String),
+            "provision_worktree" => {
+                let review=serde_json::from_str(&a).map_err(|e|e.to_string())?;
+                GitService::provision_worktree(&repo,&review).map(serde_json::Value::String)
+            }
+            "retire_worktree" => {
+                let review=serde_json::from_str(&a).map_err(|e|e.to_string())?;
+                GitService::retire_worktree(&repo,&review).map(serde_json::Value::String)
+            }
+            "open_worktree" => {
+                let rows=GitService::inspect(&repo,"worktree_inventory","","").map_err(|e|e.to_string())?;
+                if !rows.as_array().unwrap().iter().any(|row|row["path"]==a&&row["missing"]==false&&row["detail"].is_object()){
+                    return Err("Worktree missing. Refresh the list.".to_owned())
+                }
+                let opener=if cfg!(windows){"explorer.exe"}else if cfg!(target_os="macos"){"open"}else{"xdg-open"};
+                std::process::Command::new(opener).arg(PathBuf::from(&a)).spawn().map_err(|e|e.to_string())?;
+                Ok(serde_json::Value::String(format!("Opened {a}")))
+            }
             "isolate" => GitService::isolated_checkout(&repo, &a, &b)
                 .map(serde_json::Value::String),
             _ => GitService::inspect(&repo, &action, &a, &b),

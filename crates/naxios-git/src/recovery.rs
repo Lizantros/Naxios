@@ -1,6 +1,7 @@
 mod activity;
 mod catalog;
 mod undo;
+mod worktrees;
 use super::{no_window, CoreError, CoreResult, GitService};
 use serde_json::{json, Value};
 use std::{path::Path, process::Command};
@@ -529,6 +530,9 @@ impl GitService {
                 ))))
             }
             "worktrees" => Ok(json!(git(path, &["worktree", "list", "--porcelain"])?)),
+            "worktree_preview" => Self::worktree_preview(path, a, b),
+            "worktree_inventory" => Self::worktree_inventory(path),
+            "worktree_overlaps" => Self::overlaps(path),
             "history" => {
                 let count = a.parse::<usize>().unwrap_or(100).clamp(1, 2000);
                 let rows = git(
@@ -1001,6 +1005,61 @@ mod tests {
         assert!(git(&p, &["diff"]).unwrap().contains("+two"));
     }
 
+    #[test]
+    fn parallel_worktrees_show_only_shared_ranges_and_preserve_locked_state() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        fs::write(p.join("file"), "first\nsecond\nthird\n").unwrap();
+        git(&p, &["commit", "-am", "three lines"]).unwrap();
+        let base = resolve(&p, "HEAD").unwrap();
+        let plan = GitService::worktree_preview(&p, &base, "NX-201").unwrap();
+        let a = PathBuf::from(GitService::provision_worktree(&p, &plan).unwrap());
+        assert!(GitService::provision_worktree(&p, &plan).is_err());
+        let b = PathBuf::from(GitService::isolated_checkout(&p, &base, "NX-202").unwrap());
+        fs::write(a.join("file"), "A\nsecond\nthird\n").unwrap();
+        fs::write(b.join("file"), "B\nsecond\nthird\n").unwrap();
+        let pairs = GitService::overlaps(&p).unwrap();
+        assert_eq!(pairs.as_array().unwrap().len(), 1);
+        assert_eq!(pairs[0]["ranges"], json!([[1, 1]]));
+        fs::write(b.join("file"), "first\nsecond\nB\n").unwrap();
+        assert_eq!(GitService::overlaps(&p).unwrap(), json!([]));
+        git(&p, &["worktree", "lock", a.to_str().unwrap()]).unwrap();
+        let rows = GitService::worktree_inventory(&p).unwrap();
+        assert!(rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["task"] == "NX-201" && r["locked"] == true && r["detail"]["changed"] == 1));
+        assert!(git(&p, &["status", "--porcelain"]).unwrap().is_empty());
+    }
+    #[test]
+    fn retire_only_clean_integrated_task_worktrees() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        let base = resolve(&p, "HEAD").unwrap();
+        let a = PathBuf::from(GitService::isolated_checkout(&p, &base, "NX-204").unwrap());
+        let rows = || GitService::worktree_inventory(&p).unwrap();
+        let initial = rows();
+        assert!(GitService::retire_worktree(&p, &initial[0]).is_err());
+        fs::write(a.join("private"), "ignored").unwrap();
+        assert!(GitService::retire_worktree(&p, &initial[1]).is_err());
+        fs::remove_file(a.join("private")).unwrap();
+        fs::write(a.join("file"), "editing").unwrap();
+        assert!(GitService::retire_worktree(&p, &initial[1]).is_err());
+        git(&a, &["commit", "-am", "local"]).unwrap();
+        assert!(GitService::retire_worktree(&p, &rows()[1]).is_err());
+        let name = initial[1]["branch"].as_str().unwrap();
+        git(&p, &["merge", "--ff-only", name]).unwrap();
+        git(&p, &["worktree", "lock", a.to_str().unwrap()]).unwrap();
+        assert!(GitService::retire_worktree(&p, &rows()[1]).is_err());
+        git(&p, &["worktree", "unlock", a.to_str().unwrap()]).unwrap();
+        GitService::retire_worktree(&p, &rows()[1]).unwrap();
+        assert!(!a.exists());
+        assert_eq!(
+            resolve(&p, "HEAD").unwrap(),
+            resolve(&p, &format!("refs/heads/{name}")).unwrap()
+        );
+    }
     #[test]
     fn twelve_files_prepare_only_the_approved_issue() {
         let f = Fixture::new();

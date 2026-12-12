@@ -150,16 +150,16 @@ function Recovery({run,snap}:{run:Run,snap:AppSnapshot}){
   const validAge=Number.isInteger(Number(days))&&Number(days)>=1&&Number(days)<=36500
   const size=(bytes:number)=>bytes<1024?bytes+' B':bytes<1048576?Math.ceil(bytes/1024)+' KB':(bytes/1048576).toFixed(1)+' MB'
   function focus(hash:string){select(hash);pick('');review('');ask(false);preview([])}
-  const worktrees=useRead<string>(run,'worktrees',String(version))
   const [task,assign]=useState('')
   const history=useRead<string[][]>(run,'history','100')
   const [base,choose]=useState('')
+  const provision=useRead<{branch:string,destination:string,base:string}>(run,task&&base?'worktree_preview':'',base,task)
   async function act(op:string,a:string,b=''){
     busy(true);report('');ask(false);review('');preview([])
     try{
       const value=await run<string>(op,a,b)
       if(op==='checkpoint'){showArchive(false);focus(value);toggle(false);report('Saved '+short(value))}
-      else if(op==='isolate'||op==='recover')report('Created worktree at '+value)
+      else if(op==='provision_worktree'||op==='recover'){report('Created worktree at '+value);assign('');choose('')}
       else {report(value);if(op==='unarchive')showArchive(false)}
     }catch(e){report(String(e)+(op==='recover'?' Choose another checkpoint to retry.':''));toggle(false)}finally{busy(false);refresh(n=>n+1)}
   }
@@ -214,8 +214,49 @@ function Recovery({run,snap}:{run:Run,snap:AppSnapshot}){
     <div className="nx-tools">
       <select aria-label="Issue" value={task} onChange={e=>assign(e.target.value)}><option value="">Choose issue</option>{snap.issues.filter(i=>i.status!=='Done').map(i=><option key={i.id} value={i.id}>{i.id} · {i.title}</option>)}</select>
       <select aria-label="Starting commit" value={base} onChange={e=>choose(e.target.value)}><option value="">Starting commit</option>{history.value?.map(r=><option key={r[0]} value={r[0]}>{short(r[0])} · {r[5]}</option>)}</select>
-      <button disabled={pending||!task||!base} onClick={()=>act('isolate',base,task)}>Create worktree</button>
-    </div><pre className="nx-patch">{worktrees.error||history.error||worktrees.value}</pre>
+    </div>
+    {history.error||provision.error}
+    {provision.value&&<div className="nx-review">
+      <strong>{task} · {provision.value.branch}</strong>
+      <code>{provision.value.base}</code><code>{provision.value.destination}</code>
+      <button disabled={pending} onClick={()=>act('provision_worktree',JSON.stringify(provision.value))}>Create worktree</button>
+    </div>}
+    <TreeList key={version} run={run} pending={pending} act={act}/>
+  </>
+}
+type Worktree={path:string,head:string,branch:string,task?:string,missing:boolean,primary:boolean,locked:boolean,error?:string,detail?:{changed:number,ahead:string,last:string,summary:string[]}}
+type Overlap={left:string,right:string,file:string,base:string,ranges:number[][],opaque:boolean}
+function TreeList({run,pending,act}:{run:Run,pending:boolean,act:(op:string,a:string)=>Promise<void>}){
+  const [rev,refresh]=useState(0)
+  const [confirm,ask]=useState('')
+  const rows=useRead<Worktree[]>(run,'worktree_inventory',String(rev))
+  const pairs=useRead<Overlap[]>(run,rev?'worktree_overlaps':'',String(rev))
+  return <>
+    <div className="nx-tools"><button disabled={pending||!!rev&&!pairs.value&&!pairs.error} onClick={()=>{ask('');refresh(v=>v+1)}}>Check for overlapping edits</button>
+      <span role="status">{pairs.error||(pairs.value?pairs.value.length+' possible overlaps':rev?'Comparing worktrees…':'')}</span></div>
+    {pairs.value?.map((p,i)=><div className="nx-conflict" key={i}>
+      <strong>{p.file}</strong> · {p.left||'Detached'} / {p.right||'Detached'}
+      <p>{p.opaque?'Check both file versions':('Shared lines in '+short(p.base)+' · '+p.ranges.map(r=>r.join('–')).join(', '))}</p>
+    </div>)}
+    {rows.error||(!rows.value?'Reading worktrees…':null)}
+    {rows.value?.map(row=><details key={row.path} className="nx-review">
+      <summary>{row.primary?'Primary · ':''}{row.task&&row.task+' · '}{row.branch||short(row.head)} {row.locked?'· Locked ':''}
+        {row.missing?'· Missing':row.detail?'· '+row.detail.changed+' changes · '+row.detail.ahead+' commits outside current HEAD':''}</summary>
+      <code>{row.path}</code>
+      {row.missing?<p role="alert">Directory unavailable. Reconnect the drive or repair the moved checkout with git worktree repair. Registration retained.</p>:row.error||row.detail&&<>
+        <p>Latest commit · {short(row.head)} · {new Date(Number(row.detail.last)*1000).toLocaleString()}</p>
+        {!!row.detail.changed&&<pre className="nx-patch">{row.detail.summary.join('\n')}</pre>}
+        <div className="nx-tools">
+          <button disabled={pending} onClick={()=>act('open_worktree',row.path)}>Open folder</button>
+          {!row.primary&&row.task&&<button disabled={pending||row.locked||!!row.detail.changed||row.detail.ahead!=='0'} onClick={()=>ask(row.path)}>Review removal</button>}
+        </div>
+        {confirm===row.path&&<div className="nx-tools">
+          <p>Close any editors or agents using this folder first. Git will remove this checkout and retain its branch.</p>
+          <button disabled={pending} onClick={()=>act('retire_worktree',JSON.stringify(row))}>Remove checkout</button>
+          <button onClick={()=>ask('')}>Cancel</button>
+        </div>}
+      </>}
+    </details>)}
   </>
 }
 export function Workspace(props:Props){
