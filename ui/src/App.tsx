@@ -1708,7 +1708,7 @@ export default function App() {
 
                 return (
                 <div className="flex flex-col gap-4">
-                  {snap.using_real_repo && <Groups key={snap.active_project_id+snap.repo_path} snap={snap} onStage={(title,id)=>{
+                  {snap.using_real_repo && <Groups key={snap.active_project_id+snap.repo_path} snap={snap} onRefresh={()=>void api.getState().then(setSnap)} onStage={(title,id)=>{
                     setGitLinkedIssueId(id)
                     setCommitMsg(title)
                     void api.getState().then(setSnap)

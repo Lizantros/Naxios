@@ -1002,6 +1002,129 @@ mod tests {
     }
 
     #[test]
+    fn twelve_files_prepare_only_the_approved_issue() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        for n in 0..12 {
+            fs::write(p.join(format!("change-{n:02}")), format!("issue {}", n / 4)).unwrap();
+        }
+        let before = git(&p, &["show-ref"]).unwrap();
+        let status = git(&p, &["status", "--porcelain"]).unwrap();
+        let plan = GitService::group_plan(&p, true).unwrap();
+        let mut previews = vec![];
+        for i in 0..3 {
+            let draft = json!({"label":format!("NX-{i}"),"message":"test","ids":(i*4..i*4+4).collect::<Vec<_>>()});
+            previews.push(
+                GitService::draft_checkout_preview(&p, plan["version"].as_str().unwrap(), &draft)
+                    .unwrap(),
+            );
+        }
+        assert_eq!(before, git(&p, &["show-ref"]).unwrap());
+        let created = GitService::prepare_draft(&p, &previews[1]).unwrap();
+        let dest = Path::new(created["destination"].as_str().unwrap());
+        assert_eq!(
+            git(dest, &["diff", "--cached", "--name-only"]).unwrap(),
+            "change-04\nchange-05\nchange-06\nchange-07"
+        );
+        assert_eq!(resolve(dest, "HEAD").unwrap(), resolve(&p, "HEAD").unwrap());
+        assert_eq!(status, git(&p, &["status", "--porcelain"]).unwrap());
+        assert!(GitService::prepare_draft(&p, &previews[1]).is_err());
+    }
+    #[test]
+    fn ordered_commits_split_a_file_and_ignore_unassigned_work() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        let original = (0..40).map(|i| format!("row {i}\n")).collect::<String>();
+        fs::write(p.join("file"), &original).unwrap();
+        git(&p, &["commit", "-am", "base"]).unwrap();
+        let later = original.replace("row 35\n", "later\n");
+        fs::write(p.join("file"), later.replace("row 1\n", "early\nextra\n")).unwrap();
+        fs::write(p.join("other"), "local").unwrap();
+        let version = GitService::group_preview(&p).unwrap()["version"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let drafts =
+            json!([{"ids":[1],"message":"second hunk"},{"ids":[0],"message":"first hunk"}]);
+        let before = git(&p, &["show-ref"]).unwrap();
+        let review = GitService::sequence_preview(&p, &version, &drafts).unwrap();
+        assert_eq!(before, git(&p, &["show-ref"]).unwrap());
+        assert!(git(&p, &["diff", "--cached"]).unwrap().is_empty());
+        let mut forged = review.clone();
+        forged["steps"][0]["message"] = json!("other");
+        assert!(GitService::commit_sequence(&p, &forged).is_err());
+        GitService::commit_sequence(&p, &review).unwrap();
+        assert_eq!(git(&p, &["show", "HEAD^:file"]).unwrap(), later.trim_end());
+        assert_eq!(
+            git(&p, &["log", "-2", "--format=%s"]).unwrap(),
+            "first hunk\nsecond hunk"
+        );
+        assert_eq!(git(&p, &["status", "--porcelain"]).unwrap(), "?? other");
+        assert!(GitService::commit_sequence(&p, &review).is_err());
+    }
+    #[test]
+    fn reviewed_new_files_and_renames_are_indivisible() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        fs::rename(p.join("file"), p.join("renamed file")).unwrap();
+        fs::write(p.join("asset.bin"), [0, 1, 2]).unwrap();
+        fs::write(p.join("private"), "secret").unwrap();
+        let plan = GitService::group_plan(&p, true).unwrap();
+        let blocks = plan["blocks"].as_array().unwrap();
+        assert_eq!(blocks.len(), 2);
+        assert!(blocks
+            .iter()
+            .any(|b| b["file"] == "renamed file" && b["kind"] == "renamed"));
+        assert!(blocks
+            .iter()
+            .any(|b| b["file"] == "asset.bin" && b["binary"] == true));
+        let version = plan["version"].as_str().unwrap();
+        for drafts in [
+            json!([{"ids":[],"message":"empty"}]),
+            json!([{"ids":[0],"message":" "}]),
+            json!([{"ids":[0,0],"message":"duplicate"}]),
+        ] {
+            assert!(GitService::sequence_preview(&p, version, &drafts).is_err());
+        }
+        let review =
+            GitService::sequence_preview(&p, version, &json!([{"ids":[0,1],"message":"assets"}]))
+                .unwrap();
+        fs::write(p.join("asset.bin"), [0, 1, 3]).unwrap();
+        assert!(GitService::commit_sequence(&p, &review).is_err());
+        fs::write(p.join("asset.bin"), [0, 1, 2]).unwrap();
+        GitService::commit_sequence(&p, &review).unwrap();
+        assert!(git(&p, &["status", "--porcelain"]).unwrap().is_empty());
+        assert!(git(&p, &["ls-files", "private"]).unwrap().is_empty());
+    }
+    #[test]
+    fn rejected_hook_preserves_completed_commit_and_remaining_edits() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        git(&p, &["config", "core.hooksPath", ".git/hooks"]).unwrap();
+        let hook = p.join(".git/hooks/commit-msg");
+        fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        fs::write(
+            &hook,
+            "#!/bin/sh\nif grep -q reject \"$1\"; then exit 1; fi\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        for name in ["a", "b", "c"] {
+            fs::write(p.join(name), name).unwrap();
+        }
+        let plan = GitService::group_plan(&p, true).unwrap();
+        let review=GitService::sequence_preview(&p,plan["version"].as_str().unwrap(),&json!([{"ids":[0],"message":"accept"},{"ids":[1],"message":"reject"},{"ids":[2],"message":"remaining"}])).unwrap();
+        let err = GitService::commit_sequence(&p, &review).unwrap_err();
+        assert!(err.to_string().contains("Stopped at step 2"), "{err}");
+        assert_eq!(git(&p, &["log", "-1", "--format=%s"]).unwrap(), "accept");
+        assert_eq!(git(&p, &["diff", "--cached", "--name-only"]).unwrap(), "b");
+        assert_eq!(fs::read(p.join("c")).unwrap(), b"c");
+    }
+    #[test]
     fn reviewed_merge_rejects_stale_and_dirty_states() {
         let f = Fixture::new();
         let p = f.0.join("repo");
