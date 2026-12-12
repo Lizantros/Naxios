@@ -234,6 +234,19 @@ impl GitService {
     }
     pub fn group_plan(path: &Path, new_files: bool) -> CoreResult<Value> {
         let src = Source::read(path, new_files)?;
+        let mut imports=std::collections::BTreeMap::new();
+        let staged_files=git(path,&["diff","--name-only","-z","--no-renames",&src.head,&src.index,"--"])?;
+        let paths=src.files.iter().map(|s|(s.as_str(),false)).chain(staged_files.split_terminator('\0').map(|s|(s,true)));
+        for (file,index) in paths.filter(|(file,_)|matches!(file.rsplit('.').next(),Some("js"|"ts"|"jsx"|"tsx"|"rs"|"py"|"mjs"|"cjs"))).take(80){
+            let object=format!("{}:{file}",if index{&src.index}else{&src.work});
+            if git(path,&["cat-file","-s",&object]).ok().and_then(|size|size.parse::<usize>().ok()).unwrap_or(usize::MAX)>512000{continue}
+            let Ok(raw)=git(path,&["cat-file","blob",&object]) else {continue};
+            let lines:Vec<_>=raw.lines().filter(|line|{
+                let s=line.trim_start();
+                s.len()<512 && ["import ","from ","use ","pub use "].iter().any(|prefix|s.starts_with(prefix))
+            }).take(100).map(str::to_owned).collect();
+            if !lines.is_empty(){imports.insert(if index{format!(":{file}")}else{file.to_string()},lines);}
+        }
         let groups:Vec<_>=parts(&src.raw).iter().enumerate().map(|(id,p)|{
             let file=&src.files[p.file];
             let binary=p.body.contains("\nGIT binary patch\n");
@@ -255,7 +268,7 @@ impl GitService {
             ],
         )?;
         Ok(
-            json!({"version":src.version,"branch":src.branch,"blocks":groups,"staged":if staged.len()<1_000_000{Some(staged)}else{None}}),
+            json!({"version":src.version,"branch":src.branch,"blocks":groups,"imports":imports,"staged":if staged.len()<1_000_000{Some(staged)}else{None}}),
         )
     }
     pub fn stage_group(path: &Path, version: &str, ids: &[usize]) -> CoreResult<usize> {

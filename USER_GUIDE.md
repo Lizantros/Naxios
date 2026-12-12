@@ -126,3 +126,15 @@ Open **Git → Recovery → Isolated worktrees**. Select a task and starting com
 Stop external agents and close editors before removing a checkout. Use a Git worktree lock to protect active sessions. Naxios cannot detect every external process. Removal is available in the desktop for clean, unlocked, integrated task siblings from the primary checkout. It preserves the branch, rejects ignored files and does not force removal.
 
 Use MCP git_inspect with worktree_inventory, worktree_overlaps or worktree_preview (base commit and issue ID). Pass the complete preview to git_provision_worktree.
+
+## Planning, Focus and project health
+
+In Changes, review direct named imports and calls in JS/TS, Python and Rust before committing. The planner reads up to 80 source snapshots under 512 KB and 100 short import lines per snapshot. Check indirect calls, re-exports, multiline imports, generated files and dynamic loading manually.
+
+Open Ctrl+K in the target project. Try “next week's authentication sprint” to see next Monday through Sunday in local time, or “assign three bugs to Codex” to choose three open issues. Review the selection, then confirm. A new sprint starts inactive. Assignment changes the assignee and never launches a process. Use “changes since v1.0” or “what broke login since v1.0” to inspect up to 200 commits after an ancestor tag. Matching subjects are leads for investigation.
+
+Open an issue and choose Focus. Start the timer manually. Leaving Focus pauses it. Notes and checkout selection stay on this device. Use Refresh after external edits. Opening a folder leaves existing edits alone. An isolated copy starts at the selected commit and excludes uncommitted files. Saved checks run only in the primary checkout. Review their commands before running them.
+
+Choose Me or an installed native Claude Code, Codex or Gemini CLI executable on PATH. Copy brief supports manual handoff. Only Claude Code has a built-in brief review. In its isolated checkout, review the issue text and criteria for sensitive content before sending. The CLI receives the brief with tools disabled, a per-request dollar budget and a time limit. Stop ends the managed CLI process. Closing Focus leaves the review running. Reopen the issue to read its latest result. The review cannot edit code or approve a merge.
+
+Open Git Checks and scan HEAD for TODO and FIXME markers in supported source files and local branch tip dates. The first 500 markers are shown. Rescan after committing changes. Saved Cargo and Node test summaries exclude skipped tests from the pass rate. Their revision is unknown. Expand the check to read the original output. MCP git_inspect accepts health or since_tag with the tag name as a.

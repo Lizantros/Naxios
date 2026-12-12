@@ -38,10 +38,31 @@ test('imported symbol warnings follow order, exact path, alias and staged conten
   const staged='diff --git a/src/client/index.ts b/src/client/index.ts\n+++ b/src/client/index.ts\n'+consumer.patch
   assert.equal(dependencies([provider,other],groups,['api'],staged).warnings.length,1)
   assert.equal(dependencies([other],groups,[],staged).warnings.length,0)
-  assert.deepEqual(dependencies([fixture(0,'src/a.rs','fn x(){}')],{},[]).unknown,['src/a.rs'])
+  assert.deepEqual(dependencies([fixture(0,'src/a.rs','use other::*;')],{},[]).unknown,['src/a.rs'])
 })
 test('implementation, tests and supporting docs follow their matching area',()=>{
  const files=['ui/login.ts','tests/login.spec.ts','docs/login.md','server/billing.ts','tests/billing.test.ts','docs/billing.md','other.yaml']
  const blocks=files.map((f,i)=>fixture(i,f,'update'))
  assert.deepEqual(Object.values(assignments(blocks,[],true,new Map()).groups),['Frontend','Frontend','Frontend','Backend','Backend','Backend',''])
+})
+test('changed callers follow existing aliases and exact modules across languages',()=>{
+ for(const [caller,provider,imp,definition] of [
+   ['lib/app.ts','lib/auth.ts',"import { authenticate as login } from './auth.js'",'export function authenticate() {}'],
+   ['app/ui.py','app/auth.py','from .auth import authenticate as login','def authenticate():'],
+   ['lib/src/ui.rs','lib/src/auth.rs','use crate::auth::authenticate as login;','pub fn authenticate() {}']
+ ]){
+   const blocks=[fixture(0,caller,'login()'),fixture(1,provider,definition),fixture(2,'other/'+provider,definition)]
+   const context={[caller]:[imp]}
+   const check=dependencies(blocks,{0:'a',1:'b'},['a','b'],'',context)
+   assert.equal(check.warnings.length,1,caller)
+   assert.equal(check.warnings[0].provider,1)
+   assert.equal(dependencies(blocks,{0:'a',1:'b'},['b','a'],'',context).warnings.length,0)
+ }
+})
+test('a staged call uses index imports even when the working copy points elsewhere',()=>{
+  const staged='diff --git a/ui.py b/ui.py\n--- a/ui.py\n+++ b/ui.py\n@@ -1 +5 @@\n+login()\n'
+  const context={'ui.py':['from other import login'],':ui.py':['from auth import login']}
+  const result=dependencies([fixture(0,'auth.py','def login():')],{0:'b'},['b'],staged,context)
+  assert.equal(result.warnings.length,1)
+  assert.match(result.warnings[0].message,/ui.py:5 imports login before auth.py:12/)
 })
