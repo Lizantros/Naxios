@@ -1,6 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod tasks;
+mod owned;
+mod focus;
+mod scope;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -849,7 +852,9 @@ async fn ship_issue_pr(
 
         for mut chk in checks {
             if chk.enabled && chk.required_before_push {
+                let revision=GitService::check_revision(&repo);
                 let (ok, out) = GitService::run_shell_check(&repo, &chk.command);
+                let out=format!("[Naxios revision {revision}]\n{out}");
                 chk.last_status = if ok {
                     CheckStatus::Passed
                 } else {
@@ -1218,9 +1223,13 @@ async fn commit_changes(
 
 #[tauri::command]
 async fn task_action(state:State<'_,AppState>,project_id:String,action:String,payload:serde_json::Value)->Result<serde_json::Value,String>{
-    let s=state.0.lock().unwrap();
-    if s.active_project_id!=project_id{return Err("Project changed".into())}
-    tasks::dispatch(&s,&action,payload)
+    let shared=state.0.clone();
+    tauri::async_runtime::spawn_blocking(move ||{
+        let s=shared.lock().unwrap();
+        if s.active_project_id!=project_id{return Err("Project changed".into())}
+        if action.starts_with("focus_"){return focus::dispatch(&s,&action,&payload)}
+        tasks::dispatch(&s,&action,payload,shared.clone())
+    }).await.map_err(|e|e.to_string())?
 }
 
 #[tauri::command]
@@ -1254,6 +1263,10 @@ async fn git_workspace(
             "sequence_preview" => {
                 let drafts = serde_json::from_str(&b).map_err(|e|e.to_string())?;
                 GitService::sequence_preview(&repo,&a,&drafts)
+            }
+            "resume_sequence" => {
+                let review=serde_json::from_str(&a).map_err(|e|e.to_string())?;
+                GitService::resume_sequence(&repo,&review)
             }
             "commit_sequence" => {
                 let review = serde_json::from_str(&a).map_err(|e|e.to_string())?;
@@ -1359,7 +1372,9 @@ async fn git_push(state: State<'_, AppState>) -> Result<(AppSnapshot, String), S
         };
         for mut chk in checks {
             if chk.enabled && chk.required_before_push {
+                let revision=GitService::check_revision(&repo);
                 let (ok, out) = GitService::run_shell_check(&repo, &chk.command);
+                let out=format!("[Naxios revision {revision}]\n{out}");
                 chk.last_status = if ok {
                     CheckStatus::Passed
                 } else {
@@ -1544,7 +1559,9 @@ async fn run_check(
                 None => chk.enabled,
             };
             if should_run {
+                let revision=GitService::check_revision(&repo);
                 let (ok, out) = GitService::run_shell_check(&repo, &chk.command);
+                let out=format!("[Naxios revision {revision}]\n{out}");
                 chk.last_status = if ok {
                     CheckStatus::Passed
                 } else {

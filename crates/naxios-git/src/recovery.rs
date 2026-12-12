@@ -1,5 +1,6 @@
 mod activity;
 mod insights;
+mod maintenance;
 mod catalog;
 mod undo;
 mod worktrees;
@@ -990,6 +991,30 @@ mod tests {
         assert!(git(&p, &["diff", "--cached"]).unwrap().is_empty());
     }
     #[test]
+    fn staged_dependency_fix_keeps_unrelated_edits_out_of_index(){
+        let f=Fixture::new();
+        let p=f.0.join("repo");
+        fs::write(p.join("auth.ts"),"export function oldName() {}\n").unwrap();
+        fs::write(p.join("client.ts"),"import {oldName} from './auth'\noldName()\n").unwrap();
+        git(&p,&["add","auth.ts","client.ts"]).unwrap();
+        git(&p,&["commit","-m","baseline"]).unwrap();
+        fs::write(p.join("auth.ts"),"export function login() {}\n").unwrap();
+        fs::write(p.join("client.ts"),"import {login} from './auth'\nlogin()\n").unwrap();
+        fs::write(p.join("file"),"unrelated\n").unwrap();
+        git(&p,&["add","client.ts"]).unwrap();
+        let plan=GitService::group_preview(&p).unwrap();
+        assert_eq!(plan["imports"][":client.ts"][0],"import {login} from './auth'");
+        let provider=plan["blocks"].as_array().unwrap().iter().position(|b|b["file"]=="auth.ts").unwrap();
+        let version=plan["version"].as_str().unwrap();
+        GitService::stage_group(&p,version,&[provider]).unwrap();
+        assert!(GitService::stage_group(&p,version,&[provider]).is_err());
+        assert_eq!(git(&p,&["diff","--name-only"]).unwrap(),"file");
+        assert_eq!(git(&p,&["diff","--cached","--name-only"]).unwrap(),"auth.ts\nclient.ts");
+        let after=GitService::group_preview(&p).unwrap();
+        assert_ne!(after["version"],plan["version"]);
+        assert_eq!(after["blocks"].as_array().unwrap().len(),1);
+    }
+    #[test]
     fn independent_blocks_in_one_file_and_stale_protection() {
         let f = Fixture::new();
         let p = f.0.join("repo");
@@ -1009,6 +1034,31 @@ mod tests {
         assert!(git(&p, &["diff"]).unwrap().contains("+two"));
     }
 
+    #[test]
+    fn maintenance_finds_unused_candidates_and_changed_links(){
+        let f=Fixture::new();
+        let p=f.0.join("repo");
+        fs::write(p.join("package.json"),r#"{"dependencies":{"used":"1","unused":"1"}}"#).unwrap();
+        fs::write(p.join("index.ts"),"import { x } from 'used/lib'\nfunction orphan() {}\nimport(pkg)\n").unwrap();
+        fs::write(p.join("guide.md"),"[API](./index.ts)\n").unwrap();
+        fs::create_dir(p.join("dist")).unwrap();
+        fs::write(p.join("dist/out.js"),"function skipped() {}\n// TODO generated\n").unwrap();
+        git(&p,&["add","package.json","index.ts","guide.md","dist"]).unwrap();
+        git(&p,&["commit","-m","docs"]).unwrap();
+        let initial=GitService::health(&p).unwrap();
+        let data=&initial["maintenance"];
+        assert_eq!(data["packages"][0]["name"],"unused","{data}");
+        assert_eq!(data["packages"].as_array().unwrap().len(),1);
+        assert_eq!(data["functions"][0]["name"],"orphan");
+        assert_eq!(data["dynamic"],true);
+        assert_eq!(data["docs"],json!([]));
+        assert_eq!(initial["markers"],json!([]));
+        fs::write(p.join("index.ts"),"import { x } from 'used/lib'\nfunction orphan() {}\norphan()\n").unwrap();
+        git(&p,&["commit","-am","update API"]).unwrap();
+        let next=GitService::health(&p).unwrap();
+        assert_eq!(next["maintenance"]["docs"][0]["file"],"guide.md");
+        assert_eq!(next["maintenance"]["functions"],json!([]));
+    }
     #[test]
     fn release_and_health_are_revision_bound() {
         let f = Fixture::new();
@@ -1205,6 +1255,17 @@ mod tests {
         assert_eq!(git(&p, &["log", "-1", "--format=%s"]).unwrap(), "accept");
         assert_eq!(git(&p, &["diff", "--cached", "--name-only"]).unwrap(), "b");
         assert_eq!(fs::read(p.join("c")).unwrap(), b"c");
+        fs::write(p.join("c"),"drift").unwrap();
+        assert!(GitService::resume_sequence(&p,&review).is_err());
+        fs::write(p.join("c"),"c").unwrap();
+        let mut forged=review.clone();
+        forged["steps"][1]["message"]=json!("different");
+        assert!(GitService::resume_sequence(&p,&forged).is_err());
+        fs::remove_file(&hook).unwrap();
+        let resumed=GitService::resume_sequence(&p,&review).unwrap();
+        assert_eq!(resumed["commits"].as_array().unwrap().len(),3);
+        assert_eq!(git(&p,&["log","-3","--format=%s"]).unwrap(),"remaining\nreject\naccept");
+        assert!(GitService::resume_sequence(&p,&review).is_err());
     }
     #[test]
     fn reviewed_merge_rejects_stale_and_dirty_states() {

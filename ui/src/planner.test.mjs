@@ -66,3 +66,16 @@ test('a staged call uses index imports even when the working copy points elsewhe
   assert.equal(result.warnings.length,1)
   assert.match(result.warnings[0].message,/ui.py:5 imports login before auth.py:12/)
 })
+test('renamed export links its new consumer and revalidates after reorder or edits',()=>{
+  const changed={id:1,file:'src/auth.ts',patch:'@@ -1 +1 @@\n-export function oldName() {}\n+export function login() {}'}
+  const caller=fixture(0,'src/ui.ts',"import {login} from './auth'")
+  const groups={0:'UI',1:'API'}
+  const review=order=>dependencies([caller,changed],groups,order)
+  assert.equal(review(['UI','API']).warnings.length,1)
+  assert.equal(review(['API','UI']).warnings.length,0)
+  const original=identity(changed)
+  changed.patch+='\n+// revised'
+  assert.notEqual(identity(changed),original)
+  assert.equal(review(['UI','API']).warnings.length,1)
+  assert.deepEqual(dependencies([fixture(0,'src/app.js',"const x = import('./auth')")],{},[]).unknown,['src/app.js'])
+})

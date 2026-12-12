@@ -1,0 +1,39 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {createServer} from 'vite'
+import {createElement} from 'react'
+import {renderToStaticMarkup} from 'react-dom/server'
+import {fileURLToPath} from 'node:url'
+
+test('desktop views render accurate actions before any invocation',async()=>{
+ const server=await createServer({
+   root:fileURLToPath(new URL('../',import.meta.url)),configFile:false,esbuild:{jsx:'automatic'},
+   server:{middlewareMode:true,hmr:false,watch:null},optimizeDeps:{noDiscovery:true,include:[]}
+ })
+ const original=Object.getOwnPropertyDescriptor(globalThis,'localStorage')
+ Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:()=>null}})
+ try{
+   const {FocusTools,Health,CommandPlan}=await server.ssrLoadModule('/src/Insights.tsx')
+   const {Groups}=await server.ssrLoadModule('/src/Groups.tsx')
+   const issue={id:'NX-8',title:'Login bug',labels:['bug'],agent:'Claude Code',project_id:'a',description:'[Manual](docs/login.md)',status:'Todo',criteria:[]}
+   const snap={active_project_id:'a',repo_path:'fixture',projects:[{id:'a',name:'Demo'},{id:'b',name:'Another'}],
+     repo_status:{branch:'feature/test',files:[]},using_real_repo:true,issues:[issue],sprints:[],pre_push_checks:[]}
+   const render=(component,extra={})=>renderToStaticMarkup(createElement(component,{snap,issue,...extra}))
+   const command=query=>render(CommandPlan,{query})
+   assert.match(command('assign one bug to Codex'),/Demo.*feature\/test.*NX-8/s)
+   assert.match(command('assign one bug to Codex'),/disabled=""/)
+   assert.match(command("next week's authentication sprint"),/Login bug/)
+   assert.match(command("next week's Another sprint"),/Select the intended project/)
+   assert.match(command("what broke login since v2"),/Read changes since v2/)
+   assert.match(render(Groups),/Split by area/)
+   const focus=render(FocusTools)
+   assert.match(focus,/docs\/login.md/)
+   assert.match(focus,/Session commands/)
+   assert.match(focus,/Save cap/)
+   assert.match(render(Health),/Unavailable\. Add and run a check/)
+ }finally{
+   await server.close()
+   if(original)Object.defineProperty(globalThis,'localStorage',original)
+   else delete globalThis.localStorage
+ }
+})

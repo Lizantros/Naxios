@@ -1005,7 +1005,13 @@ impl GitService {
                 let trimmed = combined
                     .lines()
                     .rev()
-                    .take(8)
+                    .take(1500)
+                    .map(|line| {
+                        let lower=line.to_ascii_lowercase();
+                        if ["authorization:", "password=", "token=", "api_key=", "bearer ", "ghp_", "sk-", "github_pat_"].iter().any(|s|lower.contains(s)){
+                            "[redacted]".to_owned()
+                        }else{line.chars().take(1000).collect::<String>()}
+                    })
                     .collect::<Vec<_>>()
                     .into_iter()
                     .rev()

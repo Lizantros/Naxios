@@ -25,3 +25,14 @@ test('skips excluded, missing and empty reports distinct',()=>{
   assert.equal(report('no summary'),null)
   assert.equal(report('ℹ pass 0\nℹ fail 0\nℹ skipped 1').rate,null)
 })
+import {inactiveIssues} from './insights.mjs'
+test('inactivity uses the selected calendar across DST, excluding unknown and closed issues',()=>{
+ const times={0:Date.parse('2026-03-28T23:30:00Z')/1000,4:10}
+ const now=Date.parse('2026-03-29T22:15:00Z')
+ const local=inactiveIssues(issues,times,1,'Europe/Zurich',now)
+ assert.equal(local.rows.length,1)
+ assert.equal(local.rows[0].days,1)
+ assert.equal(local.missing.length,3)
+ assert.equal(inactiveIssues(issues,times,1,'America/New_York',Date.parse('2026-03-29T00:30:00Z')).rows.length,0)
+ assert.equal(inactiveIssues(issues,times,2,'Europe/Zurich',now).rows.length,0)
+})

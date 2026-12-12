@@ -100,6 +100,16 @@ impl Scratch {
             .to_owned())
     }
 }
+#[derive(Clone)]
+struct PendingSequence {
+    review: Value,
+    backup: String,
+    completed: Vec<String>,
+}
+static PENDING: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, PendingSequence>>,
+> = std::sync::LazyLock::new(Default::default);
+
 struct Source {
     version: String,
     head: String,
@@ -234,18 +244,77 @@ impl GitService {
     }
     pub fn group_plan(path: &Path, new_files: bool) -> CoreResult<Value> {
         let src = Source::read(path, new_files)?;
-        let mut imports=std::collections::BTreeMap::new();
-        let staged_files=git(path,&["diff","--name-only","-z","--no-renames",&src.head,&src.index,"--"])?;
-        let paths=src.files.iter().map(|s|(s.as_str(),false)).chain(staged_files.split_terminator('\0').map(|s|(s,true)));
-        for (file,index) in paths.filter(|(file,_)|matches!(file.rsplit('.').next(),Some("js"|"ts"|"jsx"|"tsx"|"rs"|"py"|"mjs"|"cjs"))).take(80){
-            let object=format!("{}:{file}",if index{&src.index}else{&src.work});
-            if git(path,&["cat-file","-s",&object]).ok().and_then(|size|size.parse::<usize>().ok()).unwrap_or(usize::MAX)>512000{continue}
-            let Ok(raw)=git(path,&["cat-file","blob",&object]) else {continue};
-            let lines:Vec<_>=raw.lines().filter(|line|{
-                let s=line.trim_start();
-                s.len()<512 && ["import ","from ","use ","pub use "].iter().any(|prefix|s.starts_with(prefix))
-            }).take(100).map(str::to_owned).collect();
-            if !lines.is_empty(){imports.insert(if index{format!(":{file}")}else{file.to_string()},lines);}
+        let mut imports = std::collections::BTreeMap::new();
+        let mut incomplete = Vec::new();
+        let staged_files = git(
+            path,
+            &[
+                "diff",
+                "--name-only",
+                "-z",
+                "--no-renames",
+                &src.head,
+                &src.index,
+                "--",
+            ],
+        )?;
+        let paths = src
+            .files
+            .iter()
+            .map(|s| (s.as_str(), false))
+            .chain(staged_files.split_terminator('\0').map(|s| (s, true)));
+        for (position, (file, index)) in paths
+            .filter(|(file, _)| {
+                matches!(
+                    file.rsplit('.').next(),
+                    Some("js" | "ts" | "jsx" | "tsx" | "rs" | "py" | "mjs" | "cjs")
+                )
+            })
+            .enumerate()
+        {
+            if position >= 80 {
+                incomplete.push(file);
+                continue;
+            }
+            let object = format!("{}:{file}", if index { &src.index } else { &src.work });
+            if git(path, &["cat-file", "-s", &object])
+                .ok()
+                .and_then(|size| size.parse::<usize>().ok())
+                .unwrap_or(usize::MAX)
+                > 512000
+            {
+                incomplete.push(file);
+                continue;
+            }
+            let Ok(raw) = git(path, &["cat-file", "blob", &object]) else {
+                incomplete.push(file);
+                continue;
+            };
+            let lines: Vec<_> = raw
+                .lines()
+                .filter(|line| {
+                    let s = line.trim_start();
+                    ["import ", "from ", "use ", "pub use "]
+                        .iter()
+                        .any(|prefix| s.starts_with(prefix))
+                })
+                .take(101)
+                .map(str::to_owned)
+                .collect();
+            if lines.len() > 100 || lines.iter().any(|s| s.len() >= 512) {
+                incomplete.push(file);
+                continue;
+            }
+            if !lines.is_empty() {
+                imports.insert(
+                    if index {
+                        format!(":{file}")
+                    } else {
+                        file.to_string()
+                    },
+                    lines,
+                );
+            }
         }
         let groups:Vec<_>=parts(&src.raw).iter().enumerate().map(|(id,p)|{
             let file=&src.files[p.file];
@@ -268,7 +337,7 @@ impl GitService {
             ],
         )?;
         Ok(
-            json!({"version":src.version,"branch":src.branch,"blocks":groups,"imports":imports,"staged":if staged.len()<1_000_000{Some(staged)}else{None}}),
+            json!({"version":src.version,"branch":src.branch,"blocks":groups,"incomplete":incomplete,"imports":imports,"staged":if staged.len()<1_000_000{Some(staged)}else{None}}),
         )
     }
     pub fn stage_group(path: &Path, version: &str, ids: &[usize]) -> CoreResult<usize> {
@@ -297,6 +366,10 @@ impl GitService {
         if src.branch == "HEAD" || git(path, &["rev-parse", "HEAD^{tree}"])? != src.index {
             return Err(invalid("Use a local branch with an empty staging area."));
         }
+        Self::require_idle(path)?;
+        Self::preview_steps(path, src, version, drafts)
+    }
+    fn require_idle(path: &Path) -> CoreResult<()> {
         for marker in [
             "MERGE_HEAD",
             "CHERRY_PICK_HEAD",
@@ -312,6 +385,9 @@ impl GitService {
                 return Err(invalid("Finish the current Git operation first."));
             }
         }
+        Ok(())
+    }
+    fn preview_steps(path: &Path, src: Source, version: &str, drafts: &Value) -> CoreResult<Value> {
         let drafts = drafts
             .as_array()
             .filter(|d| !d.is_empty() && d.len() <= 50)
@@ -375,21 +451,53 @@ impl GitService {
         verify()?;
         let backup = Self::checkpoint(path, "Before ordered commits", false)?;
         verify()?;
-        let mut completed = Vec::new();
-        let mut head = review["head"].as_str().unwrap().to_owned();
-        for step in review["steps"].as_array().unwrap() {
+        PENDING.lock().unwrap().remove(path);
+        Self::run_sequence(path, review, backup, Vec::new(), false)
+    }
+    pub fn resume_sequence(path: &Path, review: &Value) -> CoreResult<Value> {
+        let saved = PENDING
+            .lock()
+            .unwrap()
+            .get(path)
+            .filter(|s| s.review == *review)
+            .cloned()
+            .ok_or(invalid("No matching interrupted sequence in this session"))?;
+        Self::run_sequence(path, review, saved.backup, saved.completed, true)
+    }
+    fn run_sequence(
+        path: &Path,
+        review: &Value,
+        backup: String,
+        mut completed: Vec<String>,
+        mut retry: bool,
+    ) -> CoreResult<Value> {
+        let version = review["version"].as_str().unwrap();
+        let mut head = completed
+            .last()
+            .cloned()
+            .unwrap_or_else(|| review["head"].as_str().unwrap().to_owned());
+        for step in review["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .skip(completed.len())
+        {
             let run = || -> CoreResult<String> {
+                Self::require_idle(path)?;
                 let state = Source::read(path, version.starts_with("all-"))?;
                 if state.head != head
                     || state.branch != review["branch"]
-                    || state.index != step["before"]
+                    || state.index != step[if retry { "tree" } else { "before" }]
+                    || git(path, &["rev-parse", "HEAD^{tree}"])? != step["before"]
                     || state.work != review["work"]
                 {
                     return Err(invalid("Repository changed. Review remaining work."));
                 }
                 let tree = step["tree"].as_str().unwrap();
-                git(path, &["read-tree", tree])?;
-                git(
+                if !retry {
+                    git(path, &["read-tree", tree])?;
+                }
+                if let Err(err) = git(
                     path,
                     &[
                         "commit",
@@ -397,7 +505,19 @@ impl GitService {
                         "-m",
                         step["message"].as_str().unwrap(),
                     ],
-                )?;
+                ) {
+                    PENDING.lock().unwrap().insert(
+                        path.to_path_buf(),
+                        PendingSequence {
+                            review: review.clone(),
+                            backup: backup.clone(),
+                            completed: completed.clone(),
+                        },
+                    );
+                    return Err(CoreError::Git(format!(
+                        "Retry available for unchanged staging. {err}"
+                    )));
+                }
                 let id = git(path, &["rev-parse", "HEAD"])?;
                 if git(path, &["rev-parse", "HEAD^{tree}"])? != tree
                     || git(path, &["rev-parse", "HEAD^"])? != head
@@ -410,7 +530,7 @@ impl GitService {
                 Ok(id)
             };
             match run(){
-                Ok(id)=>{head=id.clone();completed.push(id)}
+                Ok(id)=>{retry=false;PENDING.lock().unwrap().remove(path);head=id.clone();completed.push(id)}
                 Err(e)=>return Err(CoreError::Git(format!("Stopped at step {}. Completed [{}]. Inspect staging before continuing. Backup {backup}. {e}",completed.len()+1,completed.join(", ")))),
             }
         }

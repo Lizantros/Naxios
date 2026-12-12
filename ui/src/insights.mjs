@@ -44,3 +44,16 @@ export function rank(changes,topic){
   return changes.map(c=>({...c,hits:terms.filter(t=>c.subject.toLowerCase().includes(t))}))
     .sort((a,b)=>b.hits.length-a.hits.length)
 }
+
+export function inactiveIssues(issues,times,days,zone,now=Date.now()){
+  const format=new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'numeric',day:'numeric'})
+  const midnight=t=>{
+    const v=Object.fromEntries(format.formatToParts(t).map(p=>[p.type,Number(p.value)]))
+    return Date.UTC(v.year,v.month-1,v.day)
+  }
+  const today=midnight(now)
+  const open=issues.filter(i=>i.status!=='Done')
+  const missing=open.filter(i=>!Number.isFinite(times[i.id]))
+  const rows=open.filter(i=>Number.isFinite(times[i.id])).map(i=>({issue:i,days:(today-midnight(times[i.id]*1000))/86400000})).filter(r=>r.days>=days).sort((a,b)=>b.days-a.days)
+  return {missing,rows}
+}
