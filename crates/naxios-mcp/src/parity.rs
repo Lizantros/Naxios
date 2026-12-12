@@ -73,6 +73,7 @@ fn desktop_commands_are_accounted_for() {
     ]);
     // Open parity gaps. Move each command above when it has a counterpart.
     covered.extend([
+        "task_action",
         "refresh_pull_requests",
         "delete_project",
         "update_issue",

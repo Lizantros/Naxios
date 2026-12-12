@@ -1,3 +1,4 @@
+import { Health, CommandPlan, FocusTools } from './Insights.tsx'
 import { Groups } from './Groups'
 import { Workspace } from './Workspace'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -554,6 +555,7 @@ export default function App() {
               ))}
             </div>
           </GlassPanel>
+          <FocusTools key={snap.active_project_id+selectedIssue.id+snap.repo_path} snap={snap} issue={selectedIssue} refresh={setSnap}/>
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-2 font-mono text-xs opacity-70">
               <GitBranch className="size-3.5" />
@@ -2503,6 +2505,7 @@ export default function App() {
 
               {gitTab === 'checks' && (
                 <div className="flex flex-col gap-4">
+                  <Health key={snap.active_project_id+snap.repo_path} snap={snap}/>
                   <GlassPanel className="flex items-center gap-3 p-4">
                     <div className="w-52">
                       <GlassInput {...inputDarkProps} value={chkName} onValueChange={setChkName} placeholder="Check name" />
@@ -2914,6 +2917,18 @@ export default function App() {
       <GlassDialog open={cmdOpen} onOpenChange={setCmdOpen}>
         <GlassDialogContent className="max-w-lg">
           <GlassDialogTitle>Command Palette</GlassDialogTitle>
+          <div onKeyDown={e=>{
+            if(!['ArrowUp','ArrowDown','Enter'].includes(e.key))return
+            const list=Array.from(e.currentTarget.querySelectorAll<HTMLElement>('input,button:enabled'))
+            const index=list.indexOf(e.target as HTMLElement)
+            if(index<0)return
+            if(e.key==='Enter'){
+              if(index===0){e.preventDefault();list[1]?.focus()}
+              return
+            }
+            e.preventDefault()
+            list[(index+(e.key==='ArrowUp'?-1:1)+list.length)%list.length]?.focus()
+          }}>
           <div className="mt-3">
             <GlassInput
               {...inputDarkProps}
@@ -2924,7 +2939,9 @@ export default function App() {
             />
           </div>
           <div className="mt-3 flex max-h-64 flex-col gap-1 overflow-y-auto pr-2">
+            <CommandPlan key={snap.active_project_id+cmdQuery} query={cmdQuery} snap={snap} refresh={setSnap}/>
             {([
+              ['checks','Project health and saved test reports',/health|stale|todo|tests/i],
               ['simulate', 'Preview a merge or check conflicts', /merg|conflict|simulat/i],
               ['history', 'Show commit history and compare changes', /history|commit|graph|compare|changed/i],
               ['recovery', 'Recover work or create an isolated worktree', /recover|undo|worktree|checkpoint|restore/i],
@@ -2960,6 +2977,7 @@ export default function App() {
                   <span className="flex-1 truncate">{iss.title}</span>
                 </button>
               ))}
+          </div>
           </div>
         </GlassDialogContent>
       </GlassDialog>

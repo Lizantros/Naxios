@@ -4,7 +4,7 @@ import type { AppSnapshot } from './types'
 import { assignments, dependencies, identity } from './planner.mjs'
 
 type Block={id:number,file:string,patch:string,kind:string,binary:boolean,identity:string}
-type Plan={version:string,branch:string,blocks:Block[],staged:string|null}
+type Plan={version:string,branch:string,blocks:Block[],staged:string|null,imports:Record<string,string[]>}
 type Review={branch:string,head:string,steps:{message:string,tree:string,patch:string}[]}
 type Isolated={review:Review,branch:string,destination:string}
 const areas=['Frontend','Backend','Documentation']
@@ -54,7 +54,7 @@ export function Groups({snap,onStage,onRefresh}:{snap:AppSnapshot,onStage:(title
     reorder(next)
   }
   const staged=!!plan?.staged||plan?.staged===null||snap.repo_status.files.some(f=>f.staged)
-  const checks=useMemo(()=>dependencies(plan?.blocks||[],groups,order,plan?.staged),[plan,groups,order])
+  const checks=useMemo(()=>dependencies(plan?.blocks||[],groups,order,plan?.staged,plan?.imports),[plan,groups,order])
   const blocked=checks.warnings.length>0&&!override.trim()
   const invalid=order.some(g=>!items(g).length||!message(g).trim())
   async function stage(blocks:Block[],group:string){
@@ -121,7 +121,7 @@ export function Groups({snap,onStage,onRefresh}:{snap:AppSnapshot,onStage:(title
       {staged&&<p>Commit or unstage the current selection before starting a sequence.</p>}
       <details open={!!checks.warnings.length}>
         <summary>Dependency review · {checks.warnings.length} warnings</summary>
-        <p>Checks newly added relative named JS/TS imports against changed exports. Other dependencies are unverified.</p>
+        <p>Checks direct JS/TS, Python and Rust imports against changed definitions. Dynamic imports and indirect references need manual review.</p>
         {checks.unknown.length>0&&<p>Unknown syntax or file type · {checks.unknown.join(', ')}</p>}
         {plan.staged===null&&<p>Staged diff too large to check.</p>}
         {checks.warnings.map((w,i)=>{

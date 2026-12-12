@@ -1,4 +1,5 @@
 mod activity;
+mod insights;
 mod catalog;
 mod undo;
 mod worktrees;
@@ -530,6 +531,9 @@ impl GitService {
                 ))))
             }
             "worktrees" => Ok(json!(git(path, &["worktree", "list", "--porcelain"])?)),
+            "health" => Self::health(path),
+            "since_tag" => Self::since_tag(path,a),
+            "source_lines" => Self::source_lines(path,a,b),
             "worktree_preview" => Self::worktree_preview(path, a, b),
             "worktree_inventory" => Self::worktree_inventory(path),
             "worktree_overlaps" => Self::overlaps(path),
@@ -1003,6 +1007,25 @@ mod tests {
         assert_eq!(fs::read_to_string(p.join("file")).unwrap(), both);
         assert!(GitService::stage_group(&p, version, &[1]).is_err());
         assert!(git(&p, &["diff"]).unwrap().contains("+two"));
+    }
+
+    #[test]
+    fn release_and_health_are_revision_bound() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        git(&p,&["tag","v1"]).unwrap();
+        fs::write(p.join("app.rs"),"// TODO fix login\n").unwrap();
+        git(&p,&["add","app.rs"]).unwrap();
+        git(&p,&["commit","-m","login"]).unwrap();
+        let read=|op,a,b| GitService::inspect(&p,op,a,b);
+        assert_eq!(read("since_tag","v1","").unwrap()["changes"].as_array().unwrap().len(),1);
+        assert!(read("since_tag","missing","").is_err());
+        let scan=read("health","","").unwrap();
+        assert_eq!(scan["markers"][0]["file"],"app.rs");
+        let rev=scan["head"].as_str().unwrap();
+        assert_eq!(read("source_lines",rev,"app.rs").unwrap(),"// TODO fix login");
+        git(&p,&["commit","--allow-empty","-m","next"]).unwrap();
+        assert!(read("source_lines",rev,"app.rs").is_err());
     }
 
     #[test]

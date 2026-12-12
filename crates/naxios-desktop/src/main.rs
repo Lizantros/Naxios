@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod tasks;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -1216,6 +1217,13 @@ async fn commit_changes(
 }
 
 #[tauri::command]
+async fn task_action(state:State<'_,AppState>,project_id:String,action:String,payload:serde_json::Value)->Result<serde_json::Value,String>{
+    let s=state.0.lock().unwrap();
+    if s.active_project_id!=project_id{return Err("Project changed".into())}
+    tasks::dispatch(&s,&action,payload)
+}
+
+#[tauri::command]
 async fn git_workspace(
     state: State<'_, AppState>,
     project_id: String,
@@ -1301,13 +1309,13 @@ async fn git_workspace(
                 let review=serde_json::from_str(&a).map_err(|e|e.to_string())?;
                 GitService::retire_worktree(&repo,&review).map(serde_json::Value::String)
             }
-            "open_worktree" => {
+            "open_worktree" | "edit_worktree" => {
                 let rows=GitService::inspect(&repo,"worktree_inventory","","").map_err(|e|e.to_string())?;
                 if !rows.as_array().unwrap().iter().any(|row|row["path"]==a&&row["missing"]==false&&row["detail"].is_object()){
                     return Err("Worktree missing. Refresh the list.".to_owned())
                 }
                 let opener=if cfg!(windows){"explorer.exe"}else if cfg!(target_os="macos"){"open"}else{"xdg-open"};
-                std::process::Command::new(opener).arg(PathBuf::from(&a)).spawn().map_err(|e|e.to_string())?;
+                std::process::Command::new(if action=="edit_worktree"{tasks::editor()?}else{PathBuf::from(opener)}).arg(PathBuf::from(&a)).spawn().map_err(|e|e.to_string())?;
                 Ok(serde_json::Value::String(format!("Opened {a}")))
             }
             "isolate" => GitService::isolated_checkout(&repo, &a, &b)
@@ -1616,6 +1624,7 @@ fn main() {
             stage_file,
             unstage_file,
             commit_changes,
+            task_action,
             git_workspace,
             git_fetch,
             git_push,
