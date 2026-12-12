@@ -116,3 +116,13 @@ The Rust workspace test suite checks the desktop command list against the MCP in
 6. **Review ordered patches** shows exactly what each local commit should contain. Start on a local branch with an empty index. Confirm to save a checkpoint and run Git commits with hooks. A failure stops the sequence. Inspect the completed hashes, current index and remaining files before continuing. No push is performed.
 
 MCP clients can call `git_plan_groups` with include_new, then `git_sequence_preview` with the returned version and drafts containing message and ids. Send the complete review to `git_commit_sequence`. For isolated staging use `git_draft_preview` with a single draft including a branch label and pass its result to `git_prepare_draft`. IDs are local to a plan version.
+
+### Managing parallel worktrees
+
+Open **Git → Recovery → Isolated worktrees**. Select a task and starting commit to preview its branch and sibling folder before creation. Expand any checkout to inspect changes, the latest commit, lock state and commits outside the current HEAD. **Open folder** opens the directory in your system file manager. Missing folders retain their registration.
+
+**Check for overlapping edits** compares worktree contents against pairwise merge bases. It highlights shared base-line ranges and treats shared new or binary files as requiring manual review. Results are advisory. This check compares the on-disk checkout, excludes missing folders and limits tracked changes to 150 paths per comparison. Refresh after edits.
+
+Stop external agents and close editors before removing a checkout. Use a Git worktree lock to protect active sessions. Naxios cannot detect every external process. Removal is available in the desktop for clean, unlocked, integrated task siblings from the primary checkout. It preserves the branch, rejects ignored files and does not force removal.
+
+Use MCP git_inspect with worktree_inventory, worktree_overlaps or worktree_preview (base commit and issue ID). Pass the complete preview to git_provision_worktree.
