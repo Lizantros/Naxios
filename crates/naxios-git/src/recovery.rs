@@ -3,6 +3,7 @@ mod insights;
 mod explore;
 mod restore;
 mod maintenance;
+mod schema;
 mod catalog;
 mod undo;
 mod worktrees;
@@ -535,6 +536,7 @@ impl GitService {
             }
             "worktrees" => Ok(json!(git(path, &["worktree", "list", "--porcelain"])?)),
             "health" => Self::health(path),
+            "schema_docs" => schema::inspect(path,a),
             "revision_tree" | "revision_file" | "revision_compare" | "symbol_history" => explore::browse(path,action,a,b),
             "restore_preview" => Self::restore_preview(path,&serde_json::from_str(a).map_err(|_|invalid("Missing restore options"))?),
             "release_preview" => explore::release(path,a,b),

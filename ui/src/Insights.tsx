@@ -16,6 +16,47 @@ function task(s:AppSnapshot,action:string,payload:unknown){
 function Output({value}:{value:string}){
   return value?<pre className="nx-patch max-h-60 overflow-auto whitespace-pre-wrap">{value}</pre>:null
 }
+export function SchemaDocs({snap}){
+  const [folder,change]=useState('migrations')
+  const [schema,set]=useState<any>()
+  const [error,fail]=useState('')
+  const [busy,wait]=useState(false)
+  const [copied,mark]=useState(false)
+  async function scan(){
+    wait(true);fail('');mark(false)
+    try{set(await git(snap,'schema_docs',folder))}
+    catch(e){fail(String(e))}
+    finally{wait(false)}
+  }
+  const link=r=>r.column+' → '+r.table+'.'+(r.target||'(primary key)')
+  const fields=c=>[c.name,c.type,c.pk?'PK '+c.pk:'',c.required?'NOT NULL':''].filter(Boolean).join(' · ')
+  const clean=s=>String(s).replace(/[\r\n\t]/g,' ').replaceAll(String.fromCharCode(96),'ʼ')
+  const markdown=schema?['# SQLite schema',schema.head,'Migrations applied: '+schema.applied.length,
+    ...(schema.failed?['Incomplete. Stopped at '+clean(schema.failed)]:[]),
+    ...schema.tables.flatMap(t=>['','## '+clean(t.name),...t.columns.map(c=>'    '+clean(fields(c))),...t.references.map(r=>'    '+clean(link(r)))])].join('\n'):''
+  return <details><summary>Database schema · SQLite</summary>
+    <p>Read committed SQL migrations in path order. Use a folder with forward migrations only. No connection to your database.</p>
+    <div className="nx-tools">
+      <input aria-label="Migrations folder" value={folder} disabled={busy} onChange={e=>{change(e.target.value);set(null);fail('');mark(false)}}/>
+      <button disabled={busy||!folder} onClick={scan}>{busy?'Reading…':'Generate schema'}</button>
+    </div>
+    {error&&<p role="alert">{error} {schema&&'Showing the previous scan.'}</p>}
+    {schema&&<>
+      <p>{schema.head.slice(0,10)} · {schema.tables.length} tables · {schema.applied.length} migrations applied</p>
+      {schema.failed&&<p role="alert">Unsupported or invalid SQL in {schema.failed}. This file was rolled back. Later migrations were skipped.</p>}
+      <details><summary>Applied files</summary>{schema.applied.map(file=><p key={file}>{file}</p>)}</details>
+      <h3>Relationships</h3>
+      {schema.tables.flatMap(t=>t.references.map(r=><p key={JSON.stringify([t.name,r.id,r.seq])}><strong>{t.name}</strong>.{link(r)}</p>))}
+      {!schema.tables.some(t=>t.references.length)&&<p>No foreign keys in the applied migrations.</p>}
+      {schema.tables.map(t=><details key={t.name}><summary>{t.name} · {t.columns.length} columns</summary>
+        {t.columns.map(c=><p key={c.name}><code>{fields(c)}</code></p>)}
+        {t.references.map(r=><p key={r.id+'-'+r.seq}>{link(r)}</p>)}
+      </details>)}
+      <button onClick={async()=>{try{await navigator.clipboard.writeText(markdown);mark(true)}catch{fail('Select the Markdown preview to copy manually.')}}}>{copied?'Copied':'Copy schema Markdown'}</button>
+      <details><summary>Markdown preview</summary><Output value={markdown}/></details>
+    </>}
+  </details>
+}
 export function Architecture({data,head,show,busy}){
   const map=data.architecture
   const [file,pick]=useState(map.nodes[0]||'')
@@ -95,6 +136,7 @@ export function Health({snap,openIssue}:{snap:AppSnapshot,openIssue:(issue:Issue
   return <section className="nx-workspace">
     <header><h2>Project health</h2><button disabled={busy} onClick={reload}>{busy?'Reading Git…':'Scan HEAD'}</button></header>
     {msg&&<p role="alert">{msg}</p>}
+    <SchemaDocs key={snap.active_project_id+snap.repo_path} snap={snap}/>
     <TimeMachine inspect={(action,a,b)=>git(snap,action,a,b)}/>
     <ReleaseDraft project={snap.active_project_id} inspect={(action,a,b)=>git(snap,action,a,b)}/>
     {scan&&<>

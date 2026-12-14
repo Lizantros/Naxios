@@ -9,6 +9,7 @@ naxios-core = { path = "../naxios-core" }
 serde.workspace = true
 serde_json.workspace = true
 notify.workspace = true
+rusqlite = { workspace = true, features = ["hooks","limits"] }
 uuid.workspace = true
 syn = { version = "2", features = ["full"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
