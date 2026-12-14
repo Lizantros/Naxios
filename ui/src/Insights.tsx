@@ -16,6 +16,42 @@ function task(s:AppSnapshot,action:string,payload:unknown){
 function Output({value}:{value:string}){
   return value?<pre className="nx-patch max-h-60 overflow-auto whitespace-pre-wrap">{value}</pre>:null
 }
+export function Architecture({data,head,show,busy}){
+  const map=data.architecture
+  const [file,pick]=useState(map.nodes[0]||'')
+  const [message,status]=useState('')
+  const outgoing=map.edges.filter(e=>e.file===file)
+  const incoming=map.edges.filter(e=>e.target===file)
+  const unknown=map.unresolved.filter(e=>e.file===file)
+  const summary=map.nodes.length+' modules · '+map.edges.length+' imports · '+map.edges.filter(e=>e.cycle).length+' edges in cycles · '+map.unresolved.length+' unresolved'
+  const limits='Static relative imports only. '+data.skipped+' files skipped.'+(map.truncated?' Partial map (4,000 references).':'')
+  function markdown(){
+    const link=(name,line=1)=>'['+name.replace(/[\\[\]<>\r\n]/g,'_')+'](./'+name.split('/').map(encodeURIComponent).join('/').replaceAll('(','%28').replaceAll(')','%29')+'#L'+line+')'
+    return ['# Module dependencies','',head,'',summary,'',limits,'','## Modules',...map.nodes.map(n=>'- '+link(n)),'','## Imports',
+      ...map.edges.map(e=>'- '+link(e.file,e.line)+' → '+link(e.target)+(e.cycle?' (cycle)':'')),
+      '','## Unresolved references',...map.unresolved.map(e=>'- '+link(e.file,e.line)+' line '+e.line)].join('\n')
+  }
+  return <details><summary>Architecture · {summary}</summary>
+    <small>{limits} Markdown links are relative to the repository root.</small>
+    <div className="nx-tools">
+      <select aria-label="Source module" value={file} onChange={e=>pick(e.target.value)}>
+        {map.nodes.map(n=><option key={n}>{n}</option>)}
+      </select>
+      <button disabled={busy||!file} onClick={()=>show({file,line:1})}>View source</button>
+      <button onClick={async()=>{try{await navigator.clipboard.writeText(markdown());status('Markdown copied.')}catch{status('Copy failed. Select the preview below.')}}}>Copy Markdown</button>
+      <small role="status">{message}</small>
+    </div>
+    {([['Imports',outgoing],['Imported by',incoming],['Unresolved',unknown]] as [string,any[]][]).map(([title,items]:[string,any[]])=>
+      <details key={title}><summary>{title} · {items.length}</summary>
+        <div className="nx-scroll">{items.map((e,i)=><div key={i} className="nx-tools">
+          {e.target&&<button onClick={()=>pick(title==='Imports'?e.target:e.file)}>{title==='Imports'?e.target:e.file}</button>}
+          <button disabled={busy} onClick={()=>show(e)}>{e.file}:{e.line}</button>
+          {e.cycle&&<strong>Cycle</strong>}
+        </div>)}</div>
+      </details>)}
+    <details><summary>Markdown preview</summary><Output value={markdown()}/></details>
+  </details>
+}
 export function Health({snap,openIssue}:{snap:AppSnapshot,openIssue:(issue:Issue)=>void}){
   const [scan,setScan]=useState<any>()
   const [days,setDays]=useState(90)
@@ -67,6 +103,7 @@ export function Health({snap,openIssue}:{snap:AppSnapshot,openIssue:(issue:Issue
         <div className="nx-scroll">{scan.markers?.slice(0,500).map((m,i)=><button key={i} className="nx-row" disabled={busy} onClick={()=>show(m)}>{m.kind} · {m.file}:{m.line}</button>)}</div>
       </details>
       {!data?<p>Maintenance scan unavailable</p>:<>
+        {data.architecture&&<Architecture data={data} head={scan.head} show={show} busy={busy}/>}
         <small>JS/TS, Vue, npm and Markdown · {data.files} files · {data.skipped} skipped · {data.links}{data.more?'+':''} links reviewed. {data.dynamic?'Dynamic loading detected. ':''}Verify candidates manually.</small>
         {[['packages','Possibly unused dependencies'],['functions','Possibly unused functions'],['docs','Documentation to review']].map(([id,label])=>{
           const visible=data[id].filter(m=>!hidden.includes(key(m)))

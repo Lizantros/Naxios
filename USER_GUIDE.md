@@ -173,6 +173,12 @@ In Release notes, enter a base tag and an end revision. The preview includes up 
 
 MCP clients use git_inspect with project_id and action. For revision_tree, revision_file, revision_compare and symbol_history, a is the revision. Supply b as a path filter, exact path, serialized {revision,before,after} or serialized {path,symbol}, respectively. For release_preview, a is a base tag and b is an optional end revision.
 
+## Architecture map
+
+In Git Checks, select Scan HEAD and expand Architecture. Select a module to see incoming and outgoing references. Follow a module or select a file and line to inspect the source. Rescan after commits. Copy Markdown exports the scanned revision and repository-root relative source links without editing files. The same data is under maintenance.architecture in MCP git_inspect with action health.
+
+The map recognizes common single-line relative imports, re-exports and literal require assignments in JavaScript, TypeScript and Vue. It uses the maintenance scan limits and up to 4,000 references. Unresolved links can reflect exclusions, unsupported file types or missing files. Aliases and runtime imports require manual review.
+
 ## Local AI
 
 Open MCP & Agents or an issue's Focus view and expand Local AI. Select one operation, choose Ollama (default port 11434) or llama.cpp (8080), and click Refresh models. The runtime must already be running with an installed model on 127.0.0.1. Save a model, then choose Test connection. The test sends a short fixed prompt with the operation instruction. Repeat for commit messages, classification, review, documentation or conflict resolution. Each project stores its own selections. Remove saved model clears just the selected operation.

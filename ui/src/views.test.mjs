@@ -13,12 +13,16 @@ test('desktop views render accurate actions before any invocation',async()=>{
  const original=Object.getOwnPropertyDescriptor(globalThis,'localStorage')
  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:()=>null}})
  try{
-   const {FocusTools,Health,CommandPlan,McpRegistration}=await server.ssrLoadModule('/src/Insights.tsx')
+   const {FocusTools,Health,Architecture,CommandPlan,McpRegistration}=await server.ssrLoadModule('/src/Insights.tsx')
    const {Groups}=await server.ssrLoadModule('/src/Groups.tsx')
    const issue={id:'NX-8',title:'Login bug',labels:['bug'],agent:'Claude Code',project_id:'a',description:'[Manual](docs/login.md)',status:'Todo',criteria:[]}
    const snap={active_project_id:'a',repo_path:'fixture',projects:[{id:'a',name:'Demo'},{id:'b',name:'Another'}],
      repo_status:{branch:'feature/test',files:[]},using_real_repo:true,issues:[issue],sprints:[],pre_push_checks:[]}
    const render=(component,extra={})=>renderToStaticMarkup(createElement(component,{snap,issue,...extra}))
+   const map=render(Architecture,{head:'fixture-sha',data:{skipped:0,architecture:{nodes:['a b.ts','b.ts'],edges:[{file:'a b.ts',line:4,target:'b.ts',cycle:false}],unresolved:[]}}})
+   assert.match(map,/a%20b.ts#L4/)
+   assert.match(map,/fixture-sha/)
+   assert.match(map,/2 modules/)
    const command=query=>render(CommandPlan,{query})
    assert.match(command('assign one bug to Codex'),/Demo.*feature\/test.*NX-8/s)
    assert.match(command('assign one bug to Codex'),/disabled=""/)
