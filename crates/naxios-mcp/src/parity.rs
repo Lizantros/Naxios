@@ -95,6 +95,39 @@ fn desktop_commands_are_accounted_for() {
 }
 
 #[test]
+fn inspect_historical_files_and_release_over_mcp() {
+    let storage = Storage::open_in_memory().unwrap();
+    let repo = std::env::current_exe().unwrap().parent().unwrap().join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let result = std::process::Command::new("git").current_dir(&repo)
+            .args(["-c","user.name=Fixture","-c","user.email=test@example.invalid","-c","commit.gpgsign=false"])
+            .args(args).output().unwrap();
+        assert!(result.status.success(),"{:?}",result.stderr);
+    };
+    git(&["init","-b","main"]);
+    git(&["commit","--allow-empty","-m","base"]);
+    git(&["tag","v1.0.0"]);
+    std::fs::write(repo.join("sample.rs"),"fn hello() {}\n").unwrap();
+    git(&["add","sample.rs"]);
+    git(&["commit","-m","feat: greeting"]);
+    storage.attach_repository("proj-pf",repo.to_str().unwrap()).unwrap();
+    let server=McpServer::new(storage,"claude-code");
+    let inspect=|action:&str,a:&str,b:&str|{
+        server.call_tool("claude-code","git_inspect",&json!({"project_id":"proj-pf","action":action,"a":a,"b":b})).unwrap()
+    };
+    let tree=inspect("revision_tree","HEAD","");
+    assert_eq!(tree["files"],json!(["sample.rs"]));
+    assert_eq!(inspect("revision_file","HEAD","sample.rs")["text"],"fn hello() {}\n");
+    let args=json!({"revision":"HEAD","before":"sample.rs","after":"sample.rs"});
+    assert_eq!(inspect("revision_compare","HEAD",&args.to_string())["patch"],"");
+    let symbol=json!({"path":"sample.rs","symbol":"hello"});
+    assert!(inspect("symbol_history","HEAD",&symbol.to_string())["log"].as_str().unwrap().contains("greeting"));
+    assert_eq!(inspect("release_preview","v1.0.0","HEAD")["suggested"],"v1.1.0");
+    std::fs::remove_dir_all(repo).unwrap();
+}
+
+#[test]
 fn retry_safe_issue_edits_and_scope() {
     let server = McpServer::new(Storage::open_in_memory().unwrap(), "claude-code");
     let call = |name, args: Value| server.call_tool("claude-code", name, &args);
