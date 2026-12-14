@@ -47,6 +47,7 @@ test('desktop views render accurate actions before any invocation',async()=>{
    assert.match(focus,/Insert issue brief/)
    assert.match(focus,/disabled="">Run locally/)
    assert.doesNotMatch(focus,/checked=""[^>]*\/> Allow MCP clients/)
+   assert.match(render(Health),/Generate schema/)
    assert.match(render(Health),/Browse revision/)
    assert.doesNotMatch(render(Health),/Confirm (add|replace|delete)/)
    assert.match(render(Health),/disabled="">Preview release/)

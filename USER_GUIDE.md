@@ -173,6 +173,12 @@ In Release notes, enter a base tag and an end revision. The preview includes up 
 
 MCP clients use git_inspect with project_id and action. For revision_tree, revision_file, revision_compare and symbol_history, a is the revision. Supply b as a path filter, exact path, serialized {revision,before,after} or serialized {path,symbol}, respectively. For release_preview, a is a base tag and b is an optional end revision.
 
+## Database schema
+
+In Git Checks, expand Database schema and select a folder containing only forward SQLite migrations. Generate schema reads committed .sql files at HEAD recursively in lexical path order, skipping down.sql and *.down.sql. Use zero-padded filenames. Up to 100 files, 256 KB each and 2 MB in total are supported. The MCP equivalent is git_inspect with action schema_docs and the folder as a.
+
+The scan reconstructs common CREATE TABLE, CREATE INDEX and ADD COLUMN operations in a disposable in-memory database. It stops at the first invalid or unsupported file and rolls back that file. Data writes, explicit transactions, attachments and PRAGMAs are unsupported. Review the applied files before copying the Markdown reference. Declared foreign keys may point to tables not yet created.
+
 ## Architecture map
 
 In Git Checks, select Scan HEAD and expand Architecture. Select a module to see incoming and outgoing references. Follow a module or select a file and line to inspect the source. Rescan after commits. Copy Markdown exports the scanned revision and repository-root relative source links without editing files. The same data is under maintenance.architecture in MCP git_inspect with action health.
