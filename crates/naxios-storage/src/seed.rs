@@ -323,6 +323,11 @@ pub fn seed_initial_data(storage: &Storage) -> CoreResult<()> {
         reason: "Push 2 commits for Price comparison to origin".into(),
         created_at: "22:43:22".into(),
         status: ApprovalStatus::Pending,
+        project_id: Some("proj-pf".into()),
+        args_hash: None,
+        revision: None,
+        expires_at: None,
+        consumed_at: None,
     })?;
 
     // Audit log (inserted oldest -> newest so DESC order shows latest or exact sequence)

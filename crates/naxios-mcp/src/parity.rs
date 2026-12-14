@@ -1,12 +1,8 @@
 use super::*;
 use std::collections::BTreeSet;
 
-// Keep uncovered commands explicit so a new desktop action cannot silently
-// disappear from the MCP backlog. A mapping is not an integration test.
-#[test]
-fn desktop_commands_are_accounted_for() {
-    let source = include_str!("../../naxios-desktop/src/main.rs");
-    let commands: BTreeSet<_> = source
+fn extract_tauri_commands(source: &str) -> BTreeSet<String> {
+    source
         .split_once("generate_handler![")
         .unwrap()
         .1
@@ -16,16 +12,77 @@ fn desktop_commands_are_accounted_for() {
         .split(',')
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .collect();
+        .map(String::from)
+        .collect()
+}
+
+fn extract_git_workspace_subactions(source: &str) -> BTreeSet<String> {
+    let body = source
+        .split_once("match action.as_str() {")
+        .expect("git_workspace match block missing")
+        .1
+        .split_once("_ => GitService::inspect")
+        .expect("git_workspace fallback arm missing")
+        .0;
+    let mut actions = BTreeSet::new();
+    for line in body.lines() {
+        let trimmed = line.trim();
+        if let Some((lhs, _)) = trimmed.split_once("=>") {
+            for part in lhs.split('|') {
+                let p = part.trim();
+                if p.starts_with('"') && p.ends_with('"') && p.len() > 2 {
+                    actions.insert(p[1..p.len() - 1].to_string());
+                }
+            }
+        }
+    }
+    actions
+}
+
+fn extract_action_comparisons(source: &str) -> BTreeSet<String> {
+    let mut actions = BTreeSet::new();
+    let mut rest = source;
+    while let Some(idx) = rest.find("action") {
+        rest = &rest[idx + 6..];
+        let trimmed = rest.trim_start();
+        if let Some(after_eq) = trimmed.strip_prefix("==") {
+            let after_ws = after_eq.trim_start();
+            if let Some(after_q) = after_ws.strip_prefix('"') {
+                if let Some(end) = after_q.find('"') {
+                    let name = &after_q[..end];
+                    if !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
+                        actions.insert(name.to_string());
+                    }
+                }
+            }
+        }
+    }
+    actions
+}
+
+fn verify_desktop_commands(source: &str) -> Result<(), String> {
+    let commands = extract_tauri_commands(source);
     let definitions = McpServer::tool_definitions();
     let mut names = BTreeSet::new();
     for tool in &definitions {
-        assert!(names.insert(tool["name"].as_str().unwrap()), "Duplicate tool {}",tool["name"]);
+        let name = tool["name"].as_str().ok_or("Tool missing name")?;
+        if !names.insert(name) {
+            return Err(format!("Duplicate tool {name}"));
+        }
+        let desc = tool["description"].as_str().unwrap_or("").trim();
+        if desc.is_empty() {
+            return Err(format!("Tool {name} missing description"));
+        }
         let schema = &tool["inputSchema"];
-        assert_eq!(schema["type"], "object");
+        if schema["type"] != "object" {
+            return Err(format!("Tool {name} schema type must be object"));
+        }
         if let Some(keys) = schema["required"].as_array() {
             for key in keys {
-                assert!(schema["properties"].get(key.as_str().unwrap()).is_some())
+                let k = key.as_str().ok_or("Non-string required key")?;
+                if schema["properties"].get(k).is_none() {
+                    return Err(format!("Tool {name} required key {k} missing from properties"));
+                }
             }
         }
     }
@@ -43,8 +100,10 @@ fn desktop_commands_are_accounted_for() {
         "git_push",
         "add_check",
     ] {
-        assert!(names.contains(name), "{name}");
-        covered.insert(name);
+        if !names.contains(name) {
+            return Err(format!("Mapped MCP tool missing: {name}"));
+        }
+        covered.insert(name.to_string());
     }
     for (desktop, tool) in [
         ("toggle_criterion", "set_criterion"),
@@ -60,20 +119,24 @@ fn desktop_commands_are_accounted_for() {
         ("switch_branch", "git_select_branch"),
         ("create_branch", "git_select_branch"),
     ] {
-        assert!(names.contains(tool), "{tool}");
-        covered.insert(desktop);
+        if !names.contains(tool) {
+            return Err(format!("Mapped MCP tool missing: {tool}"));
+        }
+        covered.insert(desktop.to_string());
     }
-    // User selection, repository attachment and access controls belong to the desktop.
-    covered.extend([
-        "select_project",
-        "select_diff_file",
-        "attach_repo",
-        "cycle_permission",
-        "resolve_approval",
-        "mcp_registration",
-    ]);
-    // Open parity gaps. Move each command above when it has a counterpart.
-    covered.extend([
+    // Documented human/desktop-only exceptions (no client may self-approve, self-elevate, or attach arbitrary paths):
+    for (cmd, _rationale) in [
+        ("select_project", "Desktop UI active view selection"),
+        ("select_diff_file", "Desktop UI diff viewer selection"),
+        ("attach_repo", "Human-only local filesystem repository attachment"),
+        ("cycle_permission", "Human-only MCP client permission control"),
+        ("resolve_approval", "Human-only approval decision gate"),
+        ("mcp_registration", "Human-only client registration and config writer"),
+    ] {
+        covered.insert(cmd.to_string());
+    }
+    // Explicit open parity gaps (tracked in roadmap Lot 1 / 05.2–05.4).
+    for gap in [
         "task_action",
         "refresh_pull_requests",
         "delete_project",
@@ -90,8 +153,169 @@ fn desktop_commands_are_accounted_for() {
         "toggle_check",
         "delete_check",
         "run_check",
-    ]);
-    assert_eq!(commands, covered);
+    ] {
+        covered.insert(gap.to_string());
+    }
+    let uncovered: Vec<_> = commands.difference(&covered).cloned().collect();
+    let stale: Vec<_> = covered.difference(&commands).cloned().collect();
+    if !uncovered.is_empty() || !stale.is_empty() {
+        return Err(format!(
+            "Command parity mismatch: uncovered={uncovered:?}, stale={stale:?}"
+        ));
+    }
+    Ok(())
+}
+
+fn verify_desktop_subactions(main_src: &str, focus_src: &str, tasks_src: &str) -> Result<(), String> {
+    let definitions = McpServer::tool_definitions();
+    let tool_names: BTreeSet<&str> = definitions
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+
+    // 1. git_workspace sub-actions
+    let git_subactions = extract_git_workspace_subactions(main_src);
+    let mut covered_git = BTreeSet::new();
+    for (sub, tool) in [
+        ("groups", "git_plan_groups"),
+        ("draft_preview", "git_draft_preview"),
+        ("prepare_draft", "git_prepare_draft"),
+        ("sequence_preview", "git_sequence_preview"),
+        ("commit_sequence", "git_commit_sequence"),
+        ("restore_reviewed", "git_restore_reviewed"),
+        ("abort_reviewed", "git_abort_merge"),
+        ("move_local_branch", "git_move_branch"),
+        ("apply_revert", "git_revert"),
+        ("stage_group", "git_stage_group"),
+        ("restore_hunk", "git_restore_hunk"),
+        ("restore_index", "git_restore_index"),
+        ("merge_reviewed", "git_apply_preview"),
+        ("apply_preview", "git_apply_preview"),
+        ("checkpoint", "git_capture_reviewed"),
+        ("pin", "git_pin"),
+        ("unpin", "git_pin"),
+        ("archive", "git_archive"),
+        ("unarchive", "git_unarchive"),
+        ("recover", "git_recover"),
+        ("provision_worktree", "git_provision_worktree"),
+        ("isolate", "git_worktree"),
+    ] {
+        if !tool_names.contains(tool) {
+            return Err(format!("Missing MCP tool {tool} for git_workspace::{sub}"));
+        }
+        covered_git.insert(sub.to_string());
+    }
+    // Documented desktop-only OS shell openers
+    for desktop_only in ["open_worktree", "edit_worktree"] {
+        covered_git.insert(desktop_only.to_string());
+    }
+    // Explicit open parity gaps for git_workspace sub-actions
+    for gap in ["resume_sequence", "retire_worktree"] {
+        covered_git.insert(gap.to_string());
+    }
+    let uncovered_git: Vec<_> = git_subactions.difference(&covered_git).cloned().collect();
+    let stale_git: Vec<_> = covered_git.difference(&git_subactions).cloned().collect();
+    if !uncovered_git.is_empty() || !stale_git.is_empty() {
+        return Err(format!(
+            "git_workspace sub-action parity mismatch: uncovered={uncovered_git:?}, stale={stale_git:?}"
+        ));
+    }
+
+    // 2. task_action sub-actions (focus.rs + tasks.rs + main.rs local_*)
+    let mut task_subactions = BTreeSet::new();
+    task_subactions.extend(extract_action_comparisons(focus_src));
+    task_subactions.extend(extract_action_comparisons(tasks_src));
+    for main_local in ["local_models", "local_run"] {
+        if main_src.contains(&format!("\"{main_local}\"")) {
+            task_subactions.insert(main_local.to_string());
+        }
+    }
+    let mut covered_tasks = BTreeSet::new();
+    for (sub, tool) in [
+        ("issue_times", "get_issue_activity"),
+        ("budget", "get_agent_budget"),
+        ("history", "list_agent_runs"),
+        ("local_run", "run_local_model"),
+    ] {
+        if !tool_names.contains(tool) {
+            return Err(format!("Missing MCP tool {tool} for task_action::{sub}"));
+        }
+        covered_tasks.insert(sub.to_string());
+    }
+    // Documented desktop-only or open 05.4 parity gaps (must remain explicit)
+    for explicit in [
+        "focus_poll",
+        "focus_stop",
+        "focus_review",
+        "focus_merge",
+        "providers",
+        "plan",
+        "set_budget",
+        "read_link",
+        "apply_edit",
+        "poll",
+        "stop",
+        "local_models",
+    ] {
+        covered_tasks.insert(explicit.to_string());
+    }
+    let uncovered_tasks: Vec<_> = task_subactions.difference(&covered_tasks).cloned().collect();
+    if !uncovered_tasks.is_empty() {
+        return Err(format!(
+            "task_action sub-action parity mismatch: uncovered={uncovered_tasks:?}"
+        ));
+    }
+    Ok(())
+}
+
+// Keep uncovered commands and sub-actions explicit so a new desktop action cannot silently
+// disappear from the MCP backlog. A mapping is not an integration test.
+#[test]
+fn desktop_commands_are_accounted_for() {
+    let main_src = include_str!("../../naxios-desktop/src/main.rs");
+    let focus_src = include_str!("../../naxios-desktop/src/focus.rs");
+    let tasks_src = include_str!("../../naxios-desktop/src/tasks.rs");
+    verify_desktop_commands(main_src).unwrap();
+    verify_desktop_subactions(main_src, focus_src, tasks_src).unwrap();
+}
+
+#[test]
+fn uncovered_command_and_subaction_fail_parity_check() {
+    let main_src = include_str!("../../naxios-desktop/src/main.rs");
+    let focus_src = include_str!("../../naxios-desktop/src/focus.rs");
+    let tasks_src = include_str!("../../naxios-desktop/src/tasks.rs");
+
+    // Inject a synthetic uncovered Tauri command
+    let with_fake_cmd = main_src.replacen(
+        "resolve_approval,",
+        "resolve_approval,\n            fake_uncovered_desktop_cmd,",
+        1,
+    );
+    let cmd_err = verify_desktop_commands(&with_fake_cmd).unwrap_err();
+    assert!(
+        cmd_err.contains("fake_uncovered_desktop_cmd"),
+        "Expected uncovered command error, got: {cmd_err}"
+    );
+
+    // Inject a synthetic uncovered git_workspace sub-action
+    let with_fake_sub = main_src.replacen(
+        "\"isolate\" =>",
+        "\"fake_uncovered_subaction\" => Ok(serde_json::Value::Null),\n            \"isolate\" =>",
+        1,
+    );
+    let sub_err = verify_desktop_subactions(&with_fake_sub, focus_src, tasks_src).unwrap_err();
+    assert!(
+        sub_err.contains("fake_uncovered_subaction"),
+        "Expected uncovered sub-action error, got: {sub_err}"
+    );
+
+    // Inject a synthetic uncovered task_action sub-action
+    let with_fake_task = format!("{tasks_src}\nfn _t(action: &str) {{ if action == \"fake_task_sub\" {{}} }}");
+    let task_err = verify_desktop_subactions(main_src, focus_src, &with_fake_task).unwrap_err();
+    assert!(
+        task_err.contains("fake_task_sub"),
+        "Expected uncovered task sub-action error, got: {task_err}"
+    );
 }
 
 #[test]

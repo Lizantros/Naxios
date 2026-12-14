@@ -137,7 +137,9 @@ impl McpServer {
             .ok_or_else(|| CoreError::NotFound(format!("Tool '{name}'")))?;
         let bad = || CoreError::InvalidInput("Missing or invalid tool arguments".into());
         let fields = tool["inputSchema"]["properties"].as_object().unwrap();
-        if args.as_object().ok_or_else(bad)?.len() != fields.len()
+        let arg_map = args.as_object().ok_or_else(bad)?;
+        let allowed_extra = usize::from(arg_map.contains_key("approval_id"));
+        if arg_map.len() != fields.len() + allowed_extra
             || fields.keys().any(|k| args.get(k).is_none())
         {
             return Err(bad());
@@ -150,7 +152,7 @@ impl McpServer {
                 .ok_or_else(bad)
         };
         let project = required("project_id")?;
-        let c = self.enforce_permission(client, cap, name, project)?;
+        let c = self.enforce_permission_bound(client, cap, name, project, Some(project), args, None)?;
         let linked = self
             .storage
             .list_projects(None)?
