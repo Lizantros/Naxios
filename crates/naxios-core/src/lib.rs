@@ -5,6 +5,7 @@ pub mod models;
 pub mod outbound;
 pub mod permissions;
 pub mod planner;
+pub mod release;
 pub mod schedule;
 
 pub use docs::*;
@@ -14,6 +15,7 @@ pub use models::*;
 pub use outbound::*;
 pub use permissions::*;
 pub use planner::*;
+pub use release::*;
 pub use schedule::*;
 
 use thiserror::Error;

@@ -1,0 +1,42 @@
+name: Naxios CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  rust-and-mcp-parity:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run Rust workspace tests (including 05.1 MCP parity)
+        run: cargo test --workspace
+      - name: Build desktop and MCP binaries
+        run: cargo build -p naxios-desktop -p naxios-mcp
+
+  ui-tests-and-build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install UI dependencies
+        working-directory: ui
+        shell: pwsh
+        run: npm ci
+      - name: Run UI node tests
+        shell: pwsh
+        run: |
+          $tests = Get-ChildItem ui/src -Filter '*.test.mjs' | ForEach-Object { $_.FullName }
+          node --test @tests
+      - name: TypeScript check
+        working-directory: ui
+        shell: pwsh
+        run: .\node_modules\.bin\tsc.cmd --noEmit
+      - name: Vite build
+        working-directory: ui
+        shell: pwsh
+        run: npm run build -- --configLoader runner
