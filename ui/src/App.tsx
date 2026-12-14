@@ -1,4 +1,6 @@
 import { LocalAI } from './LocalAI'
+import { StorageHealthPanel } from './StorageHealth'
+import { EngineeringSuitePanel } from './EngineeringSuite'
 import { Health, CommandPlan, FocusTools, McpRegistration } from './Insights.tsx'
 import { Groups } from './Groups'
 import { Workspace } from './Workspace'
@@ -138,9 +140,10 @@ const PRIO_COLOR: Record<Priority, string> = {
 
 export default function App() {
   const [dark, setDark] = useState<boolean>(() => localStorage.getItem('naxios_theme') === 'dark')
-  const [lang, setLang] = useState<Language>(
-    () => (localStorage.getItem('naxios_lang') as Language) || 'Fr',
-  )
+  const [lang, setLang] = useState<Language>(() => {
+    const stored = localStorage.getItem('naxios_lang')
+    return stored === 'En' || stored === 'Fr' || stored === 'De' ? stored : 'Fr'
+  })
   const [showSplash, setShowSplash] = useState(true)
   const [snap, setSnap] = useState<AppSnapshot | null>(null)
   const [toast, setToast] = useState<string | null>(null)
@@ -234,14 +237,16 @@ export default function App() {
     localStorage.setItem('naxios_lang', lang)
   }, [lang])
 
+  // C6: Never depend on commitMsg in loadState so typing does not re-fetch get_state on every keystroke.
   const loadState = useCallback(async () => {
     const s = await api.getState()
     setSnap(s)
     setRepoInput(s.repo_path)
-    if (s.repo_status.suggestion && !commitMsg) {
-      setCommitMsg(s.repo_status.suggestion.message)
+    if (s.repo_status.suggestion) {
+      const suggestionMsg = s.repo_status.suggestion.message
+      setCommitMsg((prev) => (prev ? prev : suggestionMsg))
     }
-  }, [commitMsg])
+  }, [])
 
   useEffect(() => {
     void loadState()
@@ -261,8 +266,20 @@ export default function App() {
         const change = await api.planningUpdates(projectId, revision)
         if (!active || !change) return
         revision = change.revision
-        const { issues, sprints, activity } = change
-        setSnap(prev => prev?.active_project_id === projectId ? { ...prev, issues, sprints, activity } : prev)
+        const { issues, sprints, activity, approvals, audit_log, mcp_clients } = change
+        setSnap((prev) =>
+          prev?.active_project_id === projectId
+            ? {
+                ...prev,
+                issues,
+                sprints,
+                activity,
+                approvals: approvals ?? prev.approvals,
+                audit_log: audit_log ?? prev.audit_log,
+                mcp_clients: mcp_clients ?? prev.mcp_clients,
+              }
+            : prev,
+        )
       } catch (error) {
         console.warn('Could not refresh project activity', error)
       } finally {
@@ -299,53 +316,79 @@ export default function App() {
   }, [snap?.current_diff])
 
   // Non-blocking auto-refresh of local Git status every 6s while viewing Git tab.
-  // Skips re-render if nothing changed so there are zero stutters!
+  // Guarded by active flag & project_id so switching projects never overwrites state (H11).
   useEffect(() => {
     if (route !== 'project' || tab !== 'git') return
+    const expectedProjectId = snap?.active_project_id
+    let active = true
     const id = window.setInterval(() => {
-      if (shippingPr || dragGitFile || dragBlockPayload) return
-      void api.getState().then((next) => {
-        setSnap((prev) => {
-          if (!prev) return next
-          const prevSig = JSON.stringify([
-            prev.repo_status.branch,
-            prev.repo_status.ahead,
-            prev.repo_status.files,
-            prev.branch_committed_files,
-            prev.current_diff.path,
-            prev.current_diff.additions,
-            prev.current_diff.deletions,
-            prev.current_diff.lines.length,
-            prev.conflicts.length,
-          ])
-          const nextSig = JSON.stringify([
-            next.repo_status.branch,
-            next.repo_status.ahead,
-            next.repo_status.files,
-            next.branch_committed_files,
-            next.current_diff.path,
-            next.current_diff.additions,
-            next.current_diff.deletions,
-            next.current_diff.lines.length,
-            next.conflicts.length,
-          ])
-          return prevSig === nextSig ? prev : next
+      if (!active || shippingPr || dragGitFile || dragBlockPayload) return
+      void api
+        .getState()
+        .then((next) => {
+          if (!active) return
+          setSnap((prev) => {
+            if (!prev) return next
+            if (expectedProjectId && prev.active_project_id !== next.active_project_id) return prev
+            const prevSig = JSON.stringify([
+              prev.repo_status.branch,
+              prev.repo_status.ahead,
+              prev.repo_status.behind,
+              prev.repo_status.branches,
+              prev.repo_status.files,
+              prev.branch_committed_files,
+              prev.current_diff.path,
+              prev.current_diff.additions,
+              prev.current_diff.deletions,
+              prev.current_diff.lines.length,
+              prev.conflicts.length,
+              prev.recent_commits.length,
+            ])
+            const nextSig = JSON.stringify([
+              next.repo_status.branch,
+              next.repo_status.ahead,
+              next.repo_status.behind,
+              next.repo_status.branches,
+              next.repo_status.files,
+              next.branch_committed_files,
+              next.current_diff.path,
+              next.current_diff.additions,
+              next.current_diff.deletions,
+              next.current_diff.lines.length,
+              next.conflicts.length,
+              next.recent_commits.length,
+            ])
+            return prevSig === nextSig ? prev : next
+          })
         })
-      })
+        .catch(() => {})
     }, 6000)
-    return () => clearInterval(id)
-  }, [route, tab, shippingPr, dragGitFile, dragBlockPayload])
+    return () => {
+      active = false
+      clearInterval(id)
+    }
+  }, [route, tab, shippingPr, dragGitFile, dragBlockPayload, snap?.active_project_id])
 
-  // Rate-limit-safe automatic GitHub sync every 90s (40 req/hr << 5,000 req/hr GitHub limit)
+  // Rate-limit-safe automatic GitHub sync every 90s (cancelled on project switch — C8)
   useEffect(() => {
     if (!snap?.using_real_repo) return
+    const expectedProjectId = snap.active_project_id
+    let active = true
     const id = window.setInterval(() => {
+      if (!active) return
       void api
         .syncGitHubIssues()
-        .then(([nextSnap]) => setSnap(nextSnap))
+        .then(([nextSnap]) => {
+          if (active && nextSnap.active_project_id === expectedProjectId) {
+            setSnap(nextSnap)
+          }
+        })
         .catch(() => {})
     }, 90_000)
-    return () => clearInterval(id)
+    return () => {
+      active = false
+      clearInterval(id)
+    }
   }, [snap?.using_real_repo, snap?.active_project_id])
 
   useEffect(() => {
@@ -363,8 +406,20 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (selectedIssueId) {
-      void api.listComments(selectedIssueId).then(setComments)
+    if (!selectedIssueId) {
+      setComments([])
+      return
+    }
+    let active = true
+    setComments([])
+    void api
+      .listComments(selectedIssueId)
+      .then((list) => {
+        if (active) setComments(list)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
     }
   }, [selectedIssueId])
 
@@ -593,7 +648,6 @@ export default function App() {
 
   return (
     <div
-      key={dark ? 'dark-shell' : 'light-shell'}
       className={`flex h-screen w-screen flex-col overflow-hidden ${
         dark ? 'naxios-bg-dark' : 'naxios-bg-light'
       }`}
@@ -641,6 +695,13 @@ export default function App() {
                       setRepoInput(s.repo_path)
                       setRoute('project')
                       setSelectedIssueId(null)
+                      setCommitMsg('')
+                      setGitLinkedIssueId(null)
+                      setSearch('')
+                      setPrioFilter('All')
+                      setEditing(false)
+                      setComments([])
+                      setDeleteConfirmIssue(null)
                     })
                   }
                 >
@@ -723,7 +784,7 @@ export default function App() {
             aria-label="Workspace navigation"
             orientation="vertical"
             size="lg"
-            value={route === 'project' ? 'projects' : route === 'settings' ? null : route}
+            value={route === 'project' || route === 'settings' ? null : route}
             onValueChange={(v) => {
               setRoute(v as SidebarRoute)
               setSelectedIssueId(null)
@@ -756,12 +817,18 @@ export default function App() {
         {/* Main Scrollable Content */}
         <main className="min-w-0 flex-1 overflow-y-auto px-8 py-6">
           {toast && (
-            <GlassPanel className="mb-4 flex items-center justify-between px-4 py-2.5 text-xs">
-              <span>{toast}</span>
-              <button onClick={() => setToast(null)} className="cursor-pointer opacity-70 hover:opacity-100">
-                <X className="size-3.5" />
-              </button>
-            </GlassPanel>
+            <div role="status" aria-live="polite">
+              <GlassPanel className="mb-4 flex items-center justify-between px-4 py-2.5 text-xs">
+                <span>{toast}</span>
+                <button
+                  aria-label="Dismiss notification"
+                  onClick={() => setToast(null)}
+                  className="cursor-pointer opacity-70 hover:opacity-100"
+                >
+                  <X className="size-3.5" />
+                </button>
+              </GlassPanel>
+            </div>
           )}
 
           {/* ---------- ISSUE DETAIL ---------- */}
@@ -1775,7 +1842,7 @@ export default function App() {
                             size="sm"
                             material="tinted"
                             className={btnEmerald}
-                            disabled={shippingPr || !onFeatureBranch}
+                            disabled={shippingPr || !onFeatureBranch || (targetBranch != null && !onTargetBranch)}
                             onClick={() => {
                               setShippingPr(true)
                               void api
@@ -2747,8 +2814,13 @@ export default function App() {
                         <GlassButton
                           size="sm"
                           material="tinted"
+                          aria-label={`Delete project ${p.name}`}
                           className={btnRose}
-                          onClick={() => void api.deleteProject(p.id).then(setSnap)}
+                          onClick={() => {
+                            if (window.confirm(`Delete project "${p.name}" from Naxios? Local Git files on disk will NOT be deleted.`)) {
+                              void api.deleteProject(p.id).then(setSnap).catch((e) => notify(String(e)))
+                            }
+                          }}
                         >
                           <Trash2 className="size-3.5" />
                         </GlassButton>
@@ -2791,7 +2863,7 @@ export default function App() {
                     }`}
                   >
                     <span>{cl.name}</span>
-                    <span className="font-mono text-xs opacity-60">{cl.transport}</span>
+                    <span className="font-mono text-xs opacity-60">{cl.mode_label}</span>
                   </button>
                 ))}
               </GlassPanel>
@@ -2826,6 +2898,71 @@ export default function App() {
                         </span>
                       </span>
                     </GlassButton>
+                  ))}
+                </div>
+
+                {/* M1: Pending MCP Approval Queue + Audit Log */}
+                <div className="mt-2 flex flex-col gap-2 border-t border-black/10 pt-4 dark:border-white/10">
+                  <h2 className="text-sm font-semibold">
+                    Approval Requests ({snap.approvals.filter((a) => a.status === 'Pending').length} pending)
+                  </h2>
+                  {snap.approvals.length === 0 ? (
+                    <p className="text-xs opacity-60">No approval requests recorded.</p>
+                  ) : (
+                    snap.approvals.slice(0, 12).map((appr) => (
+                      <div
+                        key={appr.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/10 px-3 py-2 text-xs dark:border-white/10"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <span className="font-semibold">{appr.client_name}</span> ·{' '}
+                          <span className="font-mono">{appr.action}</span> → {appr.target}
+                          <div className="opacity-65">
+                            {appr.created_at} · Status: <strong>{appr.status}</strong>
+                          </div>
+                        </div>
+                        {appr.status === 'Pending' && (
+                          <div className="flex gap-1.5">
+                            <GlassButton
+                              size="sm"
+                              material="tinted"
+                              className={btnEmerald}
+                              onClick={() =>
+                                void api.resolveApproval(appr.id, true).then(setSnap)
+                              }
+                            >
+                              Approve
+                            </GlassButton>
+                            <GlassButton
+                              size="sm"
+                              material="tinted"
+                              className={btnRose}
+                              onClick={() =>
+                                void api.resolveApproval(appr.id, false).then(setSnap)
+                              }
+                            >
+                              Reject
+                            </GlassButton>
+                          </div>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <div className="mt-2 flex flex-col gap-1.5 border-t border-black/10 pt-4 dark:border-white/10">
+                  <h2 className="text-sm font-semibold">Recent MCP Audit Log</h2>
+                  {snap.audit_log.slice(0, 12).map((aud) => (
+                    <div
+                      key={aud.id}
+                      className="flex items-center justify-between gap-2 text-xs opacity-80"
+                    >
+                      <span className="truncate">
+                        <span className="font-mono opacity-60">{aud.time_label}</span> ·{' '}
+                        <strong>{aud.client_name}</strong> · <span className="font-mono">{aud.action}</span> ({aud.target})
+                      </span>
+                      <span className="font-mono text-[11px]">{aud.result}</span>
+                    </div>
                   ))}
                 </div>
               </GlassPanel>
@@ -2922,6 +3059,9 @@ export default function App() {
                   <Play className="mr-1.5 size-3.5" /> Play
                 </GlassButton>
               </GlassPanel>
+
+              <StorageHealthPanel snap={snap} refresh={setSnap} />
+              <EngineeringSuitePanel snap={snap} />
             </div>
           )}
         </main>

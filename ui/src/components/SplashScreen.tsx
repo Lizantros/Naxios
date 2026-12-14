@@ -25,6 +25,26 @@ export function SplashScreen({ dark, onDone }: SplashScreenProps) {
     return () => timers.forEach(clearTimeout)
   }, [])
 
+  const finish = () => {
+    setFading(true)
+    window.setTimeout(onDone, 250)
+  }
+
+  useEffect(() => {
+    // H12: Never permanently lock users out if MP4 playback fails or is blocked by WebView2.
+    const fallback = window.setTimeout(finish, 4500)
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') {
+        finish()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.clearTimeout(fallback)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [])
+
   const handleEnded = () => {
     const next = loopsDone + 1
     setLoopsDone(next)
@@ -32,17 +52,17 @@ export function SplashScreen({ dark, onDone }: SplashScreenProps) {
       const v = videoRef.current
       if (v) {
         v.currentTime = 0
-        void v.play()
+        void v.play().catch(finish)
       }
     } else {
-      setFading(true)
-      window.setTimeout(onDone, 360)
+      finish()
     }
   }
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex items-end justify-center overflow-hidden transition-opacity duration-350 ${
+      onClick={finish}
+      className={`fixed inset-0 z-50 flex cursor-pointer items-end justify-center overflow-hidden transition-opacity duration-350 ${
         fading ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
     >
@@ -53,6 +73,7 @@ export function SplashScreen({ dark, onDone }: SplashScreenProps) {
         muted
         playsInline
         onEnded={handleEnded}
+        onError={finish}
         className="absolute inset-0 h-full w-full object-cover"
       />
 
