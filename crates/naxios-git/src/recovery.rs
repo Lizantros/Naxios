@@ -1627,4 +1627,32 @@ mod tests {
             3
         );
     }
+
+    #[test]
+    fn lot1_01_1_crlf_no_trailing_newline_byte_identical_roundtrip() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        // Version A (committed): CRLF + no trailing newline
+        fs::write(p.join("crlf.txt"), b"line1\r\nline2").unwrap();
+        git(&p, &["add", "crlf.txt"]).unwrap();
+        git(&p, &["commit", "-m", "add crlf A"]).unwrap();
+        // Version B (staged): CRLF + no trailing newline
+        fs::write(p.join("crlf.txt"), b"line1-staged\r\nline2").unwrap();
+        git(&p, &["add", "crlf.txt"]).unwrap();
+        // Version C (working tree): CRLF + no trailing newline
+        fs::write(p.join("crlf.txt"), b"line1-staged\r\nline2-work").unwrap();
+
+        let diff_cached_before = git(&p, &["diff", "--cached", "--binary"]).unwrap();
+        let diff_work_before = git(&p, &["diff", "--binary"]).unwrap();
+
+        let point = GitService::checkpoint(&p, "CRLF test", false).unwrap();
+        let recovered = GitService::recover(&p, &point).unwrap();
+        let rpath = PathBuf::from(&recovered);
+
+        let diff_cached_after = git(&rpath, &["diff", "--cached", "--binary"]).unwrap();
+        let diff_work_after = git(&rpath, &["diff", "--binary"]).unwrap();
+        assert_eq!(diff_cached_before, diff_cached_after);
+        assert_eq!(diff_work_before, diff_work_after);
+        assert_eq!(fs::read(rpath.join("crlf.txt")).unwrap(), b"line1-staged\r\nline2-work");
+    }
 }

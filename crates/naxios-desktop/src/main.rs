@@ -1041,14 +1041,8 @@ fn create_sprint(state: State<'_, AppState>, name: String, goal: String) -> AppS
 #[tauri::command]
 fn activate_sprint(state: State<'_, AppState>, sprint_id: String) -> AppSnapshot {
     let mut s = state.0.lock().unwrap();
-    let sprints = s
-        .storage
-        .list_sprints(&s.active_project_id)
-        .unwrap_or_default();
-    for mut sp in sprints {
-        sp.active = sp.id == sprint_id;
-        let _ = s.storage.upsert_sprint(&sp);
-    }
+    let pid = s.active_project_id.clone();
+    let _ = s.storage.set_active_sprint(&pid, &sprint_id);
     s.snapshot()
 }
 
@@ -1580,7 +1574,7 @@ async fn run_check(
         };
         for mut chk in checks {
             let should_run = match &id {
-                Some(target) => &chk.id == target,
+                Some(target) => &chk.id == target && chk.enabled,
                 None => chk.enabled,
             };
             if should_run {

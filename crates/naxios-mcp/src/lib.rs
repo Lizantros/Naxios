@@ -6,7 +6,7 @@ use std::path::Path;
 
 use chrono::Local;
 use naxios_core::*;
-use naxios_git::GitService;
+use naxios_git::{ConflictResolution, GitService};
 use naxios_storage::Storage;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -1097,6 +1097,416 @@ impl McpServer {
                     .record_audit(name, &chk.name, &c.name, AuditResult::Success);
                 Ok(json!(chk))
             }
+            "update_issue" => {
+                let project_id = args
+                    .get("project_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'project_id'".into()))?;
+                let issue_id = args
+                    .get("issue_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'issue_id'".into()))?;
+                let c = self.enforce_permission_bound(
+                    client_id,
+                    Capability::CreateAndUpdateIssues,
+                    name,
+                    issue_id,
+                    Some(project_id),
+                    args,
+                    None,
+                )?;
+                let mut issue = self.storage.get_issue(issue_id)?;
+                if issue.project_id != project_id {
+                    return Err(CoreError::InvalidInput("Wrong project".into()));
+                }
+                if let Some(title) = args.get("title").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
+                    issue.title = title.to_string();
+                }
+                if let Some(desc) = args.get("description").and_then(|v| v.as_str()) {
+                    issue.description = desc.to_string();
+                }
+                if let Some(est) = args.get("estimate_hours").and_then(|v| v.as_u64()) {
+                    issue.estimate_hours = (est as u32).max(1);
+                }
+                if let Some(prio) = args.get("priority").and_then(|v| v.as_str()) {
+                    issue.priority = Priority::from_str_loose(prio);
+                }
+                if let Some(diff) = args.get("difficulty").and_then(|v| v.as_str()) {
+                    issue.difficulty = Difficulty::from_str_loose(diff);
+                }
+                self.storage.upsert_issue(&issue)?;
+                let _ = self.storage.record_audit(name, issue_id, &c.name, AuditResult::Success);
+                Ok(json!(issue))
+            }
+            "activate_sprint" => {
+                let project_id = args
+                    .get("project_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'project_id'".into()))?;
+                let sprint_id = args
+                    .get("sprint_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'sprint_id'".into()))?;
+                let c = self.enforce_permission_bound(
+                    client_id,
+                    Capability::PlanSprints,
+                    name,
+                    sprint_id,
+                    Some(project_id),
+                    args,
+                    None,
+                )?;
+                self.storage.set_active_sprint(project_id, sprint_id)?;
+                let _ = self.storage.record_audit(name, sprint_id, &c.name, AuditResult::Success);
+                Ok(json!({ "project_id": project_id, "active_sprint_id": sprint_id }))
+            }
+            "delete_sprint" => {
+                let project_id = args
+                    .get("project_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'project_id'".into()))?;
+                let sprint_id = args
+                    .get("sprint_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'sprint_id'".into()))?;
+                let c = self.enforce_permission_bound(
+                    client_id,
+                    Capability::PlanSprints,
+                    name,
+                    sprint_id,
+                    Some(project_id),
+                    args,
+                    None,
+                )?;
+                if !self.storage.list_sprints(project_id)?.iter().any(|s| s.id == sprint_id) {
+                    return Err(CoreError::InvalidInput("Sprint does not belong to this project".into()));
+                }
+                self.storage.delete_sprint(sprint_id)?;
+                let remaining = self.storage.list_sprints(project_id)?;
+                let active_after = remaining.iter().find(|s| s.active).map(|s| s.id.clone());
+                let _ = self.storage.record_audit(name, sprint_id, &c.name, AuditResult::Success);
+                Ok(json!({ "deleted": sprint_id, "active_sprint_id": active_after }))
+            }
+            "delete_project" => {
+                let project_id = args
+                    .get("project_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'project_id'".into()))?;
+                let confirm_name = args
+                    .get("confirm_name")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'confirm_name'".into()))?;
+                let c = self.enforce_permission_bound(
+                    client_id,
+                    Capability::DeleteProject,
+                    name,
+                    project_id,
+                    Some(project_id),
+                    args,
+                    None,
+                )?;
+                let project = self
+                    .storage
+                    .list_projects(None)?
+                    .into_iter()
+                    .find(|p| p.id == project_id)
+                    .ok_or_else(|| CoreError::NotFound(project_id.into()))?;
+                if project.name != confirm_name {
+                    return Err(CoreError::InvalidInput("confirm_name does not match project name".into()));
+                }
+                // Only removes metadata from SQLite; never deletes any repository directory on disk.
+                self.storage.delete_project(project_id)?;
+                let _ = self.storage.record_audit(name, project_id, &c.name, AuditResult::Success);
+                Ok(json!({ "deleted_project_id": project_id, "repository_preserved": true }))
+            }
+            "list_documents" => {
+                let project_id = args
+                    .get("project_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'project_id'".into()))?;
+                let c = self.enforce_permission_bound(
+                    client_id,
+                    Capability::ReadProjectContext,
+                    name,
+                    project_id,
+                    Some(project_id),
+                    args,
+                    None,
+                )?;
+                let docs = self.storage.list_documents(project_id)?;
+                let _ = self.storage.record_audit(name, project_id, &c.name, AuditResult::Success);
+                Ok(json!(docs))
+            }
+            "upsert_document" => {
+                let project_id = args
+                    .get("project_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'project_id'".into()))?;
+                let title = args
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'title'".into()))?;
+                let content = args
+                    .get("content")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'content'".into()))?;
+                let category = args
+                    .get("category")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Architecture");
+                let c = self.enforce_permission_bound(
+                    client_id,
+                    Capability::CreateAndUpdateIssues,
+                    name,
+                    title,
+                    Some(project_id),
+                    args,
+                    None,
+                )?;
+                if !self.storage.list_projects(None)?.iter().any(|p| p.id == project_id) {
+                    return Err(CoreError::NotFound(project_id.into()));
+                }
+                let doc = Document {
+                    id: args
+                        .get("id")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(String::from)
+                        .unwrap_or_else(|| format!("doc-{}", &uuid::Uuid::new_v4().to_string()[..8])),
+                    project_id: project_id.to_string(),
+                    title: title.to_string(),
+                    category: category.to_string(),
+                    content: content.to_string(),
+                    updated_at: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+                };
+                self.storage.upsert_document(&doc)?;
+                let _ = self.storage.record_audit(name, &doc.id, &c.name, AuditResult::Success);
+                Ok(json!(doc))
+            }
+            "git_fetch" => {
+                let project_id = args
+                    .get("project_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'project_id'".into()))?;
+                let c = self.enforce_permission_bound(
+                    client_id,
+                    Capability::ReadProjectContext,
+                    name,
+                    project_id,
+                    Some(project_id),
+                    args,
+                    None,
+                )?;
+                let project = self
+                    .storage
+                    .list_projects(None)?
+                    .into_iter()
+                    .find(|p| p.id == project_id)
+                    .ok_or_else(|| CoreError::NotFound(project_id.into()))?;
+                let rp = project
+                    .repo_path
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput("No linked repository".into()))?;
+                let out = naxios_storage::with_repo_lock(rp, || GitService::fetch(Path::new(rp)))?;
+                let _ = self.storage.record_audit(name, project_id, &c.name, AuditResult::Success);
+                Ok(json!({ "output": out }))
+            }
+            "resolve_conflict" => {
+                let project_id = args
+                    .get("project_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'project_id'".into()))?;
+                let file_path = args
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'path'".into()))?;
+                let mode = args
+                    .get("mode")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'mode'".into()))?;
+                let res = match mode {
+                    "ours" => ConflictResolution::Ours,
+                    "theirs" => ConflictResolution::Theirs,
+                    "both" => ConflictResolution::Both,
+                    _ => return Err(CoreError::InvalidInput("mode must be ours, theirs, or both".into())),
+                };
+                let c = self.enforce_permission_bound(
+                    client_id,
+                    Capability::MergeBranches,
+                    name,
+                    file_path,
+                    Some(project_id),
+                    args,
+                    None,
+                )?;
+                let project = self
+                    .storage
+                    .list_projects(None)?
+                    .into_iter()
+                    .find(|p| p.id == project_id)
+                    .ok_or_else(|| CoreError::NotFound(project_id.into()))?;
+                let rp = project
+                    .repo_path
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput("No linked repository".into()))?;
+                naxios_storage::with_repo_lock(rp, || {
+                    GitService::resolve_conflict(Path::new(rp), file_path, res)
+                })?;
+                let _ = self.storage.record_audit(name, file_path, &c.name, AuditResult::Success);
+                Ok(json!({ "resolved": file_path, "mode": mode }))
+            }
+            "toggle_check" => {
+                let project_id = args
+                    .get("project_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'project_id'".into()))?;
+                let check_id = args
+                    .get("check_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'check_id'".into()))?;
+                let field = args
+                    .get("field")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'field'".into()))?;
+                let c = self.enforce_permission_bound(
+                    client_id,
+                    Capability::CreateAndUpdateIssues,
+                    name,
+                    check_id,
+                    Some(project_id),
+                    args,
+                    None,
+                )?;
+                let mut chk = self
+                    .storage
+                    .list_checks(project_id)?
+                    .into_iter()
+                    .find(|x| x.id == check_id)
+                    .ok_or_else(|| CoreError::NotFound(check_id.into()))?;
+                match field {
+                    "enabled" => chk.enabled = !chk.enabled,
+                    "required_before_push" => chk.required_before_push = !chk.required_before_push,
+                    _ => return Err(CoreError::InvalidInput("field must be enabled or required_before_push".into())),
+                }
+                self.storage.upsert_check(&chk)?;
+                let _ = self.storage.record_audit(name, check_id, &c.name, AuditResult::Success);
+                Ok(json!(chk))
+            }
+            "delete_check" => {
+                let project_id = args
+                    .get("project_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'project_id'".into()))?;
+                let check_id = args
+                    .get("check_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'check_id'".into()))?;
+                let c = self.enforce_permission_bound(
+                    client_id,
+                    Capability::CreateAndUpdateIssues,
+                    name,
+                    check_id,
+                    Some(project_id),
+                    args,
+                    None,
+                )?;
+                if !self.storage.list_checks(project_id)?.iter().any(|x| x.id == check_id) {
+                    return Err(CoreError::NotFound(check_id.into()));
+                }
+                self.storage.delete_check(check_id)?;
+                let _ = self.storage.record_audit(name, check_id, &c.name, AuditResult::Success);
+                Ok(json!({ "deleted": check_id }))
+            }
+            "run_check" => {
+                let project_id = args
+                    .get("project_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'project_id'".into()))?;
+                let check_id = args
+                    .get("check_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput("Missing 'check_id'".into()))?;
+                let c = self.enforce_permission_bound(
+                    client_id,
+                    Capability::CommitChanges,
+                    name,
+                    check_id,
+                    Some(project_id),
+                    args,
+                    None,
+                )?;
+                let mut chk = self
+                    .storage
+                    .list_checks(project_id)?
+                    .into_iter()
+                    .find(|x| x.id == check_id)
+                    .ok_or_else(|| CoreError::NotFound(check_id.into()))?;
+                if !chk.enabled {
+                    return Err(CoreError::InvalidInput("Check is disabled and cannot be run".into()));
+                }
+                let project = self
+                    .storage
+                    .list_projects(None)?
+                    .into_iter()
+                    .find(|p| p.id == project_id)
+                    .ok_or_else(|| CoreError::NotFound(project_id.into()))?;
+                let rp = project
+                    .repo_path
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput("No linked repository".into()))?;
+                let repo = Path::new(rp);
+                let revision = GitService::check_revision(repo);
+                let (ok, out) = GitService::run_shell_check(repo, &chk.command);
+                chk.last_status = if ok { CheckStatus::Passed } else { CheckStatus::Failed };
+                chk.last_output = format!("[Naxios revision {revision}]\n{}", redact_sensitive(&out));
+                self.storage.upsert_check(&chk)?;
+                let _ = self.storage.record_audit(name, &chk.name, &c.name, AuditResult::Success);
+                Ok(json!(chk))
+            }
             "get_audit_log" => {
                 let c = self.enforce_permission(
                     client_id,
@@ -1151,6 +1561,17 @@ impl McpServer {
             json!({ "name": "delete_issue", "description": "Delete an issue and its comments", "inputSchema": { "type": "object", "required": ["issue_id"], "properties": { "project_id": { "type": "string" }, "issue_id": { "type": "string" }, "approval_id": { "type": "string" } } } }),
             json!({ "name": "list_checks", "description": "List custom pre-push verification checks for a project", "inputSchema": { "type": "object", "properties": { "project_id": { "type": "string" } } } }),
             json!({ "name": "add_check", "description": "Add a custom pre-push verification check (e.g. cargo test, npm run build) to a project", "inputSchema": { "type": "object", "required": ["project_id", "name", "command"], "properties": { "project_id": { "type": "string" }, "name": { "type": "string" }, "command": { "type": "string" }, "required_before_push": { "type": "boolean" } } } }),
+            json!({ "name": "update_issue", "description": "Update an existing issue's title, description, estimate, priority, or difficulty within its project", "inputSchema": { "type": "object", "required": ["project_id", "issue_id"], "properties": { "project_id": { "type": "string" }, "issue_id": { "type": "string" }, "title": { "type": "string" }, "description": { "type": "string" }, "estimate_hours": { "type": "integer", "minimum": 1 }, "priority": { "type": "string" }, "difficulty": { "type": "string" }, "approval_id": { "type": "string" } } } }),
+            json!({ "name": "activate_sprint", "description": "Atomically activate one sprint in a project and update active_sprint_id", "inputSchema": { "type": "object", "required": ["project_id", "sprint_id"], "properties": { "project_id": { "type": "string" }, "sprint_id": { "type": "string" }, "approval_id": { "type": "string" } } } }),
+            json!({ "name": "delete_sprint", "description": "Delete a sprint within a project, moving its issues to backlog and updating active sprint", "inputSchema": { "type": "object", "required": ["project_id", "sprint_id"], "properties": { "project_id": { "type": "string" }, "sprint_id": { "type": "string" }, "approval_id": { "type": "string" } } } }),
+            json!({ "name": "delete_project", "description": "Delete project metadata from SQLite after explicit name confirmation. Never deletes local Git repositories. Requires Delete project.", "inputSchema": { "type": "object", "required": ["project_id", "confirm_name"], "properties": { "project_id": { "type": "string" }, "confirm_name": { "type": "string" }, "approval_id": { "type": "string" } } } }),
+            json!({ "name": "list_documents", "description": "List documentation pages for a project", "inputSchema": { "type": "object", "required": ["project_id"], "properties": { "project_id": { "type": "string" } } } }),
+            json!({ "name": "upsert_document", "description": "Create or update a project documentation page", "inputSchema": { "type": "object", "required": ["project_id", "title", "content"], "properties": { "project_id": { "type": "string" }, "id": { "type": "string" }, "title": { "type": "string" }, "category": { "type": "string" }, "content": { "type": "string" }, "approval_id": { "type": "string" } } } }),
+            json!({ "name": "git_fetch", "description": "Fetch remote refs for a project repository without mutating the working tree", "inputSchema": { "type": "object", "required": ["project_id"], "properties": { "project_id": { "type": "string" } } } }),
+            json!({ "name": "resolve_conflict", "description": "Resolve a conflicted path using ours, theirs, or both. Requires Merge branches.", "inputSchema": { "type": "object", "required": ["project_id", "path", "mode"], "properties": { "project_id": { "type": "string" }, "path": { "type": "string" }, "mode": { "type": "string", "enum": ["ours", "theirs", "both"] }, "approval_id": { "type": "string" } } } }),
+            json!({ "name": "toggle_check", "description": "Toggle enabled or required_before_push on a project pre-push check", "inputSchema": { "type": "object", "required": ["project_id", "check_id", "field"], "properties": { "project_id": { "type": "string" }, "check_id": { "type": "string" }, "field": { "type": "string", "enum": ["enabled", "required_before_push"] }, "approval_id": { "type": "string" } } } }),
+            json!({ "name": "delete_check", "description": "Delete a project pre-push check by ID", "inputSchema": { "type": "object", "required": ["project_id", "check_id"], "properties": { "project_id": { "type": "string" }, "check_id": { "type": "string" }, "approval_id": { "type": "string" } } } }),
+            json!({ "name": "run_check", "description": "Execute an enabled project pre-push check and record its revision-bound outcome", "inputSchema": { "type": "object", "required": ["project_id", "check_id"], "properties": { "project_id": { "type": "string" }, "check_id": { "type": "string" }, "approval_id": { "type": "string" } } } }),
             json!({ "name": "get_audit_log", "description": "Read recent MCP audit log entries", "inputSchema": { "type": "object", "properties": {} } }),
         ];
         tools.extend(Self::extra_definitions());
