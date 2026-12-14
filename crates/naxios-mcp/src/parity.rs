@@ -490,19 +490,34 @@ fn lot1_planning_docs_and_checks_parity_over_mcp() {
     let docs = call("list_documents", json!({"project_id":"proj-pf"})).unwrap();
     assert!(docs.as_array().unwrap().iter().any(|d| d["id"] == doc["id"]));
 
-    // 4. toggle_check + run_check (disabled check refused!) + delete_check
-    let chk = call(
-        "add_check",
-        json!({"project_id":"proj-pf","name":"Echo Check","command":"git status --short"}),
-    )
-    .unwrap();
+    // 4. add_check / run_check require approval (C1); approve both, then verify disabled check is refused
+    let chk_args = json!({"project_id":"proj-pf","name":"Echo Check","command":"git status --short"});
+    let add_err = call("add_check", chk_args.clone()).unwrap_err().to_string();
+    let add_appr = add_err.split("approval_id=").nth(1).unwrap().trim_end_matches(']').to_string();
+    server.storage.resolve_approval(&add_appr, true).unwrap();
+    let mut chk_approved = chk_args.clone();
+    chk_approved["approval_id"] = json!(add_appr);
+    let chk = call("add_check", chk_approved).unwrap();
     let chk_id = chk["id"].as_str().unwrap().to_string();
-    let ran = call("run_check", json!({"project_id":"proj-pf","check_id":chk_id})).unwrap();
+
+    let run_args = json!({"project_id":"proj-pf","check_id":chk_id});
+    let run_err = call("run_check", run_args.clone()).unwrap_err().to_string();
+    let run_appr = run_err.split("approval_id=").nth(1).unwrap().trim_end_matches(']').to_string();
+    server.storage.resolve_approval(&run_appr, true).unwrap();
+    let mut run_approved = run_args.clone();
+    run_approved["approval_id"] = json!(run_appr);
+    let ran = call("run_check", run_approved).unwrap();
     assert_eq!(ran["last_status"], "Passed");
-    // Disable check -> run_check MUST refuse
+
+    // Disable check -> run_check MUST refuse (even after approval)
     let toggled = call("toggle_check", json!({"project_id":"proj-pf","check_id":chk_id,"field":"enabled"})).unwrap();
     assert_eq!(toggled["enabled"], false);
-    assert!(call("run_check", json!({"project_id":"proj-pf","check_id":chk_id})).is_err());
+    let run_err2 = call("run_check", run_args.clone()).unwrap_err().to_string();
+    let run_appr2 = run_err2.split("approval_id=").nth(1).unwrap().trim_end_matches(']').to_string();
+    server.storage.resolve_approval(&run_appr2, true).unwrap();
+    let mut run_approved2 = run_args.clone();
+    run_approved2["approval_id"] = json!(run_appr2);
+    assert!(call("run_check", run_approved2).is_err());
     call("delete_check", json!({"project_id":"proj-pf","check_id":chk_id})).unwrap();
 
     // 5. delete_project is blocked by default (Capability::DeleteProject) and never deletes repo on disk

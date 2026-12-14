@@ -351,6 +351,66 @@ impl McpServer {
         }
     }
 
+    fn resolve_registered_repo(
+        &self,
+        project_id: Option<&str>,
+        raw_repo_path: Option<&str>,
+    ) -> CoreResult<(Option<String>, String)> {
+        let projects = self.storage.list_projects(None)?;
+        if let Some(pid) = project_id.map(str::trim).filter(|s| !s.is_empty()) {
+            let project = projects
+                .into_iter()
+                .find(|p| p.id == pid)
+                .ok_or_else(|| CoreError::NotFound(pid.into()))?;
+            let rp = project
+                .repo_path
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| CoreError::InvalidInput("No linked repository".into()))?;
+            return Ok((Some(project.id), rp));
+        }
+        if let Some(raw) = raw_repo_path.map(str::trim).filter(|s| !s.is_empty()) {
+            let norm = normalize_repo_path(raw);
+            if let Some(project) = projects.into_iter().find(|p| {
+                p.repo_path
+                    .as_deref()
+                    .is_some_and(|rp| !rp.trim().is_empty() && normalize_repo_path(rp) == norm)
+            }) {
+                let rp = project.repo_path.unwrap();
+                return Ok((Some(project.id), rp));
+            }
+            return Err(CoreError::PermissionDenied(
+                "Repository path is not registered to any Naxios project".into(),
+            ));
+        }
+        Err(CoreError::InvalidInput(
+            "Provide a registered project_id with a linked repository".into(),
+        ))
+    }
+
+    fn run_required_pre_push_checks(&self, project_id: &str, repo: &Path) -> CoreResult<()> {
+        let checks = self.storage.list_checks(project_id)?;
+        for mut chk in checks {
+            if chk.enabled && chk.required_before_push {
+                let revision = GitService::check_revision(repo);
+                let (ok, out) = GitService::run_shell_check(repo, &chk.command);
+                chk.last_status = if ok {
+                    CheckStatus::Passed
+                } else {
+                    CheckStatus::Failed
+                };
+                chk.last_output = format!("[Naxios revision {revision}]\n{}", redact_sensitive(&out));
+                self.storage.upsert_check(&chk)?;
+                if !ok {
+                    return Err(CoreError::InvalidInput(format!(
+                        "Push blocked: required check '{}' failed",
+                        chk.name
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn enforce_permission(
         &self,
         client_id: &str,
@@ -396,8 +456,19 @@ impl McpServer {
                     )?;
                     return Ok(client);
                 }
+                if let Some(existing_id) = self.storage.find_pending_approval(
+                    &client.id,
+                    project_id,
+                    action,
+                    &args_hash,
+                    now_unix,
+                )? {
+                    return Err(CoreError::ApprovalRequired(format!(
+                        "{msg} [approval_id={existing_id}]"
+                    )));
+                }
                 let approval_id = uuid::Uuid::new_v4().to_string();
-                let _ = self.storage.upsert_approval(&ApprovalRequest {
+                self.storage.upsert_approval(&ApprovalRequest {
                     id: approval_id.clone(),
                     client_id: client.id.clone(),
                     client_name: client.name.clone(),
@@ -411,7 +482,7 @@ impl McpServer {
                     revision: revision.map(String::from),
                     expires_at: Some(now_unix + 300),
                     consumed_at: None,
-                });
+                })?;
                 let _ = self.storage.record_audit(
                     action,
                     &safe_target,
@@ -516,34 +587,43 @@ impl McpServer {
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .ok_or_else(|| CoreError::InvalidInput("Missing 'name'".into()))?;
-                let c = self.enforce_permission(
+                let c = self.enforce_permission_bound(
                     client_id,
                     Capability::CreateAndUpdateIssues,
                     name,
                     proj_name,
+                    None,
+                    args,
+                    None,
                 )?;
                 let slug = proj_name
                     .to_lowercase()
                     .replace(|ch: char| !ch.is_alphanumeric(), "-");
+                let derived_key = proj_name
+                    .chars()
+                    .filter(|ch| ch.is_alphabetic())
+                    .take(3)
+                    .collect::<String>()
+                    .to_uppercase();
                 let key = args
                     .get("key")
                     .and_then(|v| v.as_str())
                     .map(|s| s.trim().to_uppercase())
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| {
-                        proj_name
-                            .chars()
-                            .filter(|ch| ch.is_alphabetic())
-                            .take(3)
-                            .collect::<String>()
-                            .to_uppercase()
+                        if derived_key.is_empty() {
+                            "PRJ".into()
+                        } else {
+                            derived_key
+                        }
                     });
-                let repo_path = args
-                    .get("repo_path")
-                    .and_then(|v| v.as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(String::from);
+                // C2: Repository attachment is human-only via Desktop `attach_repo`.
+                if args.get("repo_path").and_then(|v| v.as_str()).is_some_and(|s| !s.trim().is_empty()) {
+                    return Err(CoreError::PermissionDenied(
+                        "Attaching local filesystem repository paths is restricted to the Naxios desktop app".into(),
+                    ));
+                }
+                let repo_path = None;
                 let description = args
                     .get("description")
                     .and_then(|v| v.as_str())
@@ -564,11 +644,17 @@ impl McpServer {
                     return Ok(json!({ "project": found, "already_existed": true }));
                 }
 
+                let workspace_id = self
+                    .storage
+                    .list_workspaces()
+                    .ok()
+                    .and_then(|ws| ws.into_iter().next().map(|w| w.id))
+                    .unwrap_or_else(|| "ws-personal".into());
                 let proj_id = format!("proj-{}", &uuid::Uuid::new_v4().to_string()[..8]);
                 let sprint_id = format!("sp-{}", &uuid::Uuid::new_v4().to_string()[..8]);
                 let project = Project {
                     id: proj_id.clone(),
-                    workspace_id: "ws-default".into(),
+                    workspace_id,
                     name: proj_name.into(),
                     slug,
                     key,
@@ -872,43 +958,44 @@ impl McpServer {
                 Ok(json!(plan))
             }
             "git_status" => {
-                let repo_path = args
-                    .get("repo_path")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(".");
-                let c = self.enforce_permission(
+                let project_id = args.get("project_id").and_then(|v| v.as_str());
+                let raw_repo = args.get("repo_path").and_then(|v| v.as_str());
+                let (resolved_pid, repo_path) = self.resolve_registered_repo(project_id, raw_repo)?;
+                let c = self.enforce_permission_bound(
                     client_id,
                     Capability::ReadProjectContext,
                     name,
-                    repo_path,
+                    resolved_pid.as_deref().unwrap_or("repo"),
+                    resolved_pid.as_deref(),
+                    args,
+                    None,
                 )?;
-                let st = GitService::status(Path::new(repo_path))?;
+                let st = GitService::status(Path::new(&repo_path))?;
                 let _ = self
                     .storage
                     .record_audit(name, &st.branch, &c.name, AuditResult::Success);
                 Ok(json!(st))
             }
             "git_commit" => {
-                let repo_path = args
-                    .get("repo_path")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(".");
                 let message = args
                     .get("message")
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| CoreError::InvalidInput("Missing 'message'".into()))?;
                 let project_id = args.get("project_id").and_then(|v| v.as_str());
+                let raw_repo = args.get("repo_path").and_then(|v| v.as_str());
+                let (resolved_pid, repo_path) = self.resolve_registered_repo(project_id, raw_repo)?;
+                let rev = GitService::check_revision(Path::new(&repo_path));
                 let c = self.enforce_permission_bound(
                     client_id,
                     Capability::CommitChanges,
                     name,
                     message,
-                    project_id,
+                    resolved_pid.as_deref(),
                     args,
-                    None,
+                    Some(&rev),
                 )?;
-                let out = naxios_storage::with_repo_lock(repo_path, || {
-                    GitService::commit(Path::new(repo_path), message)
+                let out = naxios_storage::with_repo_lock(&repo_path, || {
+                    GitService::commit(Path::new(&repo_path), message)
                 })?;
                 let _ = self
                     .storage
@@ -916,26 +1003,33 @@ impl McpServer {
                 Ok(json!({ "output": out }))
             }
             "git_push" => {
-                let repo_path = args
-                    .get("repo_path")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(".");
                 let branch = args
                     .get("branch")
                     .and_then(|v| v.as_str())
                     .unwrap_or("HEAD");
                 let project_id = args.get("project_id").and_then(|v| v.as_str());
+                let raw_repo = args.get("repo_path").and_then(|v| v.as_str());
+                let resolved = self.resolve_registered_repo(project_id, raw_repo);
+                let rev = resolved
+                    .as_ref()
+                    .ok()
+                    .map(|(_, rp)| GitService::check_revision(Path::new(rp)));
                 let c = self.enforce_permission_bound(
                     client_id,
                     Capability::PushToRemote,
                     name,
                     branch,
-                    project_id,
+                    resolved.as_ref().ok().and_then(|(p, _)| p.as_deref()).or(project_id),
                     args,
-                    None,
+                    rev.as_deref(),
                 )?;
-                let out = naxios_storage::with_repo_lock(repo_path, || {
-                    GitService::push_named_branch(Path::new(repo_path), branch)
+                let (resolved_pid, repo_path) = resolved?;
+                // H2: Enforce required pre-push checks before pushing.
+                if let Some(ref pid) = resolved_pid {
+                    self.run_required_pre_push_checks(pid, Path::new(&repo_path))?;
+                }
+                let out = naxios_storage::with_repo_lock(&repo_path, || {
+                    GitService::push_named_branch(Path::new(&repo_path), branch)
                 })?;
                 let _ = self
                     .storage
@@ -961,8 +1055,8 @@ impl McpServer {
                     args,
                     None,
                 )?;
+                let existing = self.storage.get_issue(issue_id)?;
                 if let Some(pid) = expected_project {
-                    let existing = self.storage.get_issue(issue_id)?;
                     if existing.project_id != pid {
                         return Err(CoreError::InvalidInput("Wrong project".into()));
                     }
@@ -1075,11 +1169,19 @@ impl McpServer {
                     .get("required_before_push")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(true);
-                let c = self.enforce_permission(
+                if !self.storage.list_projects(None)?.iter().any(|p| p.id == project_id) {
+                    return Err(CoreError::NotFound(project_id.into()));
+                }
+                // C1: Registering shell commands via MCP requires PushToRemote (Approval by default)
+                // so a client cannot bypass permission gates by planting arbitrary shell commands.
+                let c = self.enforce_permission_bound(
                     client_id,
-                    Capability::CreateAndUpdateIssues,
+                    Capability::PushToRemote,
                     name,
                     check_name,
+                    Some(project_id),
+                    args,
+                    None,
                 )?;
                 let chk = PrePushCheck {
                     id: format!("chk-{}", &uuid::Uuid::new_v4().to_string()[..8]),
@@ -1471,7 +1573,7 @@ impl McpServer {
                     .ok_or_else(|| CoreError::InvalidInput("Missing 'check_id'".into()))?;
                 let c = self.enforce_permission_bound(
                     client_id,
-                    Capability::CommitChanges,
+                    Capability::PushToRemote,
                     name,
                     check_id,
                     Some(project_id),
@@ -1775,6 +1877,7 @@ impl McpServer {
                         "title": format!("[{}] {}", issue.id, issue.title)
                     }));
                 }
+                self.run_required_pre_push_checks(project_id, Path::new(rp))?;
                 let push_out = naxios_storage::with_repo_lock(rp, || {
                     GitService::push_named_branch(Path::new(rp), &branch)
                 })?;
@@ -1976,18 +2079,29 @@ mod tests {
         let denied = server.call_tool("gemini-cli", "create_issue", &json!({ "title": "Blocked" }));
         assert!(matches!(denied, Err(CoreError::PermissionDenied(_))));
 
-        // Claude Code can add and list custom pre-push verification checks
+        // C1: add_check requires human approval (PushToRemote) by default so clients cannot plant shell RCE
+        let chk_args = json!({
+            "project_id": "proj-pf",
+            "name": "Cargo Test",
+            "command": "cargo test --workspace",
+            "required_before_push": true
+        });
+        let chk_err = server
+            .call_tool("claude-code", "add_check", &chk_args)
+            .unwrap_err();
+        assert!(matches!(chk_err, CoreError::ApprovalRequired(_)));
+        let chk_appr = chk_err
+            .to_string()
+            .split("approval_id=")
+            .nth(1)
+            .unwrap()
+            .trim_end_matches(']')
+            .to_string();
+        server.storage.resolve_approval(&chk_appr, true).unwrap();
+        let mut approved_chk_args = chk_args.clone();
+        approved_chk_args["approval_id"] = json!(chk_appr);
         let chk = server
-            .call_tool(
-                "claude-code",
-                "add_check",
-                &json!({
-                    "project_id": "proj-pf",
-                    "name": "Cargo Test",
-                    "command": "cargo test --workspace",
-                    "required_before_push": true
-                }),
-            )
+            .call_tool("claude-code", "add_check", &approved_chk_args)
             .unwrap();
         assert_eq!(chk["name"], "Cargo Test");
         for tool in ["list_agent_runs", "get_agent_budget", "get_issue_activity"] {
@@ -2245,6 +2359,76 @@ mod tests {
         assert!(server.dispatch(json!(6), "resources/list", &json!({})).error.is_some());
         assert!(server.dispatch(json!(7), "prompts/list", &json!({})).error.is_some());
         assert!(server.dispatch(json!(8), "prompts/get", &json!({"name":"plan_sprint"})).error.is_some());
+    }
+
+    #[test]
+    fn audit_c1_c2_c4_c5_h1_security_and_integrity_regressions() {
+        // H1: redact_sensitive must redact Bearer token value, PEM private key, and JSON token
+        let bearer_redacted = redact_sensitive("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.secret");
+        assert!(!bearer_redacted.contains("eyJhbGciOiJIUzI1NiJ9"));
+        let pem_redacted = redact_sensitive("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG");
+        assert!(!pem_redacted.contains("MIIEvQIBADANBgkqhkiG"));
+
+        let storage = Storage::open_in_memory().unwrap();
+        // C4: upsert_project must NOT trigger ON DELETE CASCADE on local_routes
+        storage
+            .save_local_route(
+                "proj-pf",
+                &naxios_storage::LocalRoute {
+                    operation: "commit".into(),
+                    provider: "ollama".into(),
+                    port: 11434,
+                    model: "llama3".into(),
+                    allow_mcp: true,
+                },
+            )
+            .unwrap();
+        let mut proj = storage
+            .list_projects(None)
+            .unwrap()
+            .into_iter()
+            .find(|p| p.id == "proj-pf")
+            .unwrap();
+        proj.description = "Updated description".into();
+        storage.upsert_project(&proj).unwrap();
+        assert_eq!(storage.local_routes("proj-pf").unwrap().len(), 1);
+
+        let server = McpServer::new(storage, "claude-code");
+        // C2: create_project over MCP must reject arbitrary repo_path
+        assert!(matches!(
+            server.call_tool(
+                "claude-code",
+                "create_project",
+                &json!({"name": "Evil", "repo_path": "C:\\Windows\\System32"})
+            ),
+            Err(CoreError::PermissionDenied(_))
+        ));
+        // C2: git_status over MCP must reject unregistered host directories
+        assert!(matches!(
+            server.call_tool(
+                "claude-code",
+                "git_status",
+                &json!({"repo_path": "C:\\Windows\\System32"})
+            ),
+            Err(CoreError::PermissionDenied(_))
+        ));
+        // C5: repeated approval-gated calls deduplicate pending approval rows
+        let e1 = server
+            .call_tool("claude-code", "git_push", &json!({"branch": "feat/x"}))
+            .unwrap_err()
+            .to_string();
+        let e2 = server
+            .call_tool("claude-code", "git_push", &json!({"branch": "feat/x"}))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(e1, e2, "Identical pending approval must be deduplicated");
+        // C3: resolve_conflict rejects path traversal outside repository
+        assert!(naxios_git::GitService::resolve_conflict(
+            Path::new("."),
+            "../outside.txt",
+            ConflictResolution::Both
+        )
+        .is_err());
     }
 }
 

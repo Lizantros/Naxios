@@ -149,10 +149,21 @@ impl Storage {
     }
 
     pub fn upsert_project(&self, p: &Project) -> CoreResult<()> {
+        // Use ON CONFLICT DO UPDATE (never INSERT OR REPLACE) so ON DELETE CASCADE
+        // on child tables such as `local_routes` is never triggered on project edits.
         self.conn
             .execute(
-                "INSERT OR REPLACE INTO projects (id, workspace_id, project_key, name, slug, description, repo_path, default_branch, active_sprint_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                "INSERT INTO projects (id, workspace_id, project_key, name, slug, description, repo_path, default_branch, active_sprint_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                 ON CONFLICT(id) DO UPDATE SET
+                    workspace_id = excluded.workspace_id,
+                    project_key = excluded.project_key,
+                    name = excluded.name,
+                    slug = excluded.slug,
+                    description = excluded.description,
+                    repo_path = excluded.repo_path,
+                    default_branch = excluded.default_branch,
+                    active_sprint_id = excluded.active_sprint_id",
                 params![
                     p.id,
                     p.workspace_id,
@@ -180,31 +191,57 @@ impl Storage {
     }
 
     pub fn delete_project(&self, project_id: &str) -> CoreResult<()> {
-        self.conn
-            .execute(
-                "DELETE FROM issue_comments WHERE issue_id IN (SELECT id FROM issues WHERE project_id = ?1)",
-                params![project_id],
-            )
-            .map_err(|e| CoreError::Storage(e.to_string()))?;
-        self.conn
-            .execute("DELETE FROM issues WHERE project_id = ?1", params![project_id])
-            .map_err(|e| CoreError::Storage(e.to_string()))?;
-        self.conn
-            .execute("DELETE FROM sprints WHERE project_id = ?1", params![project_id])
-            .map_err(|e| CoreError::Storage(e.to_string()))?;
-        self.conn
-            .execute("DELETE FROM activity_events WHERE project_id = ?1", params![project_id])
-            .map_err(|e| CoreError::Storage(e.to_string()))?;
-        self.conn
-            .execute("DELETE FROM documents WHERE project_id = ?1", params![project_id])
-            .map_err(|e| CoreError::Storage(e.to_string()))?;
-        self.conn
-            .execute("DELETE FROM pre_push_checks WHERE project_id = ?1", params![project_id])
-            .map_err(|e| CoreError::Storage(e.to_string()))?;
-        self.conn
-            .execute("DELETE FROM projects WHERE id = ?1", params![project_id])
-            .map_err(|e| CoreError::Storage(e.to_string()))?;
-        Ok(())
+        let err = |e: rusqlite::Error| CoreError::Storage(e.to_string());
+        self.conn.execute_batch("BEGIN IMMEDIATE").map_err(err)?;
+        let res = (|| -> CoreResult<()> {
+            self.conn
+                .execute(
+                    "DELETE FROM issue_comments WHERE issue_id IN (SELECT id FROM issues WHERE project_id = ?1)",
+                    params![project_id],
+                )
+                .map_err(err)?;
+            self.conn
+                .execute("DELETE FROM issues WHERE project_id = ?1", params![project_id])
+                .map_err(err)?;
+            self.conn
+                .execute("DELETE FROM sprints WHERE project_id = ?1", params![project_id])
+                .map_err(err)?;
+            self.conn
+                .execute("DELETE FROM activity_events WHERE project_id = ?1", params![project_id])
+                .map_err(err)?;
+            self.conn
+                .execute("DELETE FROM documents WHERE project_id = ?1", params![project_id])
+                .map_err(err)?;
+            self.conn
+                .execute("DELETE FROM pre_push_checks WHERE project_id = ?1", params![project_id])
+                .map_err(err)?;
+            self.conn
+                .execute("DELETE FROM issue_spending WHERE project = ?1", params![project_id])
+                .map_err(err)?;
+            self.conn
+                .execute("DELETE FROM agent_runs WHERE project = ?1", params![project_id])
+                .map_err(err)?;
+            self.conn
+                .execute("DELETE FROM approval_requests WHERE project_id = ?1", params![project_id])
+                .map_err(err)?;
+            self.conn
+                .execute(
+                    "DELETE FROM idempotency_keys WHERE scope LIKE ?1",
+                    params![format!("%:{project_id}")],
+                )
+                .map_err(err)?;
+            self.conn
+                .execute("DELETE FROM projects WHERE id = ?1", params![project_id])
+                .map_err(err)?;
+            Ok(())
+        })();
+        match res {
+            Ok(()) => self.conn.execute_batch("COMMIT").map_err(err),
+            Err(e) => {
+                let _ = self.conn.execute_batch("ROLLBACK");
+                Err(e)
+            }
+        }
     }
 
     // ---- Sprints ----
@@ -242,6 +279,22 @@ impl Storage {
             .execute_batch("SAVEPOINT nx_upsert_sprint")
             .map_err(err)?;
         let res = (|| -> CoreResult<()> {
+            let existing_owner: Option<String> = self
+                .conn
+                .query_row(
+                    "SELECT project_id FROM sprints WHERE id = ?1",
+                    params![s.id],
+                    |row| row.get(0),
+                )
+                .ok();
+            if let Some(ref owner) = existing_owner {
+                if owner != &s.project_id {
+                    return Err(CoreError::InvalidInput(format!(
+                        "Sprint {} belongs to project {owner}, not {}",
+                        s.id, s.project_id
+                    )));
+                }
+            }
             if s.active {
                 self.conn
                     .execute(
@@ -267,6 +320,13 @@ impl Storage {
                     .execute(
                         "UPDATE projects SET active_sprint_id = ?1 WHERE id = ?2",
                         params![s.id, s.project_id],
+                    )
+                    .map_err(err)?;
+            } else {
+                self.conn
+                    .execute(
+                        "UPDATE projects SET active_sprint_id = NULL WHERE id = ?1 AND active_sprint_id = ?2",
+                        params![s.project_id, s.id],
                     )
                     .map_err(err)?;
             }
@@ -432,7 +492,10 @@ impl Storage {
                     })
                 },
             )
-            .map_err(|_| CoreError::NotFound(format!("Issue {issue_id}")))
+            .map_err(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => CoreError::NotFound(format!("Issue {issue_id}")),
+                other => CoreError::Storage(other.to_string()),
+            })
     }
 
     pub fn upsert_issue(&self, issue: &Issue) -> CoreResult<()> {
@@ -615,12 +678,22 @@ impl Storage {
         Ok(comment)
     }
 
-    pub fn next_issue_id(&self, project_id: &str, prefix: &str) -> CoreResult<String> {
-        let issues = self.list_issues(project_id)?;
-        let mut max_num = 0u32;
+    pub fn next_issue_id(&self, _project_id: &str, prefix: &str) -> CoreResult<String> {
+        // `issues.id` is a global primary key across all projects; scan globally
+        // so two projects with the same prefix never collide on PK.
         let pfx = format!("{prefix}-");
-        for issue in issues {
-            if let Some(rest) = issue.id.strip_prefix(&pfx) {
+        let pattern = format!("{pfx}%");
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id FROM issues WHERE id LIKE ?1")
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        let rows = stmt
+            .query_map(params![pattern], |row| row.get::<_, String>(0))
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        let mut max_num = 0u32;
+        for id_res in rows {
+            let id = id_res.map_err(|e| CoreError::Storage(e.to_string()))?;
+            if let Some(rest) = id.strip_prefix(&pfx) {
                 if let Ok(n) = rest.parse::<u32>() {
                     max_num = max_num.max(n);
                 }
@@ -716,9 +789,31 @@ impl Storage {
     }
 
     pub fn upsert_document(&self, doc: &Document) -> CoreResult<()> {
+        let existing_owner: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT project_id FROM documents WHERE id = ?1",
+                params![doc.id],
+                |row| row.get(0),
+            )
+            .ok();
+        if let Some(ref owner) = existing_owner {
+            if owner != &doc.project_id {
+                return Err(CoreError::InvalidInput(format!(
+                    "Document {} belongs to project {owner}, not {}",
+                    doc.id, doc.project_id
+                )));
+            }
+        }
         self.conn
             .execute(
-                "INSERT OR REPLACE INTO documents (id, project_id, title, category, content, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO documents (id, project_id, title, category, content, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(id) DO UPDATE SET
+                    title = excluded.title,
+                    category = excluded.category,
+                    content = excluded.content,
+                    updated_at = excluded.updated_at",
                 params![doc.id, doc.project_id, doc.title, doc.category, doc.content, doc.updated_at],
             )
             .map_err(|e| CoreError::Storage(e.to_string()))?;
@@ -826,6 +921,31 @@ impl Storage {
             .map_err(|e| CoreError::Storage(e.to_string()))?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|e| CoreError::Storage(e.to_string()))
+    }
+
+    /// Find an existing unexpired pending approval matching the exact scope & args_hash
+    /// so repeated calls do not spam duplicate pending rows in the UI.
+    pub fn find_pending_approval(
+        &self,
+        client_id: &str,
+        project_id: Option<&str>,
+        action: &str,
+        args_hash: &str,
+        now_unix: i64,
+    ) -> CoreResult<Option<String>> {
+        let res = self.conn.query_row(
+            "SELECT id FROM approval_requests
+             WHERE client_id = ?1 AND action = ?2 AND project_id IS ?3 AND args_hash = ?4
+               AND status = 'pending' AND (expires_at IS NULL OR expires_at > ?5)
+             ORDER BY rowid DESC LIMIT 1",
+            params![client_id, action, project_id, args_hash, now_unix],
+            |row| row.get::<_, String>(0),
+        );
+        match res {
+            Ok(id) => Ok(Some(id)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(CoreError::Storage(e.to_string())),
+        }
     }
 
     pub fn upsert_approval(&self, req: &ApprovalRequest) -> CoreResult<()> {
@@ -1056,13 +1176,16 @@ impl Storage {
 
         match outcome {
             Ok(val) => {
-                self.conn.execute_batch("COMMIT").map_err(err)?;
+                if let Err(e) = self.conn.execute_batch("COMMIT") {
+                    let _ = self.conn.execute_batch("ROLLBACK");
+                    return Err(CoreError::Storage(e.to_string()));
+                }
                 Ok(val)
             }
             Err(e) => {
-                // Keep any expired/audit writes when returning PermissionDenied?
-                // Commit audit/expiration state cleanly so denied attempts are persisted!
-                let _ = self.conn.execute_batch("COMMIT");
+                if self.conn.execute_batch("COMMIT").is_err() {
+                    let _ = self.conn.execute_batch("ROLLBACK");
+                }
                 Err(e)
             }
         }

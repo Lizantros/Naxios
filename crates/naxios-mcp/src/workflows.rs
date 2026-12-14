@@ -7,6 +7,7 @@ fn definitions() -> Vec<(&'static str, Capability, Value)> {
         let mut props = fields;
         props["project_id"] = json!({"type":"string"});
         let required: Vec<_> = props.as_object().unwrap().keys().cloned().collect();
+        props["approval_id"] = json!({"type":"string"});
         tools.push((name,cap,json!({"name":name,"description":format!("{} Requires {}.",description,cap.label()),"inputSchema":{"type":"object","properties":props,"required":required,"additionalProperties":false}})));
     };
     define(
@@ -150,9 +151,12 @@ impl McpServer {
         let bad = || CoreError::InvalidInput("Missing or invalid tool arguments".into());
         let fields = tool["inputSchema"]["properties"].as_object().unwrap();
         let arg_map = args.as_object().ok_or_else(bad)?;
-        let allowed_extra = usize::from(arg_map.contains_key("approval_id"));
-        if arg_map.len() != fields.len() + allowed_extra
-            || fields.keys().any(|k| args.get(k).is_none())
+        let required_fields = tool["inputSchema"]["required"].as_array().unwrap();
+        if arg_map.keys().any(|k| !fields.contains_key(k))
+            || required_fields
+                .iter()
+                .filter_map(|v| v.as_str())
+                .any(|k| args.get(k).is_none())
         {
             return Err(bad());
         }

@@ -956,6 +956,22 @@ impl GitService {
         file_path: &str,
         strategy: ConflictResolution,
     ) -> CoreResult<()> {
+        let rel = Path::new(file_path);
+        if file_path.trim().is_empty()
+            || rel.is_absolute()
+            || rel.components().any(|c| {
+                matches!(
+                    c,
+                    std::path::Component::ParentDir
+                        | std::path::Component::RootDir
+                        | std::path::Component::Prefix(_)
+                )
+            })
+        {
+            return Err(CoreError::InvalidInput(format!(
+                "Invalid conflict path outside repository: {file_path}"
+            )));
+        }
         match strategy {
             ConflictResolution::Ours => {
                 Self::run_git(repo_path, &["checkout", "--ours", "--", file_path])?;
@@ -966,11 +982,20 @@ impl GitService {
                 Self::run_git(repo_path, &["add", "--", file_path])?;
             }
             ConflictResolution::Both => {
-                let full = repo_path.join(file_path);
-                let content = std::fs::read_to_string(&full)
+                let canon_repo = std::fs::canonicalize(repo_path)
+                    .map_err(|e| CoreError::Git(format!("Cannot resolve repo path: {e}")))?;
+                let full = canon_repo.join(rel);
+                let canon_full = std::fs::canonicalize(&full)
+                    .map_err(|e| CoreError::Git(format!("Cannot resolve {file_path}: {e}")))?;
+                if !canon_full.starts_with(&canon_repo) {
+                    return Err(CoreError::InvalidInput(format!(
+                        "Conflict path escapes repository: {file_path}"
+                    )));
+                }
+                let content = std::fs::read_to_string(&canon_full)
                     .map_err(|e| CoreError::Git(format!("Cannot read {file_path}: {e}")))?;
                 let resolved = strip_conflict_markers_keep_both(&content);
-                std::fs::write(&full, resolved)
+                std::fs::write(&canon_full, resolved)
                     .map_err(|e| CoreError::Git(format!("Cannot write {file_path}: {e}")))?;
                 Self::run_git(repo_path, &["add", "--", file_path])?;
             }
