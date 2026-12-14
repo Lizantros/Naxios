@@ -23,16 +23,20 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Install UI dependencies
+        working-directory: ui
+        shell: pwsh
+        run: npm ci
       - name: Run UI node tests
         shell: pwsh
         run: |
           $tests = Get-ChildItem ui/src -Filter '*.test.mjs' | ForEach-Object { $_.FullName }
           node --test @tests
-      - name: TypeScript check and Vite build
+      - name: TypeScript check
+        working-directory: ui
         shell: pwsh
-        run: |
-          Push-Location ui
-          npm ci
-          .\node_modules\.bin\tsc.cmd --noEmit
-          npm run build -- --configLoader runner
-          Pop-Location
+        run: .\node_modules\.bin\tsc.cmd --noEmit
+      - name: Vite build
+        working-directory: ui
+        shell: pwsh
+        run: npm run build -- --configLoader runner
