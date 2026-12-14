@@ -735,6 +735,29 @@ impl McpServer {
                     .record_audit(name, issue_id, &c.name, AuditResult::Success);
                 Ok(json!({ "deleted": issue_id }))
             }
+            "list_agent_runs" | "get_agent_budget" | "get_issue_activity" => {
+                let required = |key: &str| args[key].as_str().filter(|v| !v.is_empty())
+                    .ok_or_else(|| CoreError::InvalidInput(format!("Missing {key}")));
+                let project = required("project_id")?;
+                let client = self.enforce_permission(client_id, Capability::ReadProjectContext, name, project)?;
+                if !self.storage.list_projects(None)?.iter().any(|p| p.id == project) {
+                    return Err(CoreError::InvalidInput("Unknown project".into()));
+                }
+                let value = match name {
+                    "list_agent_runs" => json!(self.storage.runs(project, args.get("issue_id").map(|_| required("issue_id")).transpose()?)?),
+                    "get_agent_budget" => {
+                        let id = required("issue_id")?;
+                        if self.storage.get_issue(id)?.project_id != project {
+                            return Err(CoreError::InvalidInput("Issue outside project".into()));
+                        }
+                        let (cap, used) = self.storage.budget(project, id)?;
+                        json!({"configured":self.storage.has_budget(project,id)?,"cap_cents":cap,"used_or_reserved_cents":used})
+                    }
+                    _ => json!(self.storage.issue_times(project)?),
+                };
+                self.storage.record_audit(name, project, &client.name, AuditResult::Success)?;
+                Ok(value)
+            }
             "list_checks" => {
                 let project_id = args
                     .get("project_id")
@@ -814,6 +837,9 @@ impl McpServer {
 
     pub fn tool_definitions() -> Vec<Value> {
         let mut tools=vec![
+            json!({"name":"list_agent_runs","description":"Recent agent runs without prompts or output. Optionally filter by issue.","inputSchema":{"type":"object","required":["project_id"],"properties":{"project_id":{"type":"string"},"issue_id":{"type":"string"}}}}),
+            json!({"name":"get_agent_budget","description":"Issue spending and outstanding reservations in US cents","inputSchema":{"type":"object","required":["project_id","issue_id"],"properties":{"project_id":{"type":"string"},"issue_id":{"type":"string"}}}}),
+            json!({"name":"get_issue_activity","description":"Project issue time tracking","inputSchema":{"type":"object","required":["project_id"],"properties":{"project_id":{"type":"string"}}}}),
             json!({"name":"create_sprint","description":"Plan an inactive sprint without changing the active one","inputSchema":{"type":"object","required":["project_id","name"],"properties":{"project_id":{"type":"string"},"name":{"type":"string"},"goal":{"type":"string"}}}}),
             json!({"name":"list_sprints","description":"List project sprints","inputSchema":{"type":"object","required":["project_id"],"properties":{"project_id":{"type":"string"}}}}),
             json!({"name":"set_criterion","description":"Set the completion state of one acceptance criterion","inputSchema":{"type":"object","required":["project_id","issue_id","criterion_id","completed"],"properties":{"project_id":{"type":"string"},"issue_id":{"type":"string"},"criterion_id":{"type":"string"},"completed":{"type":"boolean"}}}}),
@@ -891,6 +917,10 @@ mod tests {
             )
             .unwrap();
         assert_eq!(chk["name"], "Cargo Test");
+        for tool in ["list_agent_runs", "get_agent_budget", "get_issue_activity"] {
+            assert!(server.call_tool("claude-code",tool,&json!({"project_id":"proj-pf","issue_id":"PF-024"})).is_ok());
+            assert!(server.call_tool("claude-code",tool,&json!({"project_id":"unknown"})).is_err());
+        }
         let checks = server
             .call_tool("claude-code", "list_checks", &json!({ "project_id": "proj-pf" }))
             .unwrap();
@@ -934,5 +964,36 @@ mod tests {
             .unwrap();
         let lv: Value = serde_json::from_str(&list_str).unwrap();
         assert!(lv["result"]["tools"].as_array().unwrap().len() >= 10);
+    }
+}
+
+pub fn serve_stdio() {
+    use std::io::{self, BufRead, Write};
+    let storage = match std::env::args().nth(1).as_deref() {
+        None => Storage::open_default(),
+        Some("--in-memory") => Storage::open_in_memory(),
+        Some(_) => {
+            eprintln!("Usage: naxios-mcp [--in-memory]");
+            std::process::exit(2);
+        }
+    }.unwrap_or_else(|error| {
+        eprintln!("Naxios MCP could not open storage: {error}");
+        std::process::exit(1);
+    });
+    let client_id = std::env::var("NAXIOS_MCP_CLIENT").unwrap_or_else(|_| "claude-code".into());
+    let server = McpServer::new(storage, client_id);
+
+    let stdin = io::stdin();
+    let mut stdout = io::stdout();
+
+    for line in stdin.lock().lines() {
+        let Ok(line) = line else { break };
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Some(reply) = server.handle_line(&line) {
+            let _ = writeln!(stdout, "{reply}");
+            let _ = stdout.flush();
+        }
     }
 }

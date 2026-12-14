@@ -13,7 +13,7 @@ test('desktop views render accurate actions before any invocation',async()=>{
  const original=Object.getOwnPropertyDescriptor(globalThis,'localStorage')
  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:()=>null}})
  try{
-   const {FocusTools,Health,CommandPlan}=await server.ssrLoadModule('/src/Insights.tsx')
+   const {FocusTools,Health,CommandPlan,McpRegistration}=await server.ssrLoadModule('/src/Insights.tsx')
    const {Groups}=await server.ssrLoadModule('/src/Groups.tsx')
    const issue={id:'NX-8',title:'Login bug',labels:['bug'],agent:'Claude Code',project_id:'a',description:'[Manual](docs/login.md)',status:'Todo',criteria:[]}
    const snap={active_project_id:'a',repo_path:'fixture',projects:[{id:'a',name:'Demo'},{id:'b',name:'Another'}],
@@ -26,7 +26,16 @@ test('desktop views render accurate actions before any invocation',async()=>{
    assert.match(command("next week's Another sprint"),/Select the intended project/)
    assert.match(command("what broke login since v2"),/Read changes since v2/)
    assert.match(render(Groups),/Split by area/)
+   assert.match(render(McpRegistration),/Check installation/)
+   assert.doesNotMatch(render(McpRegistration),/Update Naxios MCP/)
+   for(const agent of ['Gemini CLI','Codex']){
+     const html=render(FocusTools,{issue:{...issue,agent}})
+     assert.match(html,/I accept this one request without a dollar limit/)
+     assert.match(html,/disabled="">Send brief and start/)
+     assert.doesNotMatch(html,/Save cap/)
+   }
    const focus=render(FocusTools)
+   assert.doesNotMatch(focus,/without a dollar limit/)
    assert.match(focus,/docs\/login.md/)
    assert.match(focus,/Session commands/)
    assert.match(focus,/Save cap/)

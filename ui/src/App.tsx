@@ -1,4 +1,4 @@
-import { Health, CommandPlan, FocusTools } from './Insights.tsx'
+import { Health, CommandPlan, FocusTools, McpRegistration } from './Insights.tsx'
 import { Groups } from './Groups'
 import { Workspace } from './Workspace'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -1219,7 +1219,7 @@ export default function App() {
                     </div>
                     <div>
                       <div className="text-lg font-bold">
-                        {snap.mcp_clients.length} connected clients
+                        {snap.mcp_clients.length} configured clients
                       </div>
                       <div className="text-xs opacity-65">{pendingApprovals} pending approvals</div>
                     </div>
@@ -2776,7 +2776,8 @@ export default function App() {
           {route === 'mcp' && (
             <div className="grid grid-cols-12 gap-5">
               <GlassPanel className="col-span-4 flex flex-col gap-2 p-4">
-                <h2 className="text-sm font-semibold">Connected Clients</h2>
+                <McpRegistration snap={snap}/>
+                <h2 className="text-sm font-semibold">Configured clients</h2>
                 {snap.mcp_clients.map((cl) => (
                   <button
                     key={cl.id}
