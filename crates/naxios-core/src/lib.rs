@@ -1,3 +1,4 @@
+pub mod analysis;
 pub mod docs;
 pub mod health;
 pub mod i18n;
@@ -8,6 +9,7 @@ pub mod planner;
 pub mod release;
 pub mod schedule;
 
+pub use analysis::*;
 pub use docs::*;
 pub use health::*;
 pub use i18n::*;
