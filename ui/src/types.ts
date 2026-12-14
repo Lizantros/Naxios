@@ -68,8 +68,9 @@ export interface ActivityEvent {
 export interface McpClient {
   id: string
   name: string
-  transport: string
-  status: string
+  initials?: string
+  mode_label: string
+  connected: boolean
   permissions: Record<string, PermissionLevel>
 }
 
@@ -77,19 +78,22 @@ export interface ApprovalRequest {
   id: string
   client_id: string
   client_name: string
-  capability: string
-  summary: string
+  action: string
+  target: string
+  reason: string
   created_at: string
-  status: 'Pending' | 'Approved' | 'Rejected'
+  status: 'Pending' | 'Approved' | 'Rejected' | 'Expired' | 'Consumed'
+  project_id?: string | null
+  expires_at?: number | null
 }
 
 export interface AuditEntry {
   id: string
-  timestamp: string
+  time_label: string
+  action: string
+  target: string
   client_name: string
-  tool: string
-  outcome: string
-  detail: string
+  result: string
 }
 
 export interface PrePushCheck {

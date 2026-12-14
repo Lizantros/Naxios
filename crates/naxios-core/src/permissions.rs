@@ -353,9 +353,16 @@ pub fn sha256_hex(data: &[u8]) -> String {
     hex
 }
 
-/// Redact credentials, tokens, and secret key-value pairs before persisting to audit logs or exports.
+/// Redact credentials, tokens, PEM blocks, and secret key-value pairs before persisting to audit logs or exports.
 pub fn redact_sensitive(input: &str) -> String {
     let lower = input.to_ascii_lowercase();
+    if lower.contains("begin private key")
+        || lower.contains("begin rsa private key")
+        || lower.contains("begin openssh private key")
+        || lower.contains("private key")
+    {
+        return "[REDACTED PRIVATE KEY]".into();
+    }
     const SENSITIVE_MARKERS: [&str; 12] = [
         "ghp_",
         "github_pat_",
@@ -368,15 +375,39 @@ pub fn redact_sensitive(input: &str) -> String {
         "secret=",
         "token=",
         "api_key=",
-        "private key",
+        "\"token\"",
     ];
-    if SENSITIVE_MARKERS.iter().any(|m| lower.contains(m)) {
+    let has_json_secret = ["\"token\"", "\"secret\"", "\"password\"", "\"api_key\""]
+        .iter()
+        .any(|k| lower.contains(k));
+    if has_json_secret || SENSITIVE_MARKERS.iter().any(|m| lower.contains(m)) {
         let mut out = String::with_capacity(input.len());
+        let mut redact_next = false;
         for (i, token) in input.split_whitespace().enumerate() {
             if i > 0 {
                 out.push(' ');
             }
             let tlow = token.to_ascii_lowercase();
+            if redact_next {
+                if tlow == "bearer" || tlow == "basic" {
+                    out.push_str(token);
+                    continue;
+                }
+                out.push_str("[REDACTED]");
+                redact_next = false;
+                continue;
+            }
+            let triggers_next = tlow == "bearer"
+                || tlow == "authorization:"
+                || tlow.starts_with("\"token\":")
+                || tlow.starts_with("\"secret\":")
+                || tlow.starts_with("\"password\":")
+                || tlow.starts_with("\"api_key\":");
+            if triggers_next {
+                out.push_str(token);
+                redact_next = true;
+                continue;
+            }
             let is_secret = SENSITIVE_MARKERS.iter().any(|m| tlow.contains(m.trim()))
                 || tlow.starts_with("ghp_")
                 || tlow.starts_with("github_pat_")

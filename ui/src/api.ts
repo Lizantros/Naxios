@@ -3,9 +3,12 @@ import type { AppSnapshot, IssueComment, IssueStatus, Priority } from './types'
 
 export const api = {
   planningUpdates: (projectId: string, revision: number | null) =>
-    invoke<(Pick<AppSnapshot, 'issues' | 'sprints' | 'activity'> & { revision: number }) | null>(
-      'planning_updates', { projectId, revision },
-    ),
+    invoke<
+      | (Pick<AppSnapshot, 'issues' | 'sprints' | 'activity' | 'approvals' | 'audit_log' | 'mcp_clients'> & {
+          revision: number
+        })
+      | null
+    >('planning_updates', { projectId, revision }),
   getState: () => invoke<AppSnapshot>('get_state'),
   selectProject: (projectId: string) => invoke<AppSnapshot>('select_project', { projectId }),
   refreshPullRequests: () => invoke<AppSnapshot>('refresh_pull_requests'),

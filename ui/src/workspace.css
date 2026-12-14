@@ -16,10 +16,14 @@
 .nx-workspace h2 {font-weight:650;font-size:19px;flex:1}
 .nx-workspace h3 {font-size:16px;font-weight:600}
 .nx-tools {flex-wrap:wrap}
-.nx-workspace :is(button,select,input:not([type=checkbox])) {
+.nx-workspace :is(button,select,input:not([type=checkbox]),textarea) {
   border:1px solid var(--line);border-radius:9px;padding:8px 12px;
-  background:var(--surface);max-width:100%;cursor:pointer;
+  background:var(--surface);max-width:100%;
 }
+.nx-workspace :is(button,select) {cursor:pointer}
+.nx-workspace :is(input:not([type=checkbox]),textarea) {cursor:text}
+.nx-workspace textarea {width:100%;resize:vertical;font-family:inherit}
+.nx-panel {border:1px solid var(--line);border-radius:16px;padding:16px;background:var(--surface);display:grid;gap:10px}
 .nx-workspace select {margin-left:6px;max-width:min(280px,100%)}
 .nx-workspace input:not([type=checkbox]) {flex:1;min-width:200px}
 .nx-workspace button:disabled {opacity:.48;cursor:default}
@@ -27,7 +31,7 @@
 .nx-workspace button.nx-primary {color:white;background:#4d4fc3}
 .nx-workspace button.nx-primary:not(:disabled):hover {background:#373ba3}
 .nx-scroll {max-height:340px;overflow:auto}
-.nx-workspace button.nx-row {border:0;border-radius:0;border-bottom:1px solid var(--line);background:none;width:100%;padding:0 10px;min-height:46px;text-align:left;white-space:nowrap}
+.nx-workspace button.nx-row {border:0;border-radius:0;border-bottom:1px solid var(--line);background:none;width:100%;padding:0 10px;min-height:46px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .nx-row strong {flex:1;font-weight:550}
 .nx-row :is(strong,small,span) {overflow:hidden;text-overflow:ellipsis}
 .nx-row span,.nx-row small {max-width:20%}

@@ -344,7 +344,8 @@ impl Storage {
             .map_err(|e| CoreError::Storage(e.to_string()))
     }
 
-    /// Create a consistent standalone SQLite backup using `VACUUM INTO`.
+    /// Create a consistent standalone SQLite backup using `VACUUM INTO` via a temp file
+    /// so an existing backup is never destroyed if `VACUUM INTO` fails.
     pub fn backup_to(&self, dest: impl AsRef<Path>) -> CoreResult<PathBuf> {
         let dest_path = dest.as_ref().to_path_buf();
         if let Some(parent) = dest_path.parent() {
@@ -353,14 +354,18 @@ impl Storage {
                     .map_err(|e| CoreError::Storage(format!("Could not create backup dir: {e}")))?;
             }
         }
+        let tmp_path = dest_path.with_extension(format!("bak-{}.tmp", uuid::Uuid::new_v4()));
+        let escaped = tmp_path.to_string_lossy().replace('\'', "''");
+        if let Err(e) = self.conn.execute_batch(&format!("VACUUM INTO '{escaped}';")) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(CoreError::Storage(format!("Backup failed: {e}")));
+        }
         if dest_path.exists() {
             std::fs::remove_file(&dest_path)
-                .map_err(|e| CoreError::Storage(format!("Could not overwrite backup file: {e}")))?;
+                .map_err(|e| CoreError::Storage(format!("Could not replace backup file: {e}")))?;
         }
-        let escaped = dest_path.to_string_lossy().replace('\'', "''");
-        self.conn
-            .execute_batch(&format!("VACUUM INTO '{escaped}';"))
-            .map_err(|e| CoreError::Storage(format!("Backup failed: {e}")))?;
+        std::fs::rename(&tmp_path, &dest_path)
+            .map_err(|e| CoreError::Storage(format!("Could not finalize backup file: {e}")))?;
         Ok(dest_path)
     }
 
@@ -567,7 +572,14 @@ impl Storage {
     /// Export a redacted diagnostic bundle safe to attach to bug reports or PRs.
     /// Strips private filesystem directories and redacts any credential-like strings.
     pub fn export_redacted(&self) -> CoreResult<Value> {
-        let diag = self.diagnose()?;
+        let mut diag = self.diagnose()?;
+        for group in &mut diag.shared_repo_groups {
+            let basename = Path::new(&group.normalized_repo_path)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "[redacted]".into());
+            group.normalized_repo_path = format!("<redacted>/{basename}");
+        }
         let projects: Vec<Value> = self
             .list_projects(None)?
             .into_iter()
