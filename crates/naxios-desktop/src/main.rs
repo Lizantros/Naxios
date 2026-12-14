@@ -1229,6 +1229,21 @@ async fn task_action(state:State<'_,AppState>,project_id:String,action:String,pa
     tauri::async_runtime::spawn_blocking(move ||{
         let s=shared.lock().unwrap();
         if s.active_project_id!=project_id{return Err("Project changed".into())}
+        if action.starts_with("local_") {
+            use naxios_mcp::local_ai;
+            if action=="local_models" {
+                drop(s);
+                let port=payload["port"].as_u64().and_then(|n|u16::try_from(n).ok()).ok_or("Invalid port")?;
+                return local_ai::models(payload["provider"].as_str().unwrap_or(""),port)
+                    .map(|v|serde_json::json!(v)).map_err(|e|e.to_string());
+            }
+            if action=="local_run" {
+                let request=local_ai::prepare(&s.storage,&project_id,&payload,false).map_err(|e|e.to_string())?;
+                drop(s);
+                return request.run().map_err(|e|e.to_string());
+            }
+            return local_ai::configure(&s.storage,&project_id,&action,&payload).map_err(|e|e.to_string());
+        }
         if action.starts_with("focus_"){return focus::dispatch(&s,&action,&payload)}
         tasks::dispatch(&s,&action,payload,shared.clone())
     }).await.map_err(|e|e.to_string())?

@@ -1,4 +1,5 @@
 mod workflows;
+pub mod local_ai;
 #[cfg(test)]
 mod parity;
 use std::path::Path;
@@ -735,6 +736,20 @@ impl McpServer {
                     .record_audit(name, issue_id, &c.name, AuditResult::Success);
                 Ok(json!({ "deleted": issue_id }))
             }
+            "list_local_routes" | "run_local_model" => {
+                let project = args["project_id"].as_str().ok_or_else(|| CoreError::InvalidInput("Missing project".into()))?;
+                let client = self.enforce_permission(client_id, Capability::ReadProjectContext, name, project)?;
+                if !self.storage.list_projects(None)?.iter().any(|p| p.id == project) {
+                    return Err(CoreError::InvalidInput("Unknown project".into()));
+                }
+                let result = if name == "list_local_routes" {
+                    json!(self.storage.local_routes(project)?.into_iter().filter(|r|r.allow_mcp).collect::<Vec<_>>())
+                } else {
+                    local_ai::prepare(&self.storage, project, args, true)?.run()?
+                };
+                self.storage.record_audit(name, project, &client.name, AuditResult::Success)?;
+                Ok(result)
+            }
             "list_agent_runs" | "get_agent_budget" | "get_issue_activity" => {
                 let required = |key: &str| args[key].as_str().filter(|v| !v.is_empty())
                     .ok_or_else(|| CoreError::InvalidInput(format!("Missing {key}")));
@@ -837,6 +852,8 @@ impl McpServer {
 
     pub fn tool_definitions() -> Vec<Value> {
         let mut tools=vec![
+            json!({"name":"list_local_routes","description":"List opted-in local AI models and operations for this project.","inputSchema":{"type":"object","required":["project_id"],"properties":{"project_id":{"type":"string"}}}}),
+            json!({"name":"run_local_model","description":"Send only supplied text to the opted-in local model. Returns a suggestion without applying changes.","inputSchema":{"type":"object","required":["project_id","operation","input"],"properties":{"project_id":{"type":"string"},"operation":{"type":"string","enum":["commit","classification","review","docs","conflicts"]},"input":{"type":"string","maxLength":32768}}}}),
             json!({"name":"list_agent_runs","description":"Recent agent runs without prompts or output. Optionally filter by issue.","inputSchema":{"type":"object","required":["project_id"],"properties":{"project_id":{"type":"string"},"issue_id":{"type":"string"}}}}),
             json!({"name":"get_agent_budget","description":"Issue spending and outstanding reservations in US cents","inputSchema":{"type":"object","required":["project_id","issue_id"],"properties":{"project_id":{"type":"string"},"issue_id":{"type":"string"}}}}),
             json!({"name":"get_issue_activity","description":"Project issue time tracking","inputSchema":{"type":"object","required":["project_id"],"properties":{"project_id":{"type":"string"}}}}),

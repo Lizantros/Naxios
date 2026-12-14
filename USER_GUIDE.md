@@ -162,3 +162,11 @@ Trace function estimates the lines of one simple fn, def or function declaration
 In Release notes, enter a base tag and an end revision. The preview includes up to 500 non-merge commits in that range. Conventional fixes, features and breaking changes suggest a patch, minor or major increment. Unclassified commits, unsupported versions and occupied tags require manual review. Notes are saved locally per project and exact commit pair. Copy notes after reviewing them. This action never pushes a tag or publishes a release.
 
 MCP clients use git_inspect with project_id and action. For revision_tree, revision_file, revision_compare and symbol_history, a is the revision. Supply b as a path filter, exact path, serialized {revision,before,after} or serialized {path,symbol}, respectively. For release_preview, a is a base tag and b is an optional end revision.
+
+## Local AI
+
+Open MCP & Agents or an issue's Focus view and expand Local AI. Select one operation, choose Ollama (default port 11434) or llama.cpp (8080), and click Refresh models. The runtime must already be running with an installed model on 127.0.0.1. Save a model, then choose Test connection. The test sends a short fixed prompt with the operation instruction. Repeat for commit messages, classification, review, documentation or conflict resolution. Each project stores its own selections. Remove saved model clears just the selected operation.
+
+Paste up to 32 KiB or use Insert issue brief in Focus to preview the issue ID, title, description and acceptance criteria. Edit the input before choosing Run locally. Results are suggestions. Naxios does not automatically commit or modify files. If a model disappears, refresh the list and explicitly select a replacement.
+
+MCP is off by default for each local route. When you save a route with MCP enabled, clients with project read permission can use list_local_routes and run_local_model with project_id, operation (commit, classification, review, docs or conflicts) and input. This may consume local resources. Model requests go to a numeric loopback address without proxies or redirects. Only use a trusted offline runtime. Servers can independently forward data, and these settings do not disable separate third-party agent integrations.

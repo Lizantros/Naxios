@@ -2,6 +2,8 @@ mod seed;
 mod plans;
 mod spending;
 mod runs;
+mod local_routes;
+pub use local_routes::LocalRoute;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -189,6 +191,11 @@ impl Storage {
           END;
         ").map_err(|e|CoreError::Storage(e.to_string()))?;
         self.migrate_runs()?;
+        self.conn.execute_batch("CREATE TABLE IF NOT EXISTS local_routes (
+            project TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            operation TEXT NOT NULL, provider TEXT NOT NULL, port INTEGER NOT NULL,
+            model TEXT NOT NULL, allow_mcp INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(project,operation));").map_err(|e|CoreError::Storage(e.to_string()))?;
         // Safe additive migrations for existing local SQLite databases
         let _ = self
             .conn

@@ -1,3 +1,4 @@
+import { LocalAI } from './LocalAI'
 import { Health, CommandPlan, FocusTools, McpRegistration } from './Insights.tsx'
 import { Groups } from './Groups'
 import { Workspace } from './Workspace'
@@ -2777,6 +2778,7 @@ export default function App() {
             <div className="grid grid-cols-12 gap-5">
               <GlassPanel className="col-span-4 flex flex-col gap-2 p-4">
                 <McpRegistration snap={snap}/>
+                <LocalAI key={snap.active_project_id} snap={snap}/>
                 <h2 className="text-sm font-semibold">Configured clients</h2>
                 {snap.mcp_clients.map((cl) => (
                   <button

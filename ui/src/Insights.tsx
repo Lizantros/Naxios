@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { LocalAI } from './LocalAI'
 import { TimeMachine,ReleaseDraft } from './Explore'
 import { invoke } from '@tauri-apps/api/core'
 import type { AppSnapshot,Issue } from './types'
@@ -403,6 +404,7 @@ export function FocusTools({snap,issue,refresh}:Props&{issue:Issue}){
         {row.detail.recent?.map(c=><p key={c}>{c}</p>)}
       </details>}
     </>}
+    <LocalAI key={key} snap={snap} issue={issue}/>
     <h3>Task handoff</h3>
     <button disabled={busy} onClick={()=>execute(discover)}>Refresh agent detection</button>
     {candidate&&<small>{candidate.location||candidate.message}</small>}
