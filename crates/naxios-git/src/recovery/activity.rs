@@ -252,7 +252,7 @@ impl GitService {
             .map_err(|e| CoreError::Git(format!("Check Git status. Backup {id}. {e}")))?;
         Ok(format!(
             "Merge aborted. Tracked files saved in checkpoint {}",
-            &id[..8]
+            id
         ))
     }
 }
@@ -350,6 +350,15 @@ impl GitService {
                 if !raw.contains(['\0', '\u{fffd}']) {
                     item["kind"] = json!("Text");
                     item["text"] = json!(raw);
+                    if side != "base" {
+                        if let Some(base) = current["stages"][file]["base"]["id"].as_str() {
+                            let diff = git(path,&["diff","--no-ext-diff","--no-textconv","--no-color","--unified=0",oid(base)?,oid(id)?,"--"])?;
+                            let ranges:Vec<_>=diff.lines().filter(|line|line.starts_with("@@ -"))
+                                .filter_map(|line|line.split_whitespace().nth(2))
+                                .map(|span|span.trim_start_matches('+')).collect();
+                            item["ranges"]=json!(ranges);
+                        }
+                    }
                 }
             }
             sides[side] = item;

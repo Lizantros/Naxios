@@ -20,7 +20,7 @@ fn desktop_commands_are_accounted_for() {
     let definitions = McpServer::tool_definitions();
     let mut names = BTreeSet::new();
     for tool in &definitions {
-        assert!(names.insert(tool["name"].as_str().unwrap()));
+        assert!(names.insert(tool["name"].as_str().unwrap()), "Duplicate tool {}",tool["name"]);
         let schema = &tool["inputSchema"];
         assert_eq!(schema["type"], "object");
         if let Some(keys) = schema["required"].as_array() {
@@ -116,6 +116,20 @@ fn inspect_historical_files_and_release_over_mcp() {
     let inspect=|action:&str,a:&str,b:&str|{
         server.call_tool("claude-code","git_inspect",&json!({"project_id":"proj-pf","action":action,"a":a,"b":b})).unwrap()
     };
+    let point=server.call_tool("claude-code","git_checkpoint",&json!({"project_id":"proj-pf"})).unwrap();
+    for pin in [true,false] {
+        server.call_tool("claude-code","git_pin",&json!({"project_id":"proj-pf","checkpoint":point,"pinned":pin})).unwrap();
+        assert_eq!(inspect("catalog","","")[0]["pinned"],pin);
+    }
+    let index=inspect("index_preview",point.as_str().unwrap(),"");
+    let file=repo.join("sample.rs");
+    std::fs::write(&file,"staged").unwrap();
+    git(&["add","sample.rs"]);
+    let restore=|review:Value|server.call_tool("claude-code","git_restore_index",&json!({"project_id":"proj-pf","review":review}));
+    assert!(restore(index).is_err());
+    restore(inspect("index_preview",point.as_str().unwrap(),"")).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(),"staged");
+    git(&["restore","sample.rs"]);
     let tree=inspect("revision_tree","HEAD","");
     assert_eq!(tree["files"],json!(["sample.rs"]));
     assert_eq!(inspect("revision_file","HEAD","sample.rs")["text"],"fn hello() {}\n");

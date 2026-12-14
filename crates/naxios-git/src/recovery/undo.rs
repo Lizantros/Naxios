@@ -183,6 +183,6 @@ impl GitService {
                 "Revert committed but differs from preview. Inspect HEAD.",
             ));
         }
-        Ok(format!("Created local revert {}", resolve(path, "HEAD")?))
+        Ok(format!("Created local revert {}. Checkpoint {backup}", resolve(path, "HEAD")?))
     }
 }

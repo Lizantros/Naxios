@@ -910,8 +910,9 @@ mod tests {
             .unwrap();
         assert_eq!(created["id"], "PF-029");
 
-        for name in ["git_move_branch","git_restore_hunk","git_restore_reviewed","git_revert","git_abort_merge"] {
-            let result=server.call_tool("gemini-cli",name,&json!({"project_id":"proj-pf","review":{}}));
+        for name in ["git_move_branch","git_restore_hunk","git_restore_reviewed","git_revert","git_abort_merge","git_apply_preview","git_restore_index","git_pin"] {
+            let args=if name=="git_pin"{json!({"project_id":"proj-pf","checkpoint":"test","pinned":true})}else{json!({"project_id":"proj-pf","review":{}})};
+            let result=server.call_tool("gemini-cli",name,&args);
             assert!(matches!(result,Err(CoreError::PermissionDenied(_))),"{name}: {result:?}");
         }
         // Claude Code requires approval for git_push
