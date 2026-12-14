@@ -153,6 +153,11 @@ fn verify_desktop_commands(source: &str) -> Result<(), String> {
         ("mcp_registration", "Human-only client registration and config writer"),
         ("reconcile_sprints", "Human-triggered local sprint state reconciliation"),
         ("storage_backup", "Human-only local filesystem SQLite backup writer"),
+        ("compute_roadmap_schedule", "Stateless desktop roadmap critical-path preview"),
+        ("scan_pre_commit_secrets", "Stateless desktop pre-commit secret scanner preview"),
+        ("validate_review_gate", "Human-only independent review approval gate"),
+        ("recommend_release_version", "Stateless SemVer recommendation preview (mirrors git_inspect release_preview)"),
+        ("merge_changelog_notes", "Stateless local changelog draft merger"),
     ] {
         covered.insert(cmd.to_string());
     }

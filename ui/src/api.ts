@@ -104,4 +104,39 @@ export const api = {
       remaining_capacity_hours: number
       unknown_estimate_issue_ids: string[]
     }>('sprint_capacity', { capacityHours, sprintId }),
+  computeRoadmapSchedule: (
+    tasks: { id: string; duration_days: number | null; depends_on: string[] }[],
+  ) =>
+    invoke<{
+      critical_path_days: number | null
+      guaranteed: boolean
+      uncertain_task_ids: string[]
+    }>('compute_roadmap_schedule', { tasks }),
+  scanPreCommitSecrets: (staged: [string, string][], working: [string, string][]) =>
+    invoke<{
+      staged_findings: { path: string; line: number; pattern: string }[]
+      working_findings: { path: string; line: number; pattern: string }[]
+      blocked_for_commit: boolean
+    }>('scan_pre_commit_secrets', { staged, working }),
+  validateReviewGate: (
+    author: string,
+    reviewer: string,
+    reviewedSha: string,
+    currentSha: string,
+    testsPassed: boolean,
+  ) =>
+    invoke<string>('validate_review_gate', {
+      author,
+      reviewer,
+      reviewedSha,
+      currentSha,
+      testsPassed,
+    }),
+  recommendReleaseVersion: (baseTag: string, commits: string[]) =>
+    invoke<{ current: string; next: string; bump: string; reason: string }>(
+      'recommend_release_version',
+      { baseTag, commits },
+    ),
+  mergeChangelogNotes: (existingMd: string, entries: string[]) =>
+    invoke<string>('merge_changelog_notes', { existingMd, entries }),
 }
