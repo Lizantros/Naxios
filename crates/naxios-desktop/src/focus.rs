@@ -207,7 +207,7 @@ pub fn dispatch(state: &BackendState, action: &str, p: &Value) -> Result<Value, 
                 eligible(&j, path, head).then(|| j.command.clone())
             });
         let review =
-            json!({"preview":preview,"agent":issue.agent,"test":test,"cap":cap,"used":used});
+            json!({"preview":preview,"agent":issue.agent,"test":test,"configured":state.storage.has_budget(project,id).map_err(|e|e.to_string())?,"cap":cap,"used":used});
         if action == "focus_review" {
             return Ok(review);
         }

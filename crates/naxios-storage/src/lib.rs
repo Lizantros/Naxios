@@ -1,6 +1,7 @@
 mod seed;
 mod plans;
 mod spending;
+mod runs;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -187,6 +188,7 @@ impl Storage {
             DELETE FROM issue_touch WHERE id=old.id;
           END;
         ").map_err(|e|CoreError::Storage(e.to_string()))?;
+        self.migrate_runs()?;
         // Safe additive migrations for existing local SQLite databases
         let _ = self
             .conn

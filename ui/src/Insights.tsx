@@ -211,7 +211,7 @@ function FocusProcesses({snap,issue,row}:{snap:AppSnapshot,issue:Issue,row:any})
       {review&&<div className="mt-3 grid gap-2">
         <p>{review.preview.kind} · {review.agent} → {review.preview.branch}</p>
         <code>{review.preview.theirs} → {review.preview.ours}</code>
-        <p>{review.test?'Passed · '+review.test:'No qualifying test'} · {review.used} of {review.cap} US cents charged or reserved</p>
+        <p>{review.test?'Passed · '+review.test:'No qualifying test'} · {review.configured?`${review.used} of ${review.cap} US cents charged or reserved`:'No issue cap · provider cost unavailable'}</p>
         <Output value={review.preview.patch}/>
         <textarea value={notes} className="rounded-lg border p-3" placeholder="Record review findings, including file and line" onChange={e=>{annotate(e.target.value);approve(false)}}/>
         <label><input type="checkbox" checked={approved} onChange={e=>approve(e.target.checked)}/> I independently reviewed this revision and approve its local merge.</label>
@@ -229,6 +229,44 @@ function FocusProcesses({snap,issue,row}:{snap:AppSnapshot,issue:Issue,row:any})
   </div>
 }
 
+export function McpRegistration({snap}:{snap:AppSnapshot}){
+  const [check,setCheck]=useState<any>()
+  const [clients,setClients]=useState<any[]>([])
+  const [busy,setBusy]=useState(false)
+  const [error,fail]=useState('')
+  async function run(action:string){
+    setBusy(true);fail('')
+    try{
+      if(action==='inspect'){
+        setCheck(undefined)
+        setClients(await task(snap,'providers',{}))
+      }
+      setCheck(await invoke('mcp_registration',{action,expected:check?.fingerprint||''}))
+    }catch(e){fail(String(e))}finally{setBusy(false)}
+  }
+  return <section className="nx-workspace mb-3">
+    <h3>Codex MCP</h3>
+    <p>Check the registered Windows server in memory and detect installed agent clients.</p>
+    <button disabled={busy} onClick={()=>run('inspect')}>{busy?'Checking…':'Check installation'}</button>
+    {error&&<p role="alert">{error}</p>}
+    {check&&<>
+      <p>Registered · {check.registered??'Unavailable'} tools<br/>Bundled · {check.bundled} tools</p>
+      <code className="text-xs">{check.path}</code>
+      {check.current&&<strong>Registration verified</strong>}
+      {check.backup&&<small>Previous configuration saved to {check.backup}</small>}
+      {check.canUpdate&&<>
+        <p>Install build {check.version} and update the server path in Codex. A backup is created first. Permissions stay unchanged.</p>
+        <button className="nx-primary" disabled={busy} onClick={()=>run('update')}>Update Naxios MCP</button>
+      </>}
+      <small>Running clients can retain an earlier tool list. Reconnect Codex after updating.</small>
+    </>}
+    {clients.map(c=><details key={c.name}>
+      <summary>{c.name} · {c.available?'Detected':'Unavailable'}</summary>
+      <small>{c.location||c.message}</small>
+    </details>)}
+  </section>
+}
+
 export function FocusTools({snap,issue,refresh}:Props&{issue:Issue}){
   const key='naxios.focus.'+JSON.stringify([snap.active_project_id,issue.id])
   const [elapsed,setElapsed]=useState(()=>Number(localStorage.getItem(key))||0)
@@ -242,7 +280,16 @@ export function FocusTools({snap,issue,refresh}:Props&{issue:Issue}){
   const [cents,budget]=useState(50)
   const [link,setLink]=useState(()=>localStorage.getItem(key+'.link')||'')
   const [source,setSource]=useState<any>()
-  const [funds,setFunds]=useState({cap:0,used:0})
+  const [funds,setFunds]=useState({cap:0,used:0,configured:false})
+  const [uncapped,accept]=useState(false)
+  const [clients,setClients]=useState<any[]>([])
+  const adapter=clients.find(c=>c.name===issue.agent)
+  const candidate=clients.find(c=>c.name===agent)
+  const metered=issue.agent==='Claude Code'
+  const permitted=adapter?.available&&(metered?cents>0&&cents<=funds.cap-funds.used:uncapped&&!funds.configured)
+  useEffect(()=>{accept(false)},[issue.agent,folder,link,seconds,source,issue.title,issue.description])
+  async function discover(){setClients(await task(snap,'providers',{}))}
+  useEffect(()=>{void discover().catch(e=>setMsg(String(e)))},[])
   const [cap,setCap]=useState(100)
   const [job,setJob]=useState<any>({status:'Idle'})
   const [msg,setMsg]=useState('')
@@ -258,6 +305,12 @@ export function FocusTools({snap,issue,refresh}:Props&{issue:Issue}){
     setFiles(next);localStorage.setItem(key+'.files',next)
   }
   const shown=source&&source.path===row?.path&&source.head===row?.head&&link===source.file
+  async function submit(file=false){
+    const permissions=metered?{cents}:{acceptUncapped:uncapped}
+    accept(false)
+    setJob(await task(snap,'review',{id:issue.id,issue,provider:issue.agent,path:row.path,head:row.head,seconds,...permissions,...(file?source:{})}))
+  }
+  const [history,setHistory]=useState<any[]>([])
   const running=job.status==='Running'
   useEffect(()=>{
     if(!active)return
@@ -295,6 +348,8 @@ export function FocusTools({snap,issue,refresh}:Props&{issue:Issue}){
     async function poll(){
       try{
         const value=await task(snap,'poll',{id:issue.id})
+        const runs=await task(snap,'history',{id:issue.id})
+        if(live)setHistory(runs)
         if(value.status!=='Running'){
           const current=await task(snap,'budget',{id:issue.id})
           if(live){setFunds(current);setCap(current.cap||100)}
@@ -307,7 +362,7 @@ export function FocusTools({snap,issue,refresh}:Props&{issue:Issue}){
     }
     void poll()
     return ()=>{live=false;clearTimeout(timer)}
-  },[running])
+  },[running,key])
   const time=Math.floor(elapsed/1000)
   return <section className="nx-workspace">
     <header><h2>Session</h2><code>{Math.floor(time/60)}m {time%60}s</code><button onClick={()=>setActive(!active)}>{active?'Pause':'Start timer'}</button></header>
@@ -346,31 +401,48 @@ export function FocusTools({snap,issue,refresh}:Props&{issue:Issue}){
       </details>}
     </>}
     <h3>Task handoff</h3>
+    <button disabled={busy} onClick={()=>execute(discover)}>Refresh agent detection</button>
+    {candidate&&<small>{candidate.location||candidate.message}</small>}
     <div className="nx-tools">
       <select aria-label="Assign to" value={agent} onChange={e=>setAgent(e.target.value)}>{['Me','Claude Code','Codex','Gemini CLI'].map(a=><option key={a}>{a}</option>)}</select>
-      <button disabled={busy||running} onClick={()=>execute(async()=>{await task(snap,'plan',{items:[issue],agent});refresh(await api.getState());setMsg('Assigned to '+agent)})}>Assign {issue.id}</button>
+      <button disabled={busy||running||agent!=='Me'&&!candidate?.available} onClick={()=>execute(async()=>{await task(snap,'plan',{items:[issue],agent});refresh(await api.getState());setMsg('Assigned to '+agent)})}>Assign {issue.id}</button>
       <button onClick={()=>execute(async()=>{await navigator.clipboard.writeText([issue.id+' '+issue.title,issue.description,...issue.criteria.map(c=>(c.completed?'[x] ':'[ ] ')+c.text),row?.path].join('\n'));setMsg('Brief copied')})}>Copy brief</button>
     </div>
-    {issue.agent==='Claude Code'&&<details><summary>Claude Code · review brief</summary>
-      <p>Send this issue’s ID, title, description and criteria to Claude Code for a planning review. Tools disabled. Requires an isolated checkout for {issue.id}. Charges may apply.</p>
+    {issue.agent&&<details key={issue.agent}><summary>{issue.agent} · review brief</summary>
+      <p>Send the issue ID, title, description and criteria to {issue.agent}. Requires a linked, isolated checkout for {issue.id}. Charges may apply.</p>
+      <small>{adapter?.location||adapter?.message}</small>
       <div className="nx-tools">
         <label>Seconds <input type="number" min="5" max="900" value={seconds} onChange={e=>limit(+e.target.value)}/></label>
-        <p>Issue budget · {funds.used} of {funds.cap} US cents charged or reserved. Unreported costs retain the reservation.</p>
+        {metered?<><p>Issue budget · {funds.used} of {funds.cap} US cents charged or reserved. Unreported costs retain the reservation.</p>
         <label>Issue cap (US cents) <input type="number" min="0" max="10000" value={cap} onChange={e=>setCap(+e.target.value)}/></label>
         <button disabled={busy||running} onClick={()=>execute(async()=>setFunds(await task(snap,'set_budget',{id:issue.id,cap})))}>Save cap</button>
-        <label>CLI budget per run (US cents) <input type="number" min="1" max="500" value={cents} onChange={e=>budget(+e.target.value)}/></label>
-        <button disabled={busy||running||cents>funds.cap-funds.used||!row?.detail||row.primary||row.task!==issue.id} onClick={()=>execute(async()=>setJob(await task(snap,'review',{id:issue.id,issue,path:row.path,head:row.head,seconds,cents})))}>Send brief and start</button>
-        {shown&&<details className="min-w-0">
+        <label>CLI budget per run (US cents) <input type="number" min="1" max="500" value={cents} onChange={e=>budget(+e.target.value)}/></label></>:
+        <>
+          <p>{issue.agent==='Codex'?'Codex uses a read-only sandbox.':'Gemini runs in plan mode.'} The client can inspect additional checkout context. Use trusted projects only.</p>
+          {funds.configured?<p role="alert">This issue has a spending cap. Choose Claude Code to enforce it.</p>:
+            <label><input type="checkbox" checked={uncapped} disabled={busy||running} onChange={e=>accept(e.target.checked)}/> I accept this one request without a dollar limit. Usage may be billed by {issue.agent}.</label>}
+        </>}
+        <button disabled={busy||running||!permitted||!row?.detail||row.primary||row.task!==issue.id} onClick={()=>execute(()=>submit())}>Send brief and start</button>
+        {shown&&issue.agent!=='Gemini CLI'&&<details className="min-w-0">
           <summary>Request a single edit · {source.file}</summary>
-          <p>Send this file, title, description and criteria to Claude Code. Check for private content before sending. Only a proposal comes back. You approve writing it separately.</p>
+          <p>Send the file and issue details to {issue.agent}. Review for private content. You approve writing a proposed replacement separately.</p>
           <Output value={source.original}/>
-          <button disabled={busy||running||cents>funds.cap-funds.used||row.primary||row.task!==issue.id||!!row.detail?.changed}
-            onClick={()=>execute(async()=>setJob(await task(snap,'review',{id:issue.id,issue,...source,seconds,cents})))}>Send this file for a proposed edit</button>
+          <button disabled={busy||running||!permitted||row.primary||row.task!==issue.id||!!row.detail?.changed}
+            onClick={()=>execute(()=>submit(true))}>Send this file for a proposed edit</button>
         </details>}
       </div>
     </details>}
+    {history.length>0&&<details>
+      <summary>Review history · {history.length}</summary>
+      {history.map(run=><p key={run.id}>
+        <strong>{run.provider} · {run.status}</strong> · {run.seconds}s · <code>{run.revision.slice(0,8)}</code><br/>
+        {new Date(run.started*1000).toLocaleString()} · {run.charged_cents!=null?run.charged_cents+'¢ charged':run.reserved_cents!=null?run.reserved_cents+'¢ reserved':'Cost unavailable'}
+      </p>)}
+    </details>}
+    {job.budget_error&&<p role="alert">Could not finalize this run. {job.budget_error}</p>}
     {job.status!=='Idle'&&<div>{job.status} · {job.seconds}s {job.cost!=null&&' · $'+job.cost}
       {running&&<button onClick={()=>execute(async()=>{await task(snap,'stop',{id:issue.id})})}>Stop review</button>}
+      {job.provider&&<p>{job.provider} · {job.uncapped?'Provider-billed · cost unavailable':'Budgeted request'}</p>}
       <Output value={job.output}/>
       {job.edit&&<div>
         <p>{job.path} · {job.head.slice(0,8)} · {job.edit.file}</p>

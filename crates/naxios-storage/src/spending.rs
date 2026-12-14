@@ -4,6 +4,15 @@ fn db(e: rusqlite::Error) -> CoreError {
     CoreError::Storage(e.to_string())
 }
 impl Storage {
+    pub fn has_budget(&self, project: &str, id: &str) -> CoreResult<bool> {
+        self.conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM issue_spending WHERE project=?1 AND issue=?2)",
+                params![project, id],
+                |r| r.get(0),
+            )
+            .map_err(db)
+    }
     pub fn budget(&self, project: &str, id: &str) -> CoreResult<(i64, i64)> {
         self.conn
             .query_row(
@@ -64,6 +73,9 @@ impl Storage {
 fn budget_rejects_unfunded_and_excess_requests() {
     let s = Storage::open_in_memory().unwrap();
     let reserve = |n| s.reserve_budget("a", "i", n);
+    assert!(!s.has_budget("a", "i").unwrap());
+    s.set_budget("a", "i", 0).unwrap();
+    assert!(s.has_budget("a", "i").unwrap());
     assert!(reserve(1).is_err());
     s.set_budget("a", "i", 100).unwrap();
     reserve(80).unwrap();

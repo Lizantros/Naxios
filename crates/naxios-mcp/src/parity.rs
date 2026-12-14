@@ -70,6 +70,7 @@ fn desktop_commands_are_accounted_for() {
         "attach_repo",
         "cycle_permission",
         "resolve_approval",
+        "mcp_registration",
     ]);
     // Open parity gaps. Move each command above when it has a counterpart.
     covered.extend([

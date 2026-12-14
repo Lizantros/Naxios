@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod tasks;
+mod providers;
+mod registration;
 mod owned;
 mod focus;
 mod scope;
@@ -1607,7 +1609,16 @@ fn resolve_approval(
     s.snapshot()
 }
 
+#[tauri::command]
+async fn mcp_registration(action:String,expected:String)->Result<serde_json::Value,String>{
+    tauri::async_runtime::spawn_blocking(move ||registration::manage(&action,&expected)).await.map_err(|e|e.to_string())?
+}
+
 fn main() {
+    if std::env::current_exe().ok().and_then(|p|p.file_stem().map(|n|n=="naxios-mcp"))==Some(true) {
+        naxios_mcp::serve_stdio();
+        return
+    }
     tauri::Builder::default()
         .manage(AppState(Arc::new(Mutex::new(BackendState::new()))))
         .invoke_handler(tauri::generate_handler![
@@ -1642,6 +1653,7 @@ fn main() {
             unstage_file,
             commit_changes,
             task_action,
+            mcp_registration,
             git_workspace,
             git_fetch,
             git_push,
