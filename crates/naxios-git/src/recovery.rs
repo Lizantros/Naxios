@@ -1,6 +1,7 @@
 mod activity;
 mod insights;
 mod explore;
+mod restore;
 mod maintenance;
 mod catalog;
 mod undo;
@@ -535,6 +536,7 @@ impl GitService {
             "worktrees" => Ok(json!(git(path, &["worktree", "list", "--porcelain"])?)),
             "health" => Self::health(path),
             "revision_tree" | "revision_file" | "revision_compare" | "symbol_history" => explore::browse(path,action,a,b),
+            "restore_preview" => Self::restore_preview(path,&serde_json::from_str(a).map_err(|_|invalid("Missing restore options"))?),
             "release_preview" => explore::release(path,a,b),
             "since_tag" => Self::since_tag(path,a),
             "source_lines" => Self::source_lines(path,a,b),
@@ -627,14 +629,14 @@ fn limit(mut text: String) -> String {
 mod tests {
     use super::*;
     use std::{fs, path::PathBuf};
-    struct Fixture(PathBuf);
+    pub(super) struct Fixture(pub(super) PathBuf);
     impl Drop for Fixture {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
     impl Fixture {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             // Keep all test repositories under the build output, including on
             // Windows where Git may lack access to the user's temp directory.
             let root = std::env::current_exe().unwrap();

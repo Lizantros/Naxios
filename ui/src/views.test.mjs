@@ -44,6 +44,7 @@ test('desktop views render accurate actions before any invocation',async()=>{
    assert.match(focus,/disabled="">Run locally/)
    assert.doesNotMatch(focus,/checked=""[^>]*\/> Allow MCP clients/)
    assert.match(render(Health),/Browse revision/)
+   assert.doesNotMatch(render(Health),/Confirm (add|replace|delete)/)
    assert.match(render(Health),/disabled="">Preview release/)
    assert.match(render(Health),/No tag or release is created/)
    assert.match(render(Health),/Unavailable\. Add and run a check/)

@@ -124,6 +124,14 @@ fn inspect_historical_files_and_release_over_mcp() {
     let symbol=json!({"path":"sample.rs","symbol":"hello"});
     assert!(inspect("symbol_history","HEAD",&symbol.to_string())["log"].as_str().unwrap().contains("greeting"));
     assert_eq!(inspect("release_preview","v1.0.0","HEAD")["suggested"],"v1.1.0");
+    let file=repo.join("sample.rs");
+    std::fs::write(&file,"fn hello() { changed(); }\n").unwrap();
+    let review=inspect("restore_preview",&json!({"revision":"HEAD","path":"sample.rs","symbol":"hello"}).to_string(),"");
+    let apply=|r:Value|server.call_tool("claude-code","git_restore_reviewed",&json!({"project_id":"proj-pf","review":r})).unwrap();
+    let result=apply(review);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(),"fn hello() {}\n");
+    apply(inspect("restore_preview",&json!({"undo":result["checkpoint"],"path":"sample.rs"}).to_string(),""));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(),"fn hello() { changed(); }\n");
     std::fs::remove_dir_all(repo).unwrap();
 }
 

@@ -419,7 +419,7 @@ impl McpServer {
                 Ok(json!({ "project": project, "sprint": sprint }))
             }
             "create_sprint" | "list_sprints" | "set_criterion" | "git_inspect"
-            | "git_checkpoint" | "git_recover" | "git_worktree" | "git_groups" | "git_stage_group" | "git_move_branch" | "git_revert" | "git_restore_hunk" | "git_abort_merge" => {
+            | "git_checkpoint" | "git_recover" | "git_worktree" | "git_groups" | "git_stage_group" | "git_move_branch" | "git_revert" | "git_restore_hunk" | "git_restore_reviewed" | "git_abort_merge" => {
                 let required = |key: &str| args[key].as_str().map(str::trim).filter(|s| !s.is_empty())
                     .ok_or_else(|| CoreError::InvalidInput(format!("Missing {key}")));
                 let project_id = required("project_id")?;
@@ -427,7 +427,7 @@ impl McpServer {
                     "git_abort_merge" => Capability::MergeBranches,
                     "create_sprint" => Capability::PlanSprints,
                     "set_criterion" => Capability::CreateAndUpdateIssues,
-                    "git_checkpoint" | "git_stage_group" | "git_revert" | "git_restore_hunk" => Capability::CommitChanges,
+                    "git_checkpoint" | "git_stage_group" | "git_revert" | "git_restore_hunk" | "git_restore_reviewed" => Capability::CommitChanges,
                     "git_recover" | "git_worktree" | "git_move_branch" => Capability::CreateBranches,
                     _ => Capability::ReadProjectContext,
                 };
@@ -466,6 +466,7 @@ impl McpServer {
                             "git_abort_merge" => json!(GitService::abort_reviewed(path,&args["review"])?),
                             "git_move_branch" => json!(GitService::move_local_branch(path,&args["review"],args["destination"].as_str().unwrap_or(""))?),
                             "git_revert" => json!(GitService::apply_revert(path,&args["review"])?),
+                            "git_restore_reviewed" => GitService::restore_reviewed(path,&args["review"])?,
                             "git_restore_hunk" => {
                                 let index = args["index"].as_u64().and_then(|n|usize::try_from(n).ok())
                                     .ok_or_else(||CoreError::InvalidInput("Invalid hunk index".into()))?;
@@ -863,8 +864,9 @@ impl McpServer {
             json!({"name":"git_abort_merge","description":"Back up tracked edits and abort the exact reviewed pending_merge. Requires merge permission.","inputSchema":{"type":"object","required":["project_id","review"],"properties":{"project_id":{"type":"string"},"review":{"type":"object"}}}}),
             json!({"name":"git_move_branch","description":"Pass one branch_inventory row as review. Omit destination to retire a local branch, supply destination to restore a retired branch.","inputSchema":{"type":"object","required":["project_id","review"],"properties":{"project_id":{"type":"string"},"review":{"type":"object"},"destination":{"type":"string"}}}}),
             json!({"name":"git_revert","description":"Create a local revert commit from the exact revert_preview result. Never pushes.","inputSchema":{"type":"object","required":["project_id","review"],"properties":{"project_id":{"type":"string"},"review":{"type":"object"}}}}),
+            json!({"name":"git_restore_reviewed","description":"Apply an exact restore_preview to the working file only after review. Saves a checkpoint. Pass its ID as undo with the same path for a reversal preview. Requires commit permission.","inputSchema":{"type":"object","required":["project_id","review"],"properties":{"project_id":{"type":"string"},"review":{"type":"object"}}}}),
             json!({"name":"git_restore_hunk","description":"Restore one zero-based hunk from an index_preview review.","inputSchema":{"type":"object","required":["project_id","review","index"],"properties":{"project_id":{"type":"string"},"review":{"type":"object"},"index":{"type":"integer","minimum":0}}}}),
-            json!({"name":"git_inspect","description":"Read linked Git data. release_preview takes base tag a and optional end revision b. For revision_tree, revision_file, revision_compare and symbol_history use a=HEAD, full ref or reachable SHA. b is a path filter, exact path, JSON string {revision,before,after} or JSON string {path,symbol} respectively. For since_tag pass the exact local tag as a. Health returns branch dates and source markers at HEAD. For conflict_file and conflict_plan pass serialized simulate result as a and path or serialized path-to-ours/theirs map as b. For simulate pass full source and target refs as a,b. For point, point_files and index_preview pass checkpoint SHA as a. For point_diff also pass file path as b. For history a is row count. For worktree_preview pass base SHA and issue key. For containing_refs pass commit SHA as a. For revert_preview or commit_diff pass SHA and parent SHA.","inputSchema":{"type":"object","required":["project_id","action"],"properties":{"project_id":{"type":"string"},"action":{"type":"string","enum":["health","release_preview","revision_tree","revision_file","revision_compare","symbol_history","since_tag","worktree_inventory","worktree_preview","worktree_overlaps","containing_refs","action_history","pending_merge","conflict_plan","conflict_file","branch_inventory","revert_preview","refs","simulate","points","point","catalog","point_files","point_diff","capture_preview","index_preview","worktrees","history","commit_diff"]},"a":{"type":"string"},"b":{"type":"string"}}}}),
+            json!({"name":"git_inspect","description":"Read linked Git data. For restore_preview pass a as a JSON string with path and revision (optional symbol for top-level Rust body) or path and undo checkpoint. Missing source means deletion. release_preview takes base tag a and optional end revision b. For revision_tree, revision_file, revision_compare and symbol_history use a=HEAD, full ref or reachable SHA. b is a path filter, exact path, JSON string {revision,before,after} or JSON string {path,symbol} respectively. For since_tag pass the exact local tag as a. Health returns branch dates and source markers at HEAD. For conflict_file and conflict_plan pass serialized simulate result as a and path or serialized path-to-ours/theirs map as b. For simulate pass full source and target refs as a,b. For point, point_files and index_preview pass checkpoint SHA as a. For point_diff also pass file path as b. For history a is row count. For worktree_preview pass base SHA and issue key. For containing_refs pass commit SHA as a. For revert_preview or commit_diff pass SHA and parent SHA.","inputSchema":{"type":"object","required":["project_id","action"],"properties":{"project_id":{"type":"string"},"action":{"type":"string","enum":["health","restore_preview","release_preview","revision_tree","revision_file","revision_compare","symbol_history","since_tag","worktree_inventory","worktree_preview","worktree_overlaps","containing_refs","action_history","pending_merge","conflict_plan","conflict_file","branch_inventory","revert_preview","refs","simulate","points","point","catalog","point_files","point_diff","capture_preview","index_preview","worktrees","history","commit_diff"]},"a":{"type":"string"},"b":{"type":"string"}}}}),
             json!({"name":"git_groups","description":"Preview unstaged tracked blocks and their version for review","inputSchema":{"type":"object","required":["project_id"],"properties":{"project_id":{"type":"string"}}}}),
             json!({"name":"git_stage_group","description":"Stage only reviewed block IDs from a current git_groups preview","inputSchema":{"type":"object","required":["project_id","version","ids"],"properties":{"project_id":{"type":"string"},"version":{"type":"string"},"ids":{"type":"array","items":{"type":"integer","minimum":0}}}}}),
             json!({"name":"git_checkpoint","description":"Snapshot tracked work and index locally","inputSchema":{"type":"object","required":["project_id"],"properties":{"project_id":{"type":"string"}}}}),
@@ -908,7 +910,7 @@ mod tests {
             .unwrap();
         assert_eq!(created["id"], "PF-029");
 
-        for name in ["git_move_branch","git_restore_hunk","git_revert","git_abort_merge"] {
+        for name in ["git_move_branch","git_restore_hunk","git_restore_reviewed","git_revert","git_abort_merge"] {
             let result=server.call_tool("gemini-cli",name,&json!({"project_id":"proj-pf","review":{}}));
             assert!(matches!(result,Err(CoreError::PermissionDenied(_))),"{name}: {result:?}");
         }
