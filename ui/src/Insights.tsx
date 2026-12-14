@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { TimeMachine,ReleaseDraft } from './Explore'
 import { invoke } from '@tauri-apps/api/core'
 import type { AppSnapshot,Issue } from './types'
 import { api } from './api'
@@ -57,6 +58,8 @@ export function Health({snap,openIssue}:{snap:AppSnapshot,openIssue:(issue:Issue
   return <section className="nx-workspace">
     <header><h2>Project health</h2><button disabled={busy} onClick={reload}>{busy?'Reading Git…':'Scan HEAD'}</button></header>
     {msg&&<p role="alert">{msg}</p>}
+    <TimeMachine inspect={(action,a,b)=>git(snap,action,a,b)}/>
+    <ReleaseDraft project={snap.active_project_id} inspect={(action,a,b)=>git(snap,action,a,b)}/>
     {scan&&<>
       <small>Local branches and tracked source · {scan.head.slice(0,10)} · {new Date(scan.time).toLocaleString()}</small>
       <details><summary>TODO and FIXME · {scan.markers?scan.markers.length>500?'500+':scan.markers.length:'Unavailable'}</summary>

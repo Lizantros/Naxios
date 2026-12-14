@@ -39,6 +39,9 @@ test('desktop views render accurate actions before any invocation',async()=>{
    assert.match(focus,/docs\/login.md/)
    assert.match(focus,/Session commands/)
    assert.match(focus,/Save cap/)
+   assert.match(render(Health),/Browse revision/)
+   assert.match(render(Health),/disabled="">Preview release/)
+   assert.match(render(Health),/No tag or release is created/)
    assert.match(render(Health),/Unavailable\. Add and run a check/)
  }finally{
    await server.close()

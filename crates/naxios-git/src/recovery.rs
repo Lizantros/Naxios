@@ -1,5 +1,6 @@
 mod activity;
 mod insights;
+mod explore;
 mod maintenance;
 mod catalog;
 mod undo;
@@ -533,6 +534,8 @@ impl GitService {
             }
             "worktrees" => Ok(json!(git(path, &["worktree", "list", "--porcelain"])?)),
             "health" => Self::health(path),
+            "revision_tree" | "revision_file" | "revision_compare" | "symbol_history" => explore::browse(path,action,a,b),
+            "release_preview" => explore::release(path,a,b),
             "since_tag" => Self::since_tag(path,a),
             "source_lines" => Self::source_lines(path,a,b),
             "worktree_preview" => Self::worktree_preview(path, a, b),
@@ -657,6 +660,68 @@ mod tests {
             git(&root, &["commit", "-m", "base"]).unwrap();
             f
         }
+    }
+    #[test]
+    fn history_is_read_only_preserves_bytes_and_handles_renames() {
+        let f=Fixture::new();
+        let p=f.0.join("repo");
+        let read=|what:&str,a:&str,b:&str| GitService::inspect(&p,what,a,b);
+        let save=|msg:&str|{
+            git(&p,&["add","-A"]).unwrap();
+            git(&p,&["commit","-m",msg]).unwrap();
+            resolve(&p,"HEAD").unwrap()
+        };
+        fs::write(p.join("old name.rs"),"fn sum() {\n    foo();\n}\n\n").unwrap();
+        fs::write(p.join("opaque"),[0,255,32]).unwrap();
+        let first=save("feat: initial");
+        fs::rename(p.join("old name.rs"),p.join("new.rs")).unwrap();
+        fs::write(p.join("new.rs"),"fn sum() {\n    bar();\n}\n\n").unwrap();
+        let next=save("fix: adjust");
+        fs::write(p.join("new.rs"),"local edits").unwrap();
+        assert_eq!(read("revision_tree",&first,"old").unwrap()["files"],json!(["old name.rs"]));
+        assert_eq!(read("revision_file",&first,"old name.rs").unwrap()["text"],"fn sum() {\n    foo();\n}\n\n");
+        assert!(read("revision_file",&next,"old name.rs").is_err());
+        assert!(read("revision_file",&next,"../file").is_err());
+        assert!(read("revision_tree",&"f".repeat(40),"").is_err());
+        let binary=read("revision_file",&next,"opaque").unwrap();
+        assert_eq!(binary["bytes"],3);
+        assert!(binary["oid"].is_string()&&binary["text"].is_null());
+        let diff=read("revision_compare",&first,&json!({"revision":next,"before":"old name.rs","after":"new.rs"}).to_string()).unwrap();
+        let patch=diff["patch"].as_str().unwrap();
+        assert!(patch.contains("-    foo();")&&patch.contains("+    bar();"));
+        let args=json!({"path":"new.rs","symbol":"sum"}).to_string();
+        let history=read("symbol_history",&next,&args).unwrap();
+        assert!(history["log"].as_str().unwrap().contains("fix: adjust"));
+        assert_eq!(fs::read_to_string(p.join("new.rs")).unwrap(),"local edits");
+        fs::write(p.join("new.rs"),"fn sum() {}\nfn sum() {}\n").unwrap();
+        save("test: duplicate");
+        assert!(read("symbol_history","HEAD",&args).is_err());
+    }
+
+    #[test]
+    fn release_preview_uses_exact_range_and_requires_manual_decisions() {
+        let f=Fixture::new();
+        let p=f.0.join("repo");
+        let plan=|tag:&str,end:&str| GitService::inspect(&p,"release_preview",tag,end);
+        let save=|msg:&str|{
+            git(&p,&["commit","--allow-empty","-m",msg]).unwrap();
+            resolve(&p,"HEAD").unwrap()
+        };
+        assert!(plan("missing","").is_err());
+        git(&p,&["tag","v1.2.3"]).unwrap();
+        assert!(plan("v1.2.3","").unwrap()["suggested"].is_null());
+        let patch=save("fix: correct");
+        let feature=save("feat(ui): show");
+        let major=save("refactor: change\n\nBREAKING CHANGE: protocol");
+        save("unclassified");
+        assert_eq!(plan("v1.2.3",&patch).unwrap()["suggested"],"v1.2.4");
+        let preview=plan("v1.2.3",&feature).unwrap();
+        assert_eq!(preview["suggested"],"v1.3.0");
+        assert_eq!(preview["changes"].as_array().unwrap().len(),2);
+        assert_eq!(plan("v1.2.3",&major).unwrap()["suggested"],"v2.0.0");
+        assert!(plan("v1.2.3","").unwrap()["suggested"].is_null());
+        git(&p,&["tag","v1.3.0"]).unwrap();
+        assert!(plan("v1.2.3",&feature).unwrap()["suggested"].is_null());
     }
     #[test]
     fn checkpoint_captures_identical_diffs_and_browses_deleted_files() {

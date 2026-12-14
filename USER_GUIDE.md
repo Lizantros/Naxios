@@ -152,3 +152,13 @@ Ctrl+K also accepts "split frontend and backend". Review draft assignments, move
 Open Git Checks and scan HEAD for TODO and FIXME markers in supported source files and local branch tip dates. The first 500 markers are shown. Rescan after committing changes. Saved Cargo and Node test summaries exclude skipped tests from the pass rate. New desktop check reports include the revision at launch. Old reports show unknown. Expand a check to read saved output. Local branch simulation leaves the current checkout untouched. Issue inactivity uses calendar days in the chosen timezone. Existing issues without a dated edit or comment remain unknown.
 
 The maintenance scan examines up to 2,000 tracked files, 512 KB each and 12 MB combined. It flags npm production dependencies without literal imports, simple JS/TS functions with only one textual occurrence and Markdown links whose source changed since the last page edit. It checks up to 32 direct links. Dynamic references and framework conventions require manual review. Dismissals are local to each project. MCP git_inspect accepts health or since_tag with the tag name as a.
+ 
+## Browse committed files and prepare release notes
+
+Open Git Checks and expand Time machine. Enter HEAD, a full commit ID or a full ref such as refs/tags/v1.0.0. Narrow the path filter if more than 500 files match. Select a file, choose Use as comparison base, then browse another revision and select a file to compare. You can select different names after a rename. Binary files and files above 512 KiB show metadata and Git object IDs. These actions never check out or overwrite a file.
+
+Trace function estimates the lines of one simple fn, def or function declaration by indentation. Review the line numbers and the Git patches. It shows up to 50 changes, rejects duplicate declarations and does not infer semantic renames or agent identity.
+
+In Release notes, enter a base tag and an end revision. The preview includes up to 500 non-merge commits in that range. Conventional fixes, features and breaking changes suggest a patch, minor or major increment. Unclassified commits, unsupported versions and occupied tags require manual review. Notes are saved locally per project and exact commit pair. Copy notes after reviewing them. This action never pushes a tag or publishes a release.
+
+MCP clients use git_inspect with project_id and action. For revision_tree, revision_file, revision_compare and symbol_history, a is the revision. Supply b as a path filter, exact path, serialized {revision,before,after} or serialized {path,symbol}, respectively. For release_preview, a is a base tag and b is an optional end revision.
