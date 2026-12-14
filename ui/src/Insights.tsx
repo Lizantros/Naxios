@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { LocalAI } from './LocalAI'
+import { StorageHealthPanel } from './StorageHealth'
 import { TimeMachine,ReleaseDraft } from './Explore'
 import { invoke } from '@tauri-apps/api/core'
 import type { AppSnapshot,Issue } from './types'
@@ -539,5 +540,6 @@ export function FocusTools({snap,issue,refresh}:Props&{issue:Issue}){
       </div>}
     </div>}
     <p role="status">{busy?'Working…':msg}</p>
+    <StorageHealthPanel />
   </section>
 }

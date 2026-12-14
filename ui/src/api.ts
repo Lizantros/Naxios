@@ -92,4 +92,16 @@ export const api = {
     invoke<AppSnapshot>('cycle_permission', { clientId, capability }),
   resolveApproval: (approvalId: string, approved: boolean) =>
     invoke<AppSnapshot>('resolve_approval', { approvalId, approved }),
+  storageDiagnose: () => invoke<Record<string, unknown>>('storage_diagnose'),
+  reconcileSprints: () => invoke<[AppSnapshot, unknown[]]>('reconcile_sprints'),
+  storageBackup: (destPath: string) => invoke<string>('storage_backup', { destPath }),
+  storageExportRedacted: () => invoke<Record<string, unknown>>('storage_export_redacted'),
+  sprintCapacity: (capacityHours: number, sprintId: string | null = null) =>
+    invoke<{
+      capacity_hours: number
+      committed_hours: number
+      excess_hours: number
+      remaining_capacity_hours: number
+      unknown_estimate_issue_ids: string[]
+    }>('sprint_capacity', { capacityHours, sprintId }),
 }
