@@ -1655,4 +1655,27 @@ mod tests {
         assert_eq!(diff_work_before, diff_work_after);
         assert_eq!(fs::read(rpath.join("crlf.txt")).unwrap(), b"line1-staged\r\nline2-work");
     }
+
+    #[test]
+    fn lot2_09_1_concurrent_provision_and_case_collision() {
+        let f = Fixture::new();
+        let p = f.0.join("repo");
+        let head = git(&p, &["rev-parse", "HEAD"]).unwrap();
+        let preview = GitService::worktree_preview(&p, &head, "NX-95").unwrap();
+
+        // Two simultaneous provisions for the same issue yield at most ONE worktree
+        let p1 = p.clone();
+        let p2 = p.clone();
+        let rev1 = preview.clone();
+        let rev2 = preview.clone();
+        let t1 = std::thread::spawn(move || GitService::provision_worktree(&p1, &rev1).is_ok());
+        let t2 = std::thread::spawn(move || GitService::provision_worktree(&p2, &rev2).is_ok());
+        let ok_count = usize::from(t1.join().unwrap()) + usize::from(t2.join().unwrap());
+        assert_eq!(ok_count, 1, "Concurrent worktree provision must create exactly one worktree");
+
+        // On Windows, a case-variant issue key ("nx-95" vs "NX-95") must be rejected
+        if cfg!(windows) {
+            assert!(GitService::worktree_preview(&p, &head, "nx-95").is_err());
+        }
+    }
 }

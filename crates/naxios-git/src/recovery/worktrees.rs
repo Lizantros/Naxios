@@ -1,5 +1,19 @@
 use super::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex, OnceLock};
+
+static WORKTREE_PROVISION_LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+
+fn worktree_lock_for(path: &Path) -> Arc<Mutex<()>> {
+    let key = naxios_core::normalize_repo_path(&path.to_string_lossy());
+    let table = WORKTREE_PROVISION_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    table
+        .lock()
+        .unwrap()
+        .entry(key)
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone()
+}
 
 type Ranges = BTreeMap<String, Vec<(u64, u64)>>;
 
@@ -97,26 +111,44 @@ impl GitService {
         let name = format!("naxios-{label}-{}", &base[..8]);
         let root = git(path, &["rev-parse", "--show-toplevel"])?;
         let dest = Path::new(&root).with_file_name(&name);
+        let existing_branches = git(path, &["for-each-ref", "--format=%(refname:short)", "refs/heads/"])?;
+        let branch_collision = existing_branches.lines().any(|b| {
+            if cfg!(windows) {
+                b.eq_ignore_ascii_case(&name)
+            } else {
+                b == name
+            }
+        });
+        let sibling_collision = dest
+            .parent()
+            .and_then(|parent| std::fs::read_dir(parent).ok())
+            .is_some_and(|entries| {
+                entries.flatten().any(|e| {
+                    let fname = e.file_name().to_string_lossy().into_owned();
+                    if cfg!(windows) {
+                        fname.eq_ignore_ascii_case(&name)
+                    } else {
+                        fname == name
+                    }
+                })
+            });
         if dest
             .try_exists()
             .map_err(|e| CoreError::Git(e.to_string()))?
-            || !git(
-                path,
-                &[
-                    "for-each-ref",
-                    "--format=%(refname)",
-                    &format!("refs/heads/{name}"),
-                ],
-            )?
-            .is_empty()
+            || branch_collision
+            || sibling_collision
         {
             return Err(invalid(
-                "Branch or destination exists. Inspect the worktree list.",
+                "Branch or destination exists (including case-insensitive Windows collision). Inspect the worktree list.",
             ));
         }
         Ok(json!({"base":base,"label":label,"branch":name,"destination":dest}))
     }
     pub fn provision_worktree(path: &Path, review: &Value) -> CoreResult<String> {
+        let lock = worktree_lock_for(path);
+        let _guard = lock
+            .lock()
+            .map_err(|_| CoreError::Git("Worktree provision lock poisoned".into()))?;
         let base = review["base"].as_str().unwrap_or("");
         let plan = Self::worktree_preview(path, base, review["label"].as_str().unwrap_or(""))?;
         if plan != *review {

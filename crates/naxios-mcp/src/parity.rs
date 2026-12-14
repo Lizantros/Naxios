@@ -198,6 +198,7 @@ fn verify_desktop_subactions(main_src: &str, focus_src: &str, tasks_src: &str) -
         ("unarchive", "git_unarchive"),
         ("recover", "git_recover"),
         ("provision_worktree", "git_provision_worktree"),
+        ("retire_worktree", "git_retire_worktree"),
         ("isolate", "git_worktree"),
     ] {
         if !tool_names.contains(tool) {
@@ -210,7 +211,7 @@ fn verify_desktop_subactions(main_src: &str, focus_src: &str, tasks_src: &str) -
         covered_git.insert(desktop_only.to_string());
     }
     // Explicit open parity gaps for git_workspace sub-actions
-    for gap in ["resume_sequence", "retire_worktree"] {
+    for gap in ["resume_sequence"] {
         covered_git.insert(gap.to_string());
     }
     let uncovered_git: Vec<_> = git_subactions.difference(&covered_git).cloned().collect();

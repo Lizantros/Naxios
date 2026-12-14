@@ -123,6 +123,12 @@ fn definitions() -> Vec<(&'static str, Capability, Value)> {
         "Create the exact reviewed worktree from git_inspect worktree_preview",
         json!({"review":{"type":"object"}}),
     );
+    define(
+        "git_retire_worktree",
+        CreateBranches,
+        "Safely retire a clean, unlocked, integrated worktree without touching the primary checkout",
+        json!({"review":{"type":"object"}}),
+    );
     tools
 }
 
@@ -170,6 +176,8 @@ impl McpServer {
             let review = &args["review"];
             if name == "git_provision_worktree" {
                 json!(GitService::provision_worktree(path, review)?)
+            } else if name == "git_retire_worktree" {
+                json!(GitService::retire_worktree(path, review)?)
             } else if name == "git_draft_preview" {
                 GitService::draft_checkout_preview(path, required("version")?, &args["draft"])?
             } else if name == "git_prepare_draft" {
