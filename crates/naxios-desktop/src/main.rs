@@ -1627,6 +1627,52 @@ fn resolve_approval(
 }
 
 #[tauri::command]
+fn storage_diagnose(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let s = state.0.lock().unwrap();
+    let diag = s.storage.diagnose().map_err(|e| e.to_string())?;
+    serde_json::to_value(diag).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn reconcile_sprints(state: State<'_, AppState>) -> Result<(AppSnapshot, serde_json::Value), String> {
+    let mut s = state.0.lock().unwrap();
+    let rec = s.storage.reconcile_active_sprints().map_err(|e| e.to_string())?;
+    let val = serde_json::to_value(rec).map_err(|e| e.to_string())?;
+    Ok((s.snapshot(), val))
+}
+
+#[tauri::command]
+fn storage_backup(state: State<'_, AppState>, dest_path: String) -> Result<String, String> {
+    let s = state.0.lock().unwrap();
+    let saved = s.storage.backup_to(dest_path.trim()).map_err(|e| e.to_string())?;
+    Ok(saved.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn storage_export_redacted(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let s = state.0.lock().unwrap();
+    s.storage.export_redacted().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn sprint_capacity(
+    state: State<'_, AppState>,
+    capacity_hours: u32,
+    sprint_id: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let s = state.0.lock().unwrap();
+    let issues: Vec<Issue> = s
+        .storage
+        .list_issues(&s.active_project_id)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .filter(|i| sprint_id.as_deref().is_none_or(|sid| i.sprint_id.as_deref() == Some(sid)))
+        .collect();
+    let report = SprintCapacityReport::compute(capacity_hours, &issues);
+    serde_json::to_value(report).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn mcp_registration(action:String,expected:String)->Result<serde_json::Value,String>{
     tauri::async_runtime::spawn_blocking(move ||registration::manage(&action,&expected)).await.map_err(|e|e.to_string())?
 }
@@ -1684,6 +1730,11 @@ fn main() {
             run_check,
             cycle_permission,
             resolve_approval,
+            storage_diagnose,
+            reconcile_sprints,
+            storage_backup,
+            storage_export_redacted,
+            sprint_capacity,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Naxios Tauri desktop app");

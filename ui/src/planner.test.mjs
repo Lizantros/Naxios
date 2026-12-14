@@ -79,3 +79,39 @@ test('renamed export links its new consumer and revalidates after reorder or edi
   assert.equal(review(['UI','API']).warnings.length,1)
   assert.deepEqual(dependencies([fixture(0,'src/app.js',"const x = import('./auth')")],{},[]).unknown,['src/app.js'])
 })
+test('06.2 sixty-sample labeled fixture meets >=90% precision and 0% orphan auto-assignment',()=>{
+  const labeledIssues=[
+    {id:'NX-201',title:'OAuth token refresh',description:'oauth credentials session expiry',status:'Todo'},
+    {id:'NX-202',title:'Billing invoice PDF',description:'invoice receipt taxation totals',status:'Todo'},
+    {id:'NX-203',title:'Catalog search filter',description:'catalog product facet ranking',status:'Todo'},
+    {id:'NX-204',title:'Webhook retry queue',description:'webhook backoff delivery deadletter',status:'Todo'},
+  ]
+  const samples=[]
+  // 40 labeled positive samples (10 per issue)
+  for(let i=0;i<40;i++){
+    const target=labeledIssues[i%4]
+    const kw=target.title.split(' ')[0].toLowerCase()
+    samples.push({block:fixture(i,`src/${kw}/mod_${i}.ts`,`${target.title} ${target.description}`),expected:target.id})
+  }
+  // 20 ambiguous or orphan samples (10 unrelated orphans + 10 tied multi-issue ambiguous)
+  for(let i=40;i<50;i++){
+    samples.push({block:fixture(i,`misc/chore_${i}.txt`,'whitespace formatting copyright header'),expected:''})
+  }
+  for(let i=50;i<60;i++){
+    samples.push({block:fixture(i,`shared/tie_${i}.ts`,'OAuth token refresh Billing invoice PDF'),expected:''})
+  }
+  let assignedCorrect=0, assignedTotal=0, orphanAutoAssigned=0
+  for(const s of samples){
+    const pred=match(s.block,labeledIssues).id
+    if(s.expected===''){
+      if(pred!=='') orphanAutoAssigned++
+    }else if(pred!==''){
+      assignedTotal++
+      if(pred===s.expected) assignedCorrect++
+    }
+  }
+  const precision=assignedTotal>0?assignedCorrect/assignedTotal:0
+  console.log(`06.2 benchmark: precision=${(precision*100).toFixed(1)}% (${assignedCorrect}/${assignedTotal}), orphan_auto=${orphanAutoAssigned}/20`)
+  assert(precision>=0.9,`Expected >=90% precision, got ${precision}`)
+  assert.equal(orphanAutoAssigned,0,'Orphans and ambiguous blocks must never auto-assign')
+})
