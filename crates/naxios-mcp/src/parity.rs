@@ -103,11 +103,17 @@ fn verify_desktop_commands(source: &str) -> Result<(), String> {
         "delete_sprint",
         "git_fetch",
         "git_push",
+        "merge_from_main",
         "resolve_conflict",
+        "move_file_to_issue_branch",
+        "ship_issue_pr",
+        "sync_github_issues",
         "add_check",
         "toggle_check",
         "delete_check",
         "run_check",
+        "storage_diagnose",
+        "sprint_capacity",
     ] {
         if !names.contains(name) {
             return Err(format!("Mapped MCP tool missing: {name}"));
@@ -127,6 +133,10 @@ fn verify_desktop_commands(source: &str) -> Result<(), String> {
         ("unstage_file", "git_set_staged"),
         ("switch_branch", "git_select_branch"),
         ("create_branch", "git_select_branch"),
+        ("refresh_pull_requests", "list_pull_requests"),
+        ("move_blocks_to_issue_branch", "git_prepare_draft"),
+        ("task_action", "set_agent_budget"),
+        ("storage_export_redacted", "storage_diagnose"),
     ] {
         if !names.contains(tool) {
             return Err(format!("Mapped MCP tool missing: {tool}"));
@@ -141,21 +151,12 @@ fn verify_desktop_commands(source: &str) -> Result<(), String> {
         ("cycle_permission", "Human-only MCP client permission control"),
         ("resolve_approval", "Human-only approval decision gate"),
         ("mcp_registration", "Human-only client registration and config writer"),
+        ("reconcile_sprints", "Human-triggered local sprint state reconciliation"),
+        ("storage_backup", "Human-only local filesystem SQLite backup writer"),
     ] {
         covered.insert(cmd.to_string());
     }
-    // Explicit open parity gaps (remaining desktop-specific delivery/orchestration commands).
-    for gap in [
-        "task_action",
-        "refresh_pull_requests",
-        "move_file_to_issue_branch",
-        "move_blocks_to_issue_branch",
-        "ship_issue_pr",
-        "sync_github_issues",
-        "merge_from_main",
-    ] {
-        covered.insert(gap.to_string());
-    }
+    // All desktop Tauri commands are now mapped to MCP tools or documented human-only exceptions (0 open gaps!).
     let uncovered: Vec<_> = commands.difference(&covered).cloned().collect();
     let stale: Vec<_> = covered.difference(&commands).cloned().collect();
     if !uncovered.is_empty() || !stale.is_empty() {
@@ -182,6 +183,7 @@ fn verify_desktop_subactions(main_src: &str, focus_src: &str, tasks_src: &str) -
         ("prepare_draft", "git_prepare_draft"),
         ("sequence_preview", "git_sequence_preview"),
         ("commit_sequence", "git_commit_sequence"),
+        ("resume_sequence", "git_resume_sequence"),
         ("restore_reviewed", "git_restore_reviewed"),
         ("abort_reviewed", "git_abort_merge"),
         ("move_local_branch", "git_move_branch"),
@@ -210,10 +212,7 @@ fn verify_desktop_subactions(main_src: &str, focus_src: &str, tasks_src: &str) -
     for desktop_only in ["open_worktree", "edit_worktree"] {
         covered_git.insert(desktop_only.to_string());
     }
-    // Explicit open parity gaps for git_workspace sub-actions
-    for gap in ["resume_sequence"] {
-        covered_git.insert(gap.to_string());
-    }
+    // All git_workspace sub-actions are mapped to MCP tools or documented desktop-only OS openers (0 open gaps!).
     let uncovered_git: Vec<_> = git_subactions.difference(&covered_git).cloned().collect();
     let stale_git: Vec<_> = covered_git.difference(&git_subactions).cloned().collect();
     if !uncovered_git.is_empty() || !stale_git.is_empty() {
@@ -235,6 +234,7 @@ fn verify_desktop_subactions(main_src: &str, focus_src: &str, tasks_src: &str) -
     for (sub, tool) in [
         ("issue_times", "get_issue_activity"),
         ("budget", "get_agent_budget"),
+        ("set_budget", "set_agent_budget"),
         ("history", "list_agent_runs"),
         ("local_run", "run_local_model"),
     ] {
@@ -243,7 +243,7 @@ fn verify_desktop_subactions(main_src: &str, focus_src: &str, tasks_src: &str) -
         }
         covered_tasks.insert(sub.to_string());
     }
-    // Documented desktop-only or open 05.4 parity gaps (must remain explicit)
+    // Documented desktop-only interactive Focus/Agent supervisor sub-actions
     for explicit in [
         "focus_poll",
         "focus_stop",
@@ -251,7 +251,6 @@ fn verify_desktop_subactions(main_src: &str, focus_src: &str, tasks_src: &str) -
         "focus_merge",
         "providers",
         "plan",
-        "set_budget",
         "read_link",
         "apply_edit",
         "poll",

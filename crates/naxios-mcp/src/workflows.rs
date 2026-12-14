@@ -106,6 +106,12 @@ fn definitions() -> Vec<(&'static str, Capability, Value)> {
         json!({"review":{"type":"object"}}),
     );
     define(
+        "git_resume_sequence",
+        CommitChanges,
+        "Resume a previously interrupted reviewed commit sequence after verifying repository state",
+        json!({"review":{"type":"object"}}),
+    );
+    define(
         "git_draft_preview",
         ReadProjectContext,
         "Preview one isolated branch, path and patch from a change plan",
@@ -188,6 +194,8 @@ impl McpServer {
                 GitService::sequence_preview(path, required("version")?, &args["drafts"])?
             } else if name == "git_commit_sequence" {
                 GitService::commit_sequence(path, review)?
+            } else if name == "git_resume_sequence" {
+                GitService::resume_sequence(path, review)?
             } else if name == "git_file_review" {
                 GitService::file_review(path, args["path"].as_str().ok_or_else(bad)?)?
             } else {
