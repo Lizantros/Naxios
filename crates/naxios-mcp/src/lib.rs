@@ -73,9 +73,28 @@ impl McpServer {
     }
 
     pub fn dispatch(&self, id: Value, method: &str, params: &Value) -> JsonRpcResponse {
-        if matches!(method,"resources/list"|"resources/read"){
-            if let Err(e)=self.enforce_permission(&self.default_client_id,Capability::ReadProjectContext,method,"project resources"){
-                return JsonRpcResponse{jsonrpc:"2.0",id,result:None,error:Some(JsonRpcError{code:-32001,message:e.to_string()})};
+        if matches!(
+            method,
+            "resources/list" | "resources/read" | "prompts/list" | "prompts/get"
+        ) {
+            if let Err(e) = self.enforce_permission_bound(
+                &self.default_client_id,
+                Capability::ReadProjectContext,
+                method,
+                "project resources",
+                None,
+                params,
+                None,
+            ) {
+                return JsonRpcResponse {
+                    jsonrpc: "2.0",
+                    id,
+                    result: None,
+                    error: Some(JsonRpcError {
+                        code: -32001,
+                        message: e.to_string(),
+                    }),
+                };
             }
         }
         match method {
@@ -139,7 +158,7 @@ impl McpServer {
             }
             "resources/list" => {
                 let projects = self.storage.list_projects(None).unwrap_or_default();
-                let resources: Vec<Value> = projects
+                let all_resources: Vec<Value> = projects
                     .iter()
                     .flat_map(|p| {
                         vec![
@@ -153,13 +172,44 @@ impl McpServer {
                                 "name": format!("{} issues", p.name),
                                 "mimeType": "application/json"
                             }),
+                            json!({
+                                "uri": format!("nexus://projects/{}/sprints", p.id),
+                                "name": format!("{} sprints", p.name),
+                                "mimeType": "application/json"
+                            }),
+                            json!({
+                                "uri": format!("nexus://projects/{}/documents", p.id),
+                                "name": format!("{} documents", p.name),
+                                "mimeType": "application/json"
+                            }),
+                            json!({
+                                "uri": format!("nexus://projects/{}/activity", p.id),
+                                "name": format!("{} activity", p.name),
+                                "mimeType": "application/json"
+                            }),
                         ]
                     })
                     .collect();
+                let page_size: usize = 20;
+                let offset: usize = params
+                    .get("cursor")
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .unwrap_or(0);
+                let end = (offset + page_size).min(all_resources.len());
+                let slice = if offset < all_resources.len() {
+                    all_resources[offset..end].to_vec()
+                } else {
+                    vec![]
+                };
+                let mut result = json!({ "resources": slice });
+                if end < all_resources.len() {
+                    result["nextCursor"] = json!(end.to_string());
+                }
                 JsonRpcResponse {
                     jsonrpc: "2.0",
                     id,
-                    result: Some(json!({ "resources": resources })),
+                    result: Some(result),
                     error: None,
                 }
             }
@@ -187,12 +237,38 @@ impl McpServer {
                 id,
                 result: Some(json!({
                     "prompts": [
-                        { "name": "plan_feature", "description": "Break down a feature description into estimated issues and a sprint plan." },
-                        { "name": "review_git_changes", "description": "Inspect local diff and suggest atomic conventional commits." }
+                        { "name": "plan_feature", "description": "Break down a feature description into estimated issues and a sprint plan.", "arguments": [{ "name": "prompt", "required": true }] },
+                        { "name": "review_git_changes", "description": "Inspect local diff and suggest atomic conventional commits.", "arguments": [{ "name": "project_id", "required": true }] },
+                        { "name": "plan_sprint", "description": "Review backlog items and propose a bounded sprint plan.", "arguments": [{ "name": "project_id", "required": true }] },
+                        { "name": "project_summary", "description": "Summarize active sprint, open issues, and recent activity for a project.", "arguments": [{ "name": "project_id", "required": true }] }
                     ]
                 })),
                 error: None,
             },
+            "prompts/get" => {
+                let prompt_name = params
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
+                let prompt_args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+                match self.get_prompt(prompt_name, &prompt_args) {
+                    Ok(res) => JsonRpcResponse {
+                        jsonrpc: "2.0",
+                        id,
+                        result: Some(res),
+                        error: None,
+                    },
+                    Err(e) => JsonRpcResponse {
+                        jsonrpc: "2.0",
+                        id,
+                        result: None,
+                        error: Some(JsonRpcError {
+                            code: -32602,
+                            message: e.to_string(),
+                        }),
+                    },
+                }
+            }
             _ => JsonRpcResponse {
                 jsonrpc: "2.0",
                 id,
@@ -211,12 +287,68 @@ impl McpServer {
                 let issues = self.storage.list_issues(proj_id).unwrap_or_default();
                 return serde_json::to_string_pretty(&issues).unwrap_or_default();
             }
+            if let Some(proj_id) = rest.strip_suffix("/sprints") {
+                let sprints = self.storage.list_sprints(proj_id).unwrap_or_default();
+                return serde_json::to_string_pretty(&sprints).unwrap_or_default();
+            }
+            if let Some(proj_id) = rest.strip_suffix("/documents") {
+                let docs = self.storage.list_documents(proj_id).unwrap_or_default();
+                return serde_json::to_string_pretty(&docs).unwrap_or_default();
+            }
+            if let Some(proj_id) = rest.strip_suffix("/activity") {
+                let events = self.storage.list_activity(proj_id, 50).unwrap_or_default();
+                return serde_json::to_string_pretty(&events).unwrap_or_default();
+            }
             let projects = self.storage.list_projects(None).unwrap_or_default();
             if let Some(p) = projects.into_iter().find(|p| p.id == rest) {
                 return serde_json::to_string_pretty(&p).unwrap_or_default();
             }
         }
         json!({ "error": format!("Unknown resource URI: {uri}") }).to_string()
+    }
+
+    fn get_prompt(&self, name: &str, args: &Value) -> CoreResult<Value> {
+        let project_id = args
+            .get("project_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("proj-pf");
+        match name {
+            "plan_feature" => {
+                let text = args
+                    .get("prompt")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Describe the feature to plan");
+                Ok(json!({
+                    "description": "Break down a feature into estimated issues and a sprint plan.",
+                    "messages": [{
+                        "role": "user",
+                        "content": { "type": "text", "text": format!("Plan the following feature for Naxios without auto-applying mutations until reviewed: {text}") }
+                    }]
+                }))
+            }
+            "review_git_changes" => Ok(json!({
+                "description": "Inspect local diff and suggest atomic conventional commits.",
+                "messages": [{
+                    "role": "user",
+                    "content": { "type": "text", "text": format!("Inspect git_groups and git_inspect for project {project_id}, then propose atomic conventional commits.") }
+                }]
+            })),
+            "plan_sprint" => Ok(json!({
+                "description": "Review backlog items and propose a bounded sprint plan.",
+                "messages": [{
+                    "role": "user",
+                    "content": { "type": "text", "text": format!("Inspect list_sprints and list_issues for project {project_id}, then propose the next sprint scope without modifying active sprint.") }
+                }]
+            })),
+            "project_summary" => Ok(json!({
+                "description": "Summarize active sprint, open issues, and recent activity.",
+                "messages": [{
+                    "role": "user",
+                    "content": { "type": "text", "text": format!("Read get_project_context for project {project_id} and summarize active sprint progress, blockers, and recent activity.") }
+                }]
+            })),
+            _ => Err(CoreError::NotFound(format!("Unknown prompt: {name}"))),
+        }
     }
 
     fn enforce_permission(
@@ -226,29 +358,77 @@ impl McpServer {
         action: &str,
         target: &str,
     ) -> CoreResult<McpClient> {
+        self.enforce_permission_bound(client_id, capability, action, target, None, &json!({}), None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn enforce_permission_bound(
+        &self,
+        client_id: &str,
+        capability: Capability,
+        action: &str,
+        target: &str,
+        project_id: Option<&str>,
+        args: &Value,
+        revision: Option<&str>,
+    ) -> CoreResult<McpClient> {
         let client = self.storage.get_mcp_client(client_id)?;
+        let safe_target = redact_sensitive(target);
+        let args_hash = canonical_args_hash(args);
+        let now_unix = chrono::Utc::now().timestamp();
         match client.check(capability) {
             Ok(()) => Ok(client),
             Err(CoreError::ApprovalRequired(msg)) => {
+                if let Some(approval_id) = args
+                    .get("approval_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    self.storage.consume_approval(
+                        approval_id,
+                        &client.id,
+                        project_id,
+                        action,
+                        &args_hash,
+                        revision,
+                        now_unix,
+                    )?;
+                    return Ok(client);
+                }
+                let approval_id = uuid::Uuid::new_v4().to_string();
                 let _ = self.storage.upsert_approval(&ApprovalRequest {
-                    id: uuid::Uuid::new_v4().to_string(),
+                    id: approval_id.clone(),
                     client_id: client.id.clone(),
                     client_name: client.name.clone(),
                     action: action.into(),
-                    target: target.into(),
+                    target: safe_target.clone(),
                     reason: msg.clone(),
                     created_at: Local::now().format("%H:%M:%S").to_string(),
                     status: ApprovalStatus::Pending,
+                    project_id: project_id.map(String::from),
+                    args_hash: Some(args_hash),
+                    revision: revision.map(String::from),
+                    expires_at: Some(now_unix + 300),
+                    consumed_at: None,
                 });
-                let _ = self
-                    .storage
-                    .record_audit(action, target, &client.name, AuditResult::Pending);
-                Err(CoreError::ApprovalRequired(msg))
+                let _ = self.storage.record_audit(
+                    action,
+                    &safe_target,
+                    &client.name,
+                    AuditResult::Pending,
+                );
+                Err(CoreError::ApprovalRequired(format!(
+                    "{msg} [approval_id={approval_id}]"
+                )))
             }
             Err(CoreError::PermissionDenied(msg)) => {
-                let _ = self
-                    .storage
-                    .record_audit(action, target, &client.name, AuditResult::Denied);
+                let _ = self.storage.record_audit(
+                    action,
+                    &safe_target,
+                    &client.name,
+                    AuditResult::Denied,
+                );
                 Err(CoreError::PermissionDenied(msg))
             }
             Err(e) => Err(e),
@@ -431,11 +611,30 @@ impl McpServer {
                     "git_recover" | "git_worktree" | "git_move_branch" => Capability::CreateBranches,
                     _ => Capability::ReadProjectContext,
                 };
-                let c = self.enforce_permission(client_id, capability, name, project_id)?;
+                let c = self.enforce_permission_bound(
+                    client_id,
+                    capability,
+                    name,
+                    project_id,
+                    Some(project_id),
+                    args,
+                    None,
+                )?;
                 let project = self.storage.list_projects(None)?.into_iter().find(|p|p.id==project_id)
                     .ok_or_else(|| CoreError::NotFound(project_id.into()))?;
                 let result = match name {
                     "create_sprint" => {
+                        let idem_key = args
+                            .get("idempotency_key")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty());
+                        let idem_scope = format!("create_sprint:{project_id}");
+                        if let Some(key) = idem_key {
+                            if let Some(cached) = self.storage.get_idempotent_response(&idem_scope, key)? {
+                                return Ok(cached);
+                            }
+                        }
                         let title = required("name")?;
                         if self.storage.list_sprints(project_id)?.iter().any(|sp|sp.name.eq_ignore_ascii_case(title)) {
                             return Err(CoreError::InvalidInput("Sprint name already exists".into()));
@@ -446,7 +645,11 @@ impl McpServer {
                             date_range: "Unscheduled".into(), active: false,
                         };
                         self.storage.upsert_sprint(&sp)?;
-                        json!(sp)
+                        let val = json!(sp);
+                        if let Some(key) = idem_key {
+                            let _ = self.storage.save_idempotent_response(&idem_scope, key, &val);
+                        }
+                        val
                     }
                     "list_sprints" => json!(self.storage.list_sprints(project_id)?),
                     "set_criterion" => {
@@ -498,12 +701,26 @@ impl McpServer {
                     .get("title")
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| CoreError::InvalidInput("Missing 'title'".into()))?;
-                let c = self.enforce_permission(
+                let c = self.enforce_permission_bound(
                     client_id,
                     Capability::CreateAndUpdateIssues,
                     name,
                     title,
+                    Some(project_id),
+                    args,
+                    None,
                 )?;
+                let idem_key = args
+                    .get("idempotency_key")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let idem_scope = format!("create_issue:{project_id}");
+                if let Some(key) = idem_key {
+                    if let Some(cached) = self.storage.get_idempotent_response(&idem_scope, key)? {
+                        return Ok(cached);
+                    }
+                }
                 let prefix = self
                     .storage
                     .list_projects(None)
@@ -580,10 +797,14 @@ impl McpServer {
                     format!("{} created via {}", issue.id, c.name),
                     &c.name,
                 );
+                let val = json!(issue);
+                if let Some(key) = idem_key {
+                    let _ = self.storage.save_idempotent_response(&idem_scope, key, &val);
+                }
                 let _ = self
                     .storage
                     .record_audit(name, &id, &c.name, AuditResult::Success);
-                Ok(json!(issue))
+                Ok(val)
             }
             "start_issues" => {
                 #[derive(Deserialize)]
@@ -609,12 +830,22 @@ impl McpServer {
                     .get("status")
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| CoreError::InvalidInput("Missing 'status'".into()))?;
-                let c = self.enforce_permission(
+                let expected_project = args.get("project_id").and_then(|v| v.as_str());
+                let c = self.enforce_permission_bound(
                     client_id,
                     Capability::CreateAndUpdateIssues,
                     name,
                     issue_id,
+                    expected_project,
+                    args,
+                    None,
                 )?;
+                if let Some(pid) = expected_project {
+                    let existing = self.storage.get_issue(issue_id)?;
+                    if existing.project_id != pid {
+                        return Err(CoreError::InvalidInput("Wrong project".into()));
+                    }
+                }
                 let updated = self
                     .storage
                     .move_issue(issue_id, IssueStatus::from_str_loose(status_str))?;
@@ -666,13 +897,19 @@ impl McpServer {
                     .get("message")
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| CoreError::InvalidInput("Missing 'message'".into()))?;
-                let c = self.enforce_permission(
+                let project_id = args.get("project_id").and_then(|v| v.as_str());
+                let c = self.enforce_permission_bound(
                     client_id,
                     Capability::CommitChanges,
                     name,
                     message,
+                    project_id,
+                    args,
+                    None,
                 )?;
-                let out = GitService::commit(Path::new(repo_path), message)?;
+                let out = naxios_storage::with_repo_lock(repo_path, || {
+                    GitService::commit(Path::new(repo_path), message)
+                })?;
                 let _ = self
                     .storage
                     .record_audit(name, message, &c.name, AuditResult::Success);
@@ -687,13 +924,19 @@ impl McpServer {
                     .get("branch")
                     .and_then(|v| v.as_str())
                     .unwrap_or("HEAD");
-                let c = self.enforce_permission(
+                let project_id = args.get("project_id").and_then(|v| v.as_str());
+                let c = self.enforce_permission_bound(
                     client_id,
                     Capability::PushToRemote,
                     name,
                     branch,
+                    project_id,
+                    args,
+                    None,
                 )?;
-                let out = GitService::push_named_branch(Path::new(repo_path),branch)?;
+                let out = naxios_storage::with_repo_lock(repo_path, || {
+                    GitService::push_named_branch(Path::new(repo_path), branch)
+                })?;
                 let _ = self
                     .storage
                     .record_audit(name, branch, &c.name, AuditResult::Success);
@@ -708,12 +951,22 @@ impl McpServer {
                     .get("body")
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| CoreError::InvalidInput("Missing 'body'".into()))?;
-                let c = self.enforce_permission(
+                let expected_project = args.get("project_id").and_then(|v| v.as_str());
+                let c = self.enforce_permission_bound(
                     client_id,
                     Capability::CreateAndUpdateIssues,
                     name,
                     issue_id,
+                    expected_project,
+                    args,
+                    None,
                 )?;
+                if let Some(pid) = expected_project {
+                    let existing = self.storage.get_issue(issue_id)?;
+                    if existing.project_id != pid {
+                        return Err(CoreError::InvalidInput("Wrong project".into()));
+                    }
+                }
                 let comment = self.storage.add_comment(issue_id, &c.name, body)?;
                 let _ = self
                     .storage
@@ -725,12 +978,22 @@ impl McpServer {
                     .get("issue_id")
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| CoreError::InvalidInput("Missing 'issue_id'".into()))?;
-                let c = self.enforce_permission(
+                let expected_project = args.get("project_id").and_then(|v| v.as_str());
+                let c = self.enforce_permission_bound(
                     client_id,
                     Capability::CreateAndUpdateIssues,
                     name,
                     issue_id,
+                    expected_project,
+                    args,
+                    None,
                 )?;
+                if let Some(pid) = expected_project {
+                    let existing = self.storage.get_issue(issue_id)?;
+                    if existing.project_id != pid {
+                        return Err(CoreError::InvalidInput("Wrong project".into()));
+                    }
+                }
                 self.storage.delete_issue(issue_id)?;
                 let _ = self
                     .storage
@@ -858,7 +1121,7 @@ impl McpServer {
             json!({"name":"list_agent_runs","description":"Recent agent runs without prompts or output. Optionally filter by issue.","inputSchema":{"type":"object","required":["project_id"],"properties":{"project_id":{"type":"string"},"issue_id":{"type":"string"}}}}),
             json!({"name":"get_agent_budget","description":"Issue spending and outstanding reservations in US cents","inputSchema":{"type":"object","required":["project_id","issue_id"],"properties":{"project_id":{"type":"string"},"issue_id":{"type":"string"}}}}),
             json!({"name":"get_issue_activity","description":"Project issue time tracking","inputSchema":{"type":"object","required":["project_id"],"properties":{"project_id":{"type":"string"}}}}),
-            json!({"name":"create_sprint","description":"Plan an inactive sprint without changing the active one","inputSchema":{"type":"object","required":["project_id","name"],"properties":{"project_id":{"type":"string"},"name":{"type":"string"},"goal":{"type":"string"}}}}),
+            json!({"name":"create_sprint","description":"Plan an inactive sprint without changing the active one","inputSchema":{"type":"object","required":["project_id","name"],"properties":{"project_id":{"type":"string"},"name":{"type":"string"},"goal":{"type":"string"},"idempotency_key":{"type":"string"},"approval_id":{"type":"string"}}}}),
             json!({"name":"list_sprints","description":"List project sprints","inputSchema":{"type":"object","required":["project_id"],"properties":{"project_id":{"type":"string"}}}}),
             json!({"name":"set_criterion","description":"Set the completion state of one acceptance criterion","inputSchema":{"type":"object","required":["project_id","issue_id","criterion_id","completed"],"properties":{"project_id":{"type":"string"},"issue_id":{"type":"string"},"criterion_id":{"type":"string"},"completed":{"type":"boolean"}}}}),
             json!({"name":"git_abort_merge","description":"Back up tracked edits and abort the exact reviewed pending_merge. Requires merge permission.","inputSchema":{"type":"object","required":["project_id","review"],"properties":{"project_id":{"type":"string"},"review":{"type":"object"}}}}),
@@ -878,14 +1141,14 @@ impl McpServer {
             json!({ "name": "create_project", "description": "Create a new project with an initial active sprint and optional local Git repo path", "inputSchema": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string" }, "key": { "type": "string" }, "repo_path": { "type": "string" }, "description": { "type": "string" } } } }),
             json!({ "name": "get_project_context", "description": "Get full project context including sprints, issues, and docs", "inputSchema": { "type": "object", "properties": { "project_id": { "type": "string" } } } }),
             json!({ "name": "list_issues", "description": "List issues for a project", "inputSchema": { "type": "object", "properties": { "project_id": { "type": "string" } } } }),
-            json!({ "name": "create_issue", "description": "Create a new issue in a project", "inputSchema": { "type": "object", "required": ["title"], "properties": { "sprint_id":{"type":"string"}, "criteria":{"type":"array","items":{"type":"string"}}, "project_id": { "type": "string" }, "title": { "type": "string" }, "description": { "type": "string" }, "priority": { "type": "string" }, "estimate_hours": { "type": "integer" } } } }),
-            json!({ "name": "move_issue", "description": "Move an issue to a new Kanban status", "inputSchema": { "type": "object", "required": ["issue_id", "status"], "properties": { "issue_id": { "type": "string" }, "status": { "type": "string" } } } }),
+            json!({ "name": "create_issue", "description": "Create a new issue in a project", "inputSchema": { "type": "object", "required": ["title"], "properties": { "sprint_id":{"type":"string"}, "criteria":{"type":"array","items":{"type":"string"}}, "project_id": { "type": "string" }, "title": { "type": "string" }, "description": { "type": "string" }, "priority": { "type": "string" }, "estimate_hours": { "type": "integer" }, "idempotency_key": { "type": "string" }, "approval_id": { "type": "string" } } } }),
+            json!({ "name": "move_issue", "description": "Move an issue to a new Kanban status", "inputSchema": { "type": "object", "required": ["issue_id", "status"], "properties": { "project_id": { "type": "string" }, "issue_id": { "type": "string" }, "status": { "type": "string" }, "approval_id": { "type": "string" } } } }),
             json!({ "name": "generate_feature_plan", "description": "Generate an epic and estimated issues from a feature description", "inputSchema": { "type": "object", "required": ["prompt"], "properties": { "prompt": { "type": "string" } } } }),
             json!({ "name": "git_status", "description": "Inspect local Git repository status and changed files", "inputSchema": { "type": "object", "properties": { "repo_path": { "type": "string" } } } }),
-            json!({ "name": "git_commit", "description": "Create a Git commit in the repository", "inputSchema": { "type": "object", "required": ["message"], "properties": { "repo_path": { "type": "string" }, "message": { "type": "string" } } } }),
-            json!({ "name": "git_push", "description": "Push local commits to the remote (subject to approval policy)", "inputSchema": { "type": "object", "properties": { "repo_path": { "type": "string" }, "branch": { "type": "string" } } } }),
-            json!({ "name": "add_comment", "description": "Add a comment to an issue", "inputSchema": { "type": "object", "required": ["issue_id", "body"], "properties": { "issue_id": { "type": "string" }, "body": { "type": "string" } } } }),
-            json!({ "name": "delete_issue", "description": "Delete an issue and its comments", "inputSchema": { "type": "object", "required": ["issue_id"], "properties": { "issue_id": { "type": "string" } } } }),
+            json!({ "name": "git_commit", "description": "Create a Git commit in the repository", "inputSchema": { "type": "object", "required": ["message"], "properties": { "project_id": { "type": "string" }, "repo_path": { "type": "string" }, "message": { "type": "string" }, "approval_id": { "type": "string" } } } }),
+            json!({ "name": "git_push", "description": "Push local commits to the remote (subject to approval policy)", "inputSchema": { "type": "object", "properties": { "project_id": { "type": "string" }, "repo_path": { "type": "string" }, "branch": { "type": "string" }, "approval_id": { "type": "string" } } } }),
+            json!({ "name": "add_comment", "description": "Add a comment to an issue", "inputSchema": { "type": "object", "required": ["issue_id", "body"], "properties": { "project_id": { "type": "string" }, "issue_id": { "type": "string" }, "body": { "type": "string" }, "approval_id": { "type": "string" } } } }),
+            json!({ "name": "delete_issue", "description": "Delete an issue and its comments", "inputSchema": { "type": "object", "required": ["issue_id"], "properties": { "project_id": { "type": "string" }, "issue_id": { "type": "string" }, "approval_id": { "type": "string" } } } }),
             json!({ "name": "list_checks", "description": "List custom pre-push verification checks for a project", "inputSchema": { "type": "object", "properties": { "project_id": { "type": "string" } } } }),
             json!({ "name": "add_check", "description": "Add a custom pre-push verification check (e.g. cargo test, npm run build) to a project", "inputSchema": { "type": "object", "required": ["project_id", "name", "command"], "properties": { "project_id": { "type": "string" }, "name": { "type": "string" }, "command": { "type": "string" }, "required_before_push": { "type": "boolean" } } } }),
             json!({ "name": "get_audit_log", "description": "Read recent MCP audit log entries", "inputSchema": { "type": "object", "properties": {} } }),
@@ -985,15 +1248,241 @@ mod tests {
         let lv: Value = serde_json::from_str(&list_str).unwrap();
         assert!(lv["result"]["tools"].as_array().unwrap().len() >= 10);
     }
+
+    #[test]
+    fn mcp_05_5_bound_approval_concurrency_tamper_expiry_revocation_and_redaction() {
+        let dir = std::env::temp_dir().join(format!("nx-05-5-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("approvals.db");
+
+        // Configure gemini-cli so CreateAndUpdateIssues requires human approval
+        let storage = Storage::open(&db_path).unwrap();
+        let mut gemini = storage.get_mcp_client("gemini-cli").unwrap();
+        gemini
+            .permissions
+            .insert(Capability::CreateAndUpdateIssues, PermissionLevel::Approval);
+        storage.upsert_mcp_client(&gemini).unwrap();
+
+        let server = McpServer::new(storage, "gemini-cli");
+        let args = json!({
+            "project_id": "proj-pf",
+            "title": "Rotate ghp_FAKESECRETTOKEN123 key"
+        });
+
+        // 1. Initial call creates a bound pending approval and redacts audit
+        let err = server
+            .call_tool("gemini-cli", "create_issue", &args)
+            .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("approval_id="), "Expected approval_id in {msg}");
+        let approval_id = msg
+            .split("approval_id=")
+            .nth(1)
+            .unwrap()
+            .trim_end_matches(']')
+            .to_string();
+
+        // Audit log must never store the raw secret
+        let audit = server.storage.list_audit_log(20).unwrap();
+        assert!(!audit.iter().any(|a| a.target.contains("ghp_FAKESECRETTOKEN123")));
+
+        // 2. Execution before human decision is denied
+        let mut with_token = args.clone();
+        with_token["approval_id"] = json!(approval_id);
+        assert!(matches!(
+            server.call_tool("gemini-cli", "create_issue", &with_token),
+            Err(CoreError::PermissionDenied(_))
+        ));
+
+        // 3. Human approves decision
+        server.storage.resolve_approval(&approval_id, true).unwrap();
+
+        // 4. Tampering with any argument requires a fresh decision (and does not consume token)
+        let tampered = json!({
+            "project_id": "proj-pf",
+            "title": "Tampered title",
+            "approval_id": approval_id
+        });
+        assert!(matches!(
+            server.call_tool("gemini-cli", "create_issue", &tampered),
+            Err(CoreError::PermissionDenied(_))
+        ));
+
+        // 5. Concurrent execution with the same approval_id produces AT MOST ONE mutation
+        let p1 = db_path.clone();
+        let p2 = db_path.clone();
+        let a1 = with_token.clone();
+        let a2 = with_token.clone();
+        let t1 = std::thread::spawn(move || {
+            let s = McpServer::new(Storage::open(&p1).unwrap(), "gemini-cli");
+            s.call_tool("gemini-cli", "create_issue", &a1).is_ok()
+        });
+        let t2 = std::thread::spawn(move || {
+            let s = McpServer::new(Storage::open(&p2).unwrap(), "gemini-cli");
+            s.call_tool("gemini-cli", "create_issue", &a2).is_ok()
+        });
+        let successes = usize::from(t1.join().unwrap()) + usize::from(t2.join().unwrap());
+        assert_eq!(successes, 1, "Exactly one concurrent execution must succeed");
+
+        // 6. Replaying the consumed token is rejected
+        assert!(matches!(
+            server.call_tool("gemini-cli", "create_issue", &with_token),
+            Err(CoreError::PermissionDenied(_))
+        ));
+
+        // 7. Expiration rejects decision & execution
+        let expired_id = "appr-expired-test".to_string();
+        server
+            .storage
+            .upsert_approval(&ApprovalRequest {
+                id: expired_id.clone(),
+                client_id: "gemini-cli".into(),
+                client_name: "Gemini CLI".into(),
+                action: "create_issue".into(),
+                target: "Expired test".into(),
+                reason: "Expired".into(),
+                created_at: "00:00:00".into(),
+                status: ApprovalStatus::Pending,
+                project_id: Some("proj-pf".into()),
+                args_hash: Some(canonical_args_hash(&args)),
+                revision: None,
+                expires_at: Some(1),
+                consumed_at: None,
+            })
+            .unwrap();
+        assert!(matches!(
+            server.storage.resolve_approval(&expired_id, true),
+            Err(CoreError::PermissionDenied(_))
+        ));
+
+        // 8. Revocation after approval blocks execution
+        let err2 = server
+            .call_tool("gemini-cli", "create_issue", &json!({"project_id":"proj-pf","title":"Revoke test"}))
+            .unwrap_err()
+            .to_string();
+        let rev_id = err2.split("approval_id=").nth(1).unwrap().trim_end_matches(']').to_string();
+        server.storage.resolve_approval(&rev_id, true).unwrap();
+        let mut revoked = server.storage.get_mcp_client("gemini-cli").unwrap();
+        revoked
+            .permissions
+            .insert(Capability::CreateAndUpdateIssues, PermissionLevel::Blocked);
+        server.storage.upsert_mcp_client(&revoked).unwrap();
+        assert!(matches!(
+            server.call_tool(
+                "gemini-cli",
+                "create_issue",
+                &json!({"project_id":"proj-pf","title":"Revoke test","approval_id":rev_id})
+            ),
+            Err(CoreError::PermissionDenied(_))
+        ));
+
+        drop(server);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn x03_resources_pagination_prompts_and_revocation() {
+        let storage = Storage::open_in_memory().unwrap();
+        // Add 5 projects (5 * 5 = 25 resources > page size 20) to exercise pagination
+        for i in 0..5 {
+            storage
+                .upsert_project(&Project {
+                    id: format!("proj-pg-{i}"),
+                    workspace_id: "ws-default".into(),
+                    key: format!("P{i}"),
+                    name: format!("Paged {i}"),
+                    slug: format!("paged-{i}"),
+                    description: "".into(),
+                    repo_path: None,
+                    default_branch: "main".into(),
+                    active_sprint_id: None,
+                })
+                .unwrap();
+        }
+        let server = McpServer::new(storage, "gemini-cli");
+
+        let page1 = server.dispatch(json!(1), "resources/list", &json!({}));
+        let r1 = page1.result.unwrap();
+        assert_eq!(r1["resources"].as_array().unwrap().len(), 20);
+        let cursor = r1["nextCursor"].as_str().unwrap().to_string();
+
+        let page2 = server.dispatch(json!(2), "resources/list", &json!({"cursor": cursor}));
+        let r2 = page2.result.unwrap();
+        assert!(!r2["resources"].as_array().unwrap().is_empty());
+        assert!(r2.get("nextCursor").is_none());
+
+        // Read sprints/documents/activity resources
+        let sprints_res = server.dispatch(
+            json!(3),
+            "resources/read",
+            &json!({"uri": "nexus://projects/proj-pf/sprints"}),
+        );
+        assert!(sprints_res.error.is_none());
+
+        // Prompts list & get
+        let plist = server.dispatch(json!(4), "prompts/list", &json!({}));
+        assert_eq!(plist.result.unwrap()["prompts"].as_array().unwrap().len(), 4);
+        let pget = server.dispatch(
+            json!(5),
+            "prompts/get",
+            &json!({"name": "plan_sprint", "arguments": {"project_id": "proj-pf"}}),
+        );
+        assert!(pget.error.is_none());
+
+        // Idempotent create_issue retry produces only one record
+        let i1 = server
+            .call_tool(
+                "claude-code",
+                "create_issue",
+                &json!({"project_id":"proj-pf","title":"Idempotent task","idempotency_key":"idem-1"}),
+            )
+            .unwrap();
+        let i2 = server
+            .call_tool(
+                "claude-code",
+                "create_issue",
+                &json!({"project_id":"proj-pf","title":"Idempotent task","idempotency_key":"idem-1"}),
+            )
+            .unwrap();
+        assert_eq!(i1["id"], i2["id"]);
+
+        // Revoking ReadProjectContext immediately blocks further pages and prompts
+        let mut client = server.storage.get_mcp_client("gemini-cli").unwrap();
+        client
+            .permissions
+            .insert(Capability::ReadProjectContext, PermissionLevel::Blocked);
+        server.storage.upsert_mcp_client(&client).unwrap();
+        assert!(server.dispatch(json!(6), "resources/list", &json!({})).error.is_some());
+        assert!(server.dispatch(json!(7), "prompts/list", &json!({})).error.is_some());
+        assert!(server.dispatch(json!(8), "prompts/get", &json!({"name":"plan_sprint"})).error.is_some());
+    }
 }
 
 pub fn serve_stdio() {
     use std::io::{self, BufRead, Write};
-    let storage = match std::env::args().nth(1).as_deref() {
-        None => Storage::open_default(),
+    let mut cli_args = std::env::args().skip(1);
+    let storage = match cli_args.next().as_deref() {
+        None => {
+            if let Ok(db_path) = std::env::var("NAXIOS_DB_PATH") {
+                if !db_path.trim().is_empty() {
+                    Storage::open(db_path)
+                } else {
+                    Storage::open_default()
+                }
+            } else {
+                Storage::open_default()
+            }
+        }
         Some("--in-memory") => Storage::open_in_memory(),
+        Some("--db") => {
+            let Some(path) = cli_args.next() else {
+                eprintln!("Usage: naxios-mcp [--in-memory | --db <path>]");
+                std::process::exit(2);
+            };
+            Storage::open(path)
+        }
         Some(_) => {
-            eprintln!("Usage: naxios-mcp [--in-memory]");
+            eprintln!("Usage: naxios-mcp [--in-memory | --db <path>]");
             std::process::exit(2);
         }
     }.unwrap_or_else(|error| {
