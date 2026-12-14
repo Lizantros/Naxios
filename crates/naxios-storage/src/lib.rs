@@ -3,7 +3,12 @@ mod plans;
 mod spending;
 mod runs;
 mod local_routes;
+mod reliability;
 pub use local_routes::LocalRoute;
+pub use reliability::{
+    repo_mutex_for, with_repo_lock, SharedRepoGroup, SprintReconciliation, StorageDiagnostic,
+    CURRENT_SCHEMA_VERSION,
+};
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -31,7 +36,7 @@ impl Storage {
     pub fn open(path: impl AsRef<Path>) -> CoreResult<Self> {
         let conn = Connection::open(path).map_err(|e| CoreError::Storage(e.to_string()))?;
         let storage = Self { conn };
-        storage.migrate()?;
+        storage.run_versioned_migrations(true)?;
         storage.seed_if_empty()?;
         Ok(storage)
     }
@@ -39,171 +44,9 @@ impl Storage {
     pub fn open_in_memory() -> CoreResult<Self> {
         let conn = Connection::open_in_memory().map_err(|e| CoreError::Storage(e.to_string()))?;
         let storage = Self { conn };
-        storage.migrate()?;
+        storage.run_versioned_migrations(false)?;
         storage.seed_if_empty()?;
         Ok(storage)
-    }
-
-    fn migrate(&self) -> CoreResult<()> {
-        self.conn
-            .execute_batch(
-                "
-                PRAGMA foreign_keys = ON;
-
-                CREATE TABLE IF NOT EXISTS workspaces (
-                    id TEXT PRIMARY KEY,
-                    name TEXT NOT NULL,
-                    avatar_letter TEXT NOT NULL,
-                    kind TEXT NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS projects (
-                    id TEXT PRIMARY KEY,
-                    workspace_id TEXT NOT NULL,
-                    project_key TEXT NOT NULL,
-                    name TEXT NOT NULL,
-                    slug TEXT NOT NULL,
-                    description TEXT NOT NULL,
-                    repo_path TEXT,
-                    default_branch TEXT NOT NULL,
-                    active_sprint_id TEXT
-                );
-
-                CREATE TABLE IF NOT EXISTS sprints (
-                    id TEXT PRIMARY KEY,
-                    project_id TEXT NOT NULL,
-                    name TEXT NOT NULL,
-                    date_range TEXT NOT NULL,
-                    goal TEXT NOT NULL,
-                    active INTEGER NOT NULL DEFAULT 0
-                );
-
-                CREATE TABLE IF NOT EXISTS issues (
-                    id TEXT PRIMARY KEY,
-                    project_id TEXT NOT NULL,
-                    sprint_id TEXT,
-                    title TEXT NOT NULL,
-                    description TEXT NOT NULL,
-                    status TEXT NOT NULL,
-                    priority TEXT NOT NULL,
-                    difficulty TEXT NOT NULL,
-                    estimate_hours INTEGER NOT NULL,
-                    assignee TEXT NOT NULL,
-                    epic TEXT,
-                    branch TEXT,
-                    agent TEXT,
-                    labels_json TEXT NOT NULL,
-                    criteria_json TEXT NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS activity_events (
-                    seq INTEGER PRIMARY KEY AUTOINCREMENT,
-                    id TEXT UNIQUE NOT NULL,
-                    project_id TEXT NOT NULL,
-                    time_label TEXT NOT NULL,
-                    kind TEXT NOT NULL,
-                    summary TEXT NOT NULL,
-                    source TEXT NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS documents (
-                    id TEXT PRIMARY KEY,
-                    project_id TEXT NOT NULL,
-                    title TEXT NOT NULL,
-                    category TEXT NOT NULL,
-                    content TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS mcp_clients (
-                    id TEXT PRIMARY KEY,
-                    name TEXT NOT NULL,
-                    initials TEXT NOT NULL,
-                    mode_label TEXT NOT NULL,
-                    connected INTEGER NOT NULL DEFAULT 1,
-                    permissions_json TEXT NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS approval_requests (
-                    id TEXT PRIMARY KEY,
-                    client_id TEXT NOT NULL,
-                    client_name TEXT NOT NULL,
-                    action TEXT NOT NULL,
-                    target TEXT NOT NULL,
-                    reason TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    status TEXT NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS audit_log (
-                    seq INTEGER PRIMARY KEY AUTOINCREMENT,
-                    id TEXT UNIQUE NOT NULL,
-                    time_label TEXT NOT NULL,
-                    action TEXT NOT NULL,
-                    target TEXT NOT NULL,
-                    client_name TEXT NOT NULL,
-                    result TEXT NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS issue_comments (
-                    seq INTEGER PRIMARY KEY AUTOINCREMENT,
-                    id TEXT UNIQUE NOT NULL,
-                    issue_id TEXT NOT NULL,
-                    author TEXT NOT NULL,
-                    body TEXT NOT NULL,
-                    created_at TEXT NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS pre_push_checks (
-                    id TEXT PRIMARY KEY,
-                    project_id TEXT NOT NULL,
-                    name TEXT NOT NULL,
-                    command TEXT NOT NULL,
-                    enabled INTEGER NOT NULL DEFAULT 1,
-                    required_before_push INTEGER NOT NULL DEFAULT 1,
-                    last_status TEXT NOT NULL DEFAULT 'idle',
-                    last_output TEXT NOT NULL DEFAULT ''
-                );
-                ",
-            )
-            .map_err(|e| CoreError::Storage(e.to_string()))?;
-
-        self.conn.execute_batch("
-          CREATE TABLE IF NOT EXISTS issue_spending(project TEXT NOT NULL,issue TEXT NOT NULL,
-            cap INTEGER NOT NULL DEFAULT 0,used INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(project,issue));
-          CREATE TABLE IF NOT EXISTS issue_touch(id TEXT PRIMARY KEY, stamp INTEGER NOT NULL);
-          CREATE TRIGGER IF NOT EXISTS nx_new AFTER INSERT ON issues BEGIN
-            INSERT INTO issue_touch VALUES(new.id,unixepoch()) ON CONFLICT(id) DO UPDATE SET stamp=excluded.stamp;
-          END;
-          CREATE TRIGGER IF NOT EXISTS nx_changed AFTER UPDATE ON issues
-          WHEN old.status IS NOT new.status OR old.title IS NOT new.title OR old.description IS NOT new.description
-            OR old.assignee IS NOT new.assignee OR old.criteria_json IS NOT new.criteria_json OR old.sprint_id IS NOT new.sprint_id
-            OR old.branch IS NOT new.branch OR old.labels_json IS NOT new.labels_json OR old.priority IS NOT new.priority
-            OR old.agent IS NOT new.agent OR old.estimate_hours IS NOT new.estimate_hours
-          BEGIN
-            INSERT INTO issue_touch VALUES(new.id,unixepoch()) ON CONFLICT(id) DO UPDATE SET stamp=excluded.stamp;
-          END;
-          CREATE TRIGGER IF NOT EXISTS nx_comment AFTER INSERT ON issue_comments BEGIN
-            INSERT INTO issue_touch VALUES(new.issue_id,unixepoch()) ON CONFLICT(id) DO UPDATE SET stamp=excluded.stamp;
-          END;
-          CREATE TRIGGER IF NOT EXISTS nx_removed AFTER DELETE ON issues BEGIN
-            DELETE FROM issue_touch WHERE id=old.id;
-          END;
-        ").map_err(|e|CoreError::Storage(e.to_string()))?;
-        self.migrate_runs()?;
-        self.conn.execute_batch("CREATE TABLE IF NOT EXISTS local_routes (
-            project TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-            operation TEXT NOT NULL, provider TEXT NOT NULL, port INTEGER NOT NULL,
-            model TEXT NOT NULL, allow_mcp INTEGER NOT NULL DEFAULT 0,
-            PRIMARY KEY(project,operation));").map_err(|e|CoreError::Storage(e.to_string()))?;
-        // Safe additive migrations for existing local SQLite databases
-        let _ = self
-            .conn
-            .execute("ALTER TABLE issues ADD COLUMN github_issue_number INTEGER", []);
-        let _ = self
-            .conn
-            .execute("ALTER TABLE issues ADD COLUMN github_url TEXT", []);
-        Ok(())
     }
 
     fn seed_if_empty(&self) -> CoreResult<()> {
@@ -394,34 +237,81 @@ impl Storage {
     }
 
     pub fn upsert_sprint(&self, s: &Sprint) -> CoreResult<()> {
+        let err = |e: rusqlite::Error| CoreError::Storage(e.to_string());
         self.conn
-            .execute(
-                "INSERT INTO sprints (id, project_id, name, date_range, goal, active)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                 ON CONFLICT(id) DO UPDATE SET
-                    name = excluded.name,
-                    date_range = excluded.date_range,
-                    goal = excluded.goal,
-                    active = excluded.active",
-                params![s.id, s.project_id, s.name, s.date_range, s.goal, if s.active { 1 } else { 0 }],
-            )
-            .map_err(|e| CoreError::Storage(e.to_string()))?;
-        Ok(())
+            .execute_batch("SAVEPOINT nx_upsert_sprint")
+            .map_err(err)?;
+        let res = (|| -> CoreResult<()> {
+            if s.active {
+                self.conn
+                    .execute(
+                        "UPDATE sprints SET active = 0 WHERE project_id = ?1 AND id != ?2",
+                        params![s.project_id, s.id],
+                    )
+                    .map_err(err)?;
+            }
+            self.conn
+                .execute(
+                    "INSERT INTO sprints (id, project_id, name, date_range, goal, active)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                     ON CONFLICT(id) DO UPDATE SET
+                        name = excluded.name,
+                        date_range = excluded.date_range,
+                        goal = excluded.goal,
+                        active = excluded.active",
+                    params![s.id, s.project_id, s.name, s.date_range, s.goal, if s.active { 1 } else { 0 }],
+                )
+                .map_err(err)?;
+            if s.active {
+                self.conn
+                    .execute(
+                        "UPDATE projects SET active_sprint_id = ?1 WHERE id = ?2",
+                        params![s.id, s.project_id],
+                    )
+                    .map_err(err)?;
+            }
+            Ok(())
+        })();
+        match res {
+            Ok(()) => self
+                .conn
+                .execute_batch("RELEASE SAVEPOINT nx_upsert_sprint")
+                .map_err(err),
+            Err(e) => {
+                let _ = self
+                    .conn
+                    .execute_batch("ROLLBACK TO SAVEPOINT nx_upsert_sprint; RELEASE SAVEPOINT nx_upsert_sprint");
+                Err(e)
+            }
+        }
     }
 
     pub fn set_active_sprint(&self, project_id: &str, sprint_id: &str) -> CoreResult<()> {
-        self.conn
-            .execute(
-                "UPDATE sprints SET active = CASE WHEN id = ?1 THEN 1 ELSE 0 END WHERE project_id = ?2",
-                params![sprint_id, project_id],
+        let err = |e: rusqlite::Error| CoreError::Storage(e.to_string());
+        let tx = self.conn.unchecked_transaction().map_err(err)?;
+        let owner: Option<String> = tx
+            .query_row(
+                "SELECT project_id FROM sprints WHERE id = ?1",
+                params![sprint_id],
+                |row| row.get(0),
             )
-            .map_err(|e| CoreError::Storage(e.to_string()))?;
-        self.conn
-            .execute(
-                "UPDATE projects SET active_sprint_id = ?1 WHERE id = ?2",
-                params![sprint_id, project_id],
-            )
-            .map_err(|e| CoreError::Storage(e.to_string()))?;
+            .ok();
+        if owner.as_deref() != Some(project_id) {
+            return Err(CoreError::InvalidInput(format!(
+                "Sprint {sprint_id} does not belong to project {project_id}"
+            )));
+        }
+        tx.execute(
+            "UPDATE sprints SET active = CASE WHEN id = ?1 THEN 1 ELSE 0 END WHERE project_id = ?2",
+            params![sprint_id, project_id],
+        )
+        .map_err(err)?;
+        tx.execute(
+            "UPDATE projects SET active_sprint_id = ?1 WHERE id = ?2",
+            params![sprint_id, project_id],
+        )
+        .map_err(err)?;
+        tx.commit().map_err(err)?;
         Ok(())
     }
 
@@ -546,6 +436,22 @@ impl Storage {
     }
 
     pub fn upsert_issue(&self, issue: &Issue) -> CoreResult<()> {
+        let existing_project: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT project_id FROM issues WHERE id = ?1",
+                params![issue.id],
+                |row| row.get(0),
+            )
+            .ok();
+        if let Some(ref owner) = existing_project {
+            if owner != &issue.project_id {
+                return Err(CoreError::InvalidInput(format!(
+                    "Issue {} belongs to project {owner}, not {}",
+                    issue.id, issue.project_id
+                )));
+            }
+        }
         let labels_json = serde_json::to_string(&issue.labels).unwrap_or_else(|_| "[]".into());
         let criteria_json = serde_json::to_string(&issue.criteria).unwrap_or_else(|_| "[]".into());
         self.conn
@@ -554,7 +460,6 @@ impl Storage {
                  (id, project_id, sprint_id, title, description, status, priority, difficulty, estimate_hours, assignee, epic, branch, agent, labels_json, criteria_json, github_issue_number, github_url)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
                  ON CONFLICT(id) DO UPDATE SET
-                    project_id = excluded.project_id,
                     sprint_id = excluded.sprint_id,
                     title = excluded.title,
                     description = excluded.description,
@@ -897,7 +802,7 @@ impl Storage {
     pub fn list_approvals(&self) -> CoreResult<Vec<ApprovalRequest>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id, client_id, client_name, action, target, reason, created_at, status FROM approval_requests ORDER BY rowid DESC")
+            .prepare("SELECT id, client_id, client_name, action, target, reason, created_at, status, project_id, args_hash, revision, expires_at, consumed_at FROM approval_requests ORDER BY rowid DESC")
             .map_err(|e| CoreError::Storage(e.to_string()))?;
         let rows = stmt
             .query_map([], |row| {
@@ -911,6 +816,11 @@ impl Storage {
                     reason: row.get(5)?,
                     created_at: row.get(6)?,
                     status: ApprovalStatus::from_str_loose(&status_s),
+                    project_id: row.get(8)?,
+                    args_hash: row.get(9)?,
+                    revision: row.get(10)?,
+                    expires_at: row.get(11)?,
+                    consumed_at: row.get(12)?,
                 })
             })
             .map_err(|e| CoreError::Storage(e.to_string()))?;
@@ -919,19 +829,26 @@ impl Storage {
     }
 
     pub fn upsert_approval(&self, req: &ApprovalRequest) -> CoreResult<()> {
+        let safe_target = redact_sensitive(&req.target);
+        let safe_reason = redact_sensitive(&req.reason);
         self.conn
             .execute(
-                "INSERT OR REPLACE INTO approval_requests (id, client_id, client_name, action, target, reason, created_at, status)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                "INSERT OR REPLACE INTO approval_requests (id, client_id, client_name, action, target, reason, created_at, status, project_id, args_hash, revision, expires_at, consumed_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                 params![
                     req.id,
                     req.client_id,
                     req.client_name,
                     req.action,
-                    req.target,
-                    req.reason,
+                    safe_target,
+                    safe_reason,
                     req.created_at,
                     req.status.as_str(),
+                    req.project_id,
+                    req.args_hash,
+                    req.revision,
+                    req.expires_at,
+                    req.consumed_at,
                 ],
             )
             .map_err(|e| CoreError::Storage(e.to_string()))?;
@@ -939,34 +856,216 @@ impl Storage {
     }
 
     pub fn resolve_approval(&self, approval_id: &str, approved: bool) -> CoreResult<()> {
+        self.resolve_approval_at(approval_id, approved, chrono::Utc::now().timestamp())
+    }
+
+    pub fn resolve_approval_at(
+        &self,
+        approval_id: &str,
+        approved: bool,
+        now_unix: i64,
+    ) -> CoreResult<()> {
+        let err = |e: rusqlite::Error| CoreError::Storage(e.to_string());
+        let tx = self.conn.unchecked_transaction().map_err(err)?;
+        let row: Option<(String, String, String, String, Option<i64>)> = tx
+            .query_row(
+                "SELECT status, action, target, client_name, expires_at FROM approval_requests WHERE id = ?1",
+                params![approval_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .ok();
+        let Some((status, action, target, client_name, expires_at)) = row else {
+            return Err(CoreError::InvalidInput("Approval missing or already decided".into()));
+        };
+        if status != ApprovalStatus::Pending.as_str() {
+            return Err(CoreError::InvalidInput("Approval missing or already decided".into()));
+        }
+        if let Some(exp) = expires_at {
+            if exp <= now_unix {
+                tx.execute(
+                    "UPDATE approval_requests SET status = ?1 WHERE id = ?2 AND status = ?3",
+                    params![
+                        ApprovalStatus::Expired.as_str(),
+                        approval_id,
+                        ApprovalStatus::Pending.as_str()
+                    ],
+                )
+                .map_err(err)?;
+                self.record_audit(
+                    &format!("Expired: {action}"),
+                    &target,
+                    &client_name,
+                    AuditResult::Denied,
+                )?;
+                tx.commit().map_err(err)?;
+                return Err(CoreError::PermissionDenied("Approval request expired".into()));
+            }
+        }
         let new_status = if approved {
             ApprovalStatus::Approved
         } else {
             ApprovalStatus::Rejected
         };
-        let tx = self.conn.unchecked_transaction()
-            .map_err(|e| CoreError::Storage(e.to_string()))?;
-        let changed = tx.execute(
-            "UPDATE approval_requests SET status = ?1 WHERE id = ?2 AND status = ?3",
-            params![new_status.as_str(), approval_id, ApprovalStatus::Pending.as_str()],
-        ).map_err(|e| CoreError::Storage(e.to_string()))?;
+        let changed = tx
+            .execute(
+                "UPDATE approval_requests SET status = ?1 WHERE id = ?2 AND status = ?3",
+                params![new_status.as_str(), approval_id, ApprovalStatus::Pending.as_str()],
+            )
+            .map_err(err)?;
         if changed != 1 {
             return Err(CoreError::InvalidInput("Approval missing or already decided".into()));
         }
+        self.record_audit(
+            &format!("Decision: {action}"),
+            &target,
+            &client_name,
+            if approved {
+                AuditResult::Success
+            } else {
+                AuditResult::Denied
+            },
+        )?;
+        tx.commit().map_err(err)
+    }
 
-        if let Some(req) = self.list_approvals()?.into_iter().find(|r| r.id == approval_id) {
-            self.record_audit(
-                &format!("Decision: {}", req.action),
-                &req.target,
-                &req.client_name,
-                if approved {
-                    AuditResult::Success
-                } else {
-                    AuditResult::Denied
-                },
-            )?;
+    /// Atomically validate and consume a human-approved request for execution.
+    /// Enforces exact binding to client, project, action, canonical args_hash, revision,
+    /// expiration, and single-use consumption (concurrent replays fail).
+    #[allow(clippy::too_many_arguments)]
+    pub fn consume_approval(
+        &self,
+        approval_id: &str,
+        client_id: &str,
+        project_id: Option<&str>,
+        action: &str,
+        args_hash: &str,
+        revision: Option<&str>,
+        now_unix: i64,
+    ) -> CoreResult<ApprovalRequest> {
+        let err = |e: rusqlite::Error| CoreError::Storage(e.to_string());
+        // Use BEGIN IMMEDIATE to serialize concurrent approval consumption across connections.
+        self.conn.execute_batch("BEGIN IMMEDIATE").map_err(err)?;
+        let outcome = (|| -> CoreResult<ApprovalRequest> {
+            let req = self
+                .conn
+                .query_row(
+                    "SELECT id, client_id, client_name, action, target, reason, created_at, status, project_id, args_hash, revision, expires_at, consumed_at
+                     FROM approval_requests WHERE id = ?1",
+                    params![approval_id],
+                    |row| {
+                        let status_s: String = row.get(7)?;
+                        Ok(ApprovalRequest {
+                            id: row.get(0)?,
+                            client_id: row.get(1)?,
+                            client_name: row.get(2)?,
+                            action: row.get(3)?,
+                            target: row.get(4)?,
+                            reason: row.get(5)?,
+                            created_at: row.get(6)?,
+                            status: ApprovalStatus::from_str_loose(&status_s),
+                            project_id: row.get(8)?,
+                            args_hash: row.get(9)?,
+                            revision: row.get(10)?,
+                            expires_at: row.get(11)?,
+                            consumed_at: row.get(12)?,
+                        })
+                    },
+                )
+                .map_err(|_| CoreError::PermissionDenied("Unknown approval token".into()))?;
+
+            if req.status == ApprovalStatus::Consumed || req.consumed_at.is_some() {
+                let _ = self.record_audit(
+                    action,
+                    &req.target,
+                    &req.client_name,
+                    AuditResult::Denied,
+                );
+                return Err(CoreError::PermissionDenied(
+                    "Approval already consumed; a fresh decision is required".into(),
+                ));
+            }
+            if req.status != ApprovalStatus::Approved {
+                let _ = self.record_audit(
+                    action,
+                    &req.target,
+                    &req.client_name,
+                    AuditResult::Denied,
+                );
+                return Err(CoreError::PermissionDenied(format!(
+                    "Approval is {} and cannot be executed",
+                    req.status.as_str()
+                )));
+            }
+            if let Some(exp) = req.expires_at {
+                if exp <= now_unix {
+                    let _ = self.conn.execute(
+                        "UPDATE approval_requests SET status = ?1 WHERE id = ?2",
+                        params![ApprovalStatus::Expired.as_str(), approval_id],
+                    );
+                    let _ = self.record_audit(
+                        &format!("Expired: {action}"),
+                        &req.target,
+                        &req.client_name,
+                        AuditResult::Denied,
+                    );
+                    return Err(CoreError::PermissionDenied(
+                        "Approval expired; a fresh decision is required".into(),
+                    ));
+                }
+            }
+            if req.client_id != client_id
+                || req.action != action
+                || req.project_id.as_deref() != project_id
+                || req.args_hash.as_deref() != Some(args_hash)
+                || (req.revision.is_some() && req.revision.as_deref() != revision)
+            {
+                let _ = self.record_audit(
+                    action,
+                    &req.target,
+                    &req.client_name,
+                    AuditResult::Denied,
+                );
+                return Err(CoreError::PermissionDenied(
+                    "Approval scope or arguments changed; a fresh decision is required".into(),
+                ));
+            }
+
+            let changed = self
+                .conn
+                .execute(
+                    "UPDATE approval_requests SET status = ?1, consumed_at = ?2
+                     WHERE id = ?3 AND status = ?4 AND consumed_at IS NULL",
+                    params![
+                        ApprovalStatus::Consumed.as_str(),
+                        now_unix,
+                        approval_id,
+                        ApprovalStatus::Approved.as_str()
+                    ],
+                )
+                .map_err(err)?;
+            if changed != 1 {
+                return Err(CoreError::PermissionDenied(
+                    "Approval already consumed; a fresh decision is required".into(),
+                ));
+            }
+            let mut consumed = req;
+            consumed.status = ApprovalStatus::Consumed;
+            consumed.consumed_at = Some(now_unix);
+            Ok(consumed)
+        })();
+
+        match outcome {
+            Ok(val) => {
+                self.conn.execute_batch("COMMIT").map_err(err)?;
+                Ok(val)
+            }
+            Err(e) => {
+                // Keep any expired/audit writes when returning PermissionDenied?
+                // Commit audit/expiration state cleanly so denied attempts are persisted!
+                let _ = self.conn.execute_batch("COMMIT");
+                Err(e)
+            }
         }
-        tx.commit().map_err(|e| CoreError::Storage(e.to_string()))
     }
 
     pub fn list_audit_log(&self, limit: usize) -> CoreResult<Vec<AuditEntry>> {
@@ -999,11 +1098,13 @@ impl Storage {
         result: AuditResult,
     ) -> CoreResult<()> {
         let time_label = Local::now().format("%H:%M:%S").to_string();
+        let action_s = redact_sensitive(&action.into());
+        let target_s = redact_sensitive(&target.into());
         self.insert_audit(&AuditEntry {
             id: uuid::Uuid::new_v4().to_string(),
             time_label,
-            action: action.into(),
-            target: target.into(),
+            action: action_s,
+            target: target_s,
             client_name: client_name.into(),
             result,
         })
@@ -1181,5 +1282,186 @@ mod tests {
         assert_eq!(clients_after[0].id, "claude-code");
         assert_eq!(clients_after[1].id, "codex");
         assert_eq!(clients_after[2].id, "gemini-cli");
+    }
+
+    #[test]
+    fn x01_two_projects_same_normalized_path_and_sprint_reconciliation() {
+        let storage = Storage::open_in_memory().unwrap();
+        let proj_a = Project {
+            id: "proj-a".into(),
+            workspace_id: "ws-default".into(),
+            key: "PA".into(),
+            name: "Project A".into(),
+            slug: "project-a".into(),
+            description: "A".into(),
+            repo_path: Some(r"C:\Temp\NaxiosSharedRepo\".into()),
+            default_branch: "main".into(),
+            active_sprint_id: Some("sp-a-old".into()),
+        };
+        let proj_b = Project {
+            id: "proj-b".into(),
+            workspace_id: "ws-default".into(),
+            key: "PB".into(),
+            name: "Project B".into(),
+            slug: "project-b".into(),
+            description: "B".into(),
+            repo_path: Some("c:/temp/naxiossharedrepo".into()),
+            default_branch: "main".into(),
+            active_sprint_id: None,
+        };
+        storage.upsert_project(&proj_a).unwrap();
+        storage.upsert_project(&proj_b).unwrap();
+
+        // Shared repo group detected without deleting or detaching either project
+        let groups = storage.shared_repo_groups().unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].project_ids, vec!["proj-a", "proj-b"]);
+
+        // Both paths share the exact same in-process Git lock
+        let lock_a = repo_mutex_for(proj_a.repo_path.as_deref().unwrap());
+        let lock_b = repo_mutex_for(proj_b.repo_path.as_deref().unwrap());
+        assert!(std::sync::Arc::ptr_eq(&lock_a, &lock_b));
+
+        // Cross-project issue overwrite is rejected
+        let issue_a = Issue {
+            id: "PA-001".into(),
+            project_id: "proj-a".into(),
+            sprint_id: None,
+            title: "Alpha task".into(),
+            description: "".into(),
+            status: IssueStatus::Backlog,
+            priority: Priority::Medium,
+            difficulty: Difficulty::Low,
+            estimate_hours: 2,
+            assignee: "You".into(),
+            epic: None,
+            branch: None,
+            agent: None,
+            labels: vec![],
+            criteria: vec![AcceptanceCriterion {
+                id: "c1".into(),
+                text: "Keep isolated".into(),
+                completed: false,
+            }],
+            github_issue_number: None,
+            github_url: None,
+        };
+        storage.upsert_issue(&issue_a).unwrap();
+        let mut cross = issue_a.clone();
+        cross.project_id = "proj-b".into();
+        assert!(storage.upsert_issue(&cross).is_err());
+        assert!(storage.list_issues("proj-b").unwrap().is_empty());
+
+        // Inject active_sprint_id desync (legacy sp-a-old vs active=1 on sp-a-new)
+        storage
+            .conn
+            .execute(
+                "INSERT INTO sprints (id, project_id, name, date_range, goal, active) VALUES ('sp-a-old', 'proj-a', 'Old 01', 'Past', 'Legacy', 0)",
+                [],
+            )
+            .unwrap();
+        storage
+            .conn
+            .execute(
+                "INSERT INTO sprints (id, project_id, name, date_range, goal, active) VALUES ('sp-a-new', 'proj-a', '01 New', 'Now', 'Current', 1)",
+                [],
+            )
+            .unwrap();
+
+        let diag_before = storage.diagnose().unwrap();
+        assert!(diag_before
+            .active_sprint_mismatches
+            .iter()
+            .any(|m| m.contains("proj-a")));
+
+        let reconciled = storage.reconcile_active_sprints().unwrap();
+        assert_eq!(reconciled.len(), 1);
+        assert_eq!(reconciled[0].project_id, "proj-a");
+        assert_eq!(
+            reconciled[0].reconciled_active_sprint_id.as_deref(),
+            Some("sp-a-new")
+        );
+        // Both sprints preserved, zero deletions
+        assert_eq!(storage.list_sprints("proj-a").unwrap().len(), 2);
+        // Re-running reconciliation is idempotent
+        assert!(storage.reconcile_active_sprints().unwrap().is_empty());
+        // Cross-project sprint activation is rejected
+        assert!(storage.set_active_sprint("proj-b", "sp-a-new").is_err());
+    }
+
+    #[test]
+    fn x02_versioned_migration_backup_restore_and_redacted_export() {
+        let dir = std::env::temp_dir().join(format!("nx-x02-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("legacy.db");
+        let backup_path = dir.join("backup.db");
+        let corrupt_path = dir.join("corrupt.db");
+
+        // Build a legacy v0 database (no schema_migrations, no github columns, no approval binding columns)
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "
+                CREATE TABLE workspaces (id TEXT PRIMARY KEY, name TEXT NOT NULL, avatar_letter TEXT NOT NULL, kind TEXT NOT NULL);
+                CREATE TABLE projects (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, project_key TEXT NOT NULL, name TEXT NOT NULL, slug TEXT NOT NULL, description TEXT NOT NULL, repo_path TEXT, default_branch TEXT NOT NULL, active_sprint_id TEXT);
+                CREATE TABLE sprints (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL, date_range TEXT NOT NULL, goal TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE issues (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, sprint_id TEXT, title TEXT NOT NULL, description TEXT NOT NULL, status TEXT NOT NULL, priority TEXT NOT NULL, difficulty TEXT NOT NULL, estimate_hours INTEGER NOT NULL, assignee TEXT NOT NULL, epic TEXT, branch TEXT, agent TEXT, labels_json TEXT NOT NULL, criteria_json TEXT NOT NULL);
+                CREATE TABLE activity_events (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, project_id TEXT NOT NULL, time_label TEXT NOT NULL, kind TEXT NOT NULL, summary TEXT NOT NULL, source TEXT NOT NULL);
+                CREATE TABLE documents (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL, category TEXT NOT NULL, content TEXT NOT NULL, updated_at TEXT NOT NULL);
+                CREATE TABLE mcp_clients (id TEXT PRIMARY KEY, name TEXT NOT NULL, initials TEXT NOT NULL, mode_label TEXT NOT NULL, connected INTEGER NOT NULL DEFAULT 1, permissions_json TEXT NOT NULL);
+                CREATE TABLE approval_requests (id TEXT PRIMARY KEY, client_id TEXT NOT NULL, client_name TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL, status TEXT NOT NULL);
+                CREATE TABLE audit_log (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, time_label TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, client_name TEXT NOT NULL, result TEXT NOT NULL);
+                CREATE TABLE issue_comments (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, issue_id TEXT NOT NULL, author TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL);
+                CREATE TABLE pre_push_checks (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL, command TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, required_before_push INTEGER NOT NULL DEFAULT 1, last_status TEXT NOT NULL DEFAULT 'idle', last_output TEXT NOT NULL DEFAULT '');
+                INSERT INTO workspaces VALUES ('ws-1', 'Personal', 'P', 'personal');
+                INSERT INTO projects VALUES ('proj-leg', 'ws-1', 'LG', 'Legacy', 'legacy', 'Old DB', 'C:\\Users\\secretuser\\SecretRepo', 'main', 'sp-1');
+                INSERT INTO sprints VALUES ('sp-1', 'proj-leg', 'Sprint 01', 'Active', 'Goal', 1);
+                INSERT INTO issues VALUES ('LG-001', 'proj-leg', 'sp-1', 'Survive migration', '', 'todo', 'high', 'medium', 2, 'You', NULL, NULL, NULL, '[]', '[{\"id\":\"c1\",\"text\":\"Keep criterion\",\"completed\":true}]');
+                INSERT INTO mcp_clients VALUES ('claude-code', 'Claude Code', 'CC', 'Read only', 1, '{\"read_project_context\":\"allowed\"}');
+                ",
+            )
+            .unwrap();
+        }
+
+        // Open migrates cleanly to CURRENT_SCHEMA_VERSION preserving all records
+        {
+            let storage = Storage::open(&db_path).unwrap();
+            assert_eq!(storage.schema_version().unwrap(), CURRENT_SCHEMA_VERSION);
+            let issue = storage.get_issue("LG-001").unwrap();
+            assert_eq!(issue.criteria.len(), 1);
+            assert!(issue.criteria[0].completed);
+            storage
+                .record_audit("push", "token=ghp_SUPERSECRET999", "Claude Code", AuditResult::Denied)
+                .unwrap();
+
+            // Redacted export strips secrets and full private paths
+            let exported = storage.export_redacted().unwrap().to_string();
+            assert!(!exported.contains("ghp_SUPERSECRET999"));
+            assert!(!exported.contains("secretuser"));
+            assert!(exported.contains("SecretRepo"));
+
+            // Backup to standalone file
+            storage.backup_to(&backup_path).unwrap();
+        }
+
+        // Corrupt backup must be rejected without touching db_path
+        std::fs::write(&corrupt_path, b"not a sqlite database").unwrap();
+        assert!(Storage::restore_from(&corrupt_path, &db_path).is_err());
+
+        // Mutate db_path, then restore from valid backup and verify original state returns offline
+        {
+            let storage = Storage::open(&db_path).unwrap();
+            storage.delete_issue("LG-001").unwrap();
+            assert!(storage.get_issue("LG-001").is_err());
+        }
+        Storage::restore_from(&backup_path, &db_path).unwrap();
+        {
+            let restored = Storage::open(&db_path).unwrap();
+            assert_eq!(restored.schema_version().unwrap(), CURRENT_SCHEMA_VERSION);
+            assert_eq!(restored.get_issue("LG-001").unwrap().title, "Survive migration");
+            assert!(restored.diagnose().unwrap().integrity_ok);
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
