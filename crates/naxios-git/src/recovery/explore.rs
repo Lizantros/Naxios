@@ -1,6 +1,6 @@
 use super::*;
 
-fn revision(p: &Path, id: &str) -> CoreResult<String> {
+pub(super) fn revision(p: &Path, id: &str) -> CoreResult<String> {
     if id == "HEAD" || id.starts_with("refs/") {
         return resolve(p, id);
     }

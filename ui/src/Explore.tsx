@@ -21,14 +21,26 @@ export function TimeMachine({inspect}:{inspect:Inspect}){
   const [baseline,pin]=useState<BlobInfo>()
   const [diff,compare]=useState<any>()
   const [symbol,name]=useState('')
+  const [review,preview]=useState<any>()
+  const [receipt,record]=useState<any>()
+  const [path,enter]=useState('')
+  function plan(spec:object){
+    return run(async()=>preview(await inspect('restore_preview',JSON.stringify(spec),'')))
+  }
+  function apply(){
+    return run(async()=>{
+      const result=await inspect('restore_reviewed',JSON.stringify(review),'')
+      record({...result,reversed:!!review.spec.undo})
+    })
+  }
   const [trace,show]=useState<any>()
   const [busy,wait]=useState(false)
   const [error,fail]=useState('')
   async function run(fn:()=>Promise<void>){
-    wait(true);fail('');compare(undefined);show(undefined)
+    wait(true);fail('');compare(undefined);show(undefined);preview(undefined)
     try{await fn()}catch(e){fail(String(e))}finally{wait(false)}
   }
-  function clear(){setTree(undefined);select(undefined);compare(undefined);show(undefined);fail('')}
+  function clear(){preview(undefined);setTree(undefined);select(undefined);compare(undefined);show(undefined);fail('')}
   return <details><summary>Time machine · Files and function history</summary>
     <p>Read committed files without switching branches. Enter HEAD, a full commit ID or a full branch or tag ref.</p>
     <fieldset disabled={busy}>
@@ -48,6 +60,7 @@ export function TimeMachine({inspect}:{inspect:Inspect}){
       {selection&&<>
         <Metadata file={selection}/>
         <div className="nx-tools">
+          <button onClick={()=>plan({revision:selection.revision,path:selection.path})}>Preview file restore</button>
           <button onClick={()=>{pin(selection);compare(undefined)}}>Use as comparison base</button>
           {baseline&&<button onClick={()=>run(async()=>compare(await inspect('revision_compare',baseline.revision,
             JSON.stringify({revision:selection.revision,before:baseline.path,after:selection.path}))))}>Compare files</button>}
@@ -55,15 +68,43 @@ export function TimeMachine({inspect}:{inspect:Inspect}){
         {diff&&(diff.patch==null?<p>Metadata comparison only. See both object IDs above.</p>:diff.patch?<Patch text={diff.patch}/>:<p>Identical contents</p>)}
         {selection.text!=null&&<>
           <div className="nx-tools">
-            <input aria-label="Function name" placeholder="Function name" value={symbol} onChange={e=>{name(e.target.value);show(undefined)}}/>
+            <input aria-label="Function name" placeholder="Function name" value={symbol} onChange={e=>{name(e.target.value);show(undefined);preview(undefined)}}/>
             <button disabled={!symbol.trim()} onClick={()=>run(async()=>show(await inspect('symbol_history',selection.revision,
               JSON.stringify({path:selection.path,symbol:symbol.trim()}))))}>Trace function</button>
           </div>
+          {selection.path.endsWith('.rs')&&<>
+            <button disabled={!symbol.trim()} onClick={()=>plan({revision:selection.revision,path:selection.path,symbol:symbol.trim()})}>Preview Rust body restore</button>
+            <small>Only a unique top-level function body changes. The signature stays intact. Rust syntax is checked, types are not.</small>
+          </>}
           <small>Estimates the line range of a single fn, def or function declaration using indentation. Up to 50 changes.</small>
           {trace&&<><p>Lines {trace.start}–{trace.end}</p><Patch text={trace.log}/></>}
           <pre className="nx-patch max-h-80 overflow-auto">{selection.text||'(empty file)'}</pre>
         </>}
       </>}
+      {tree&&<details>
+        <summary>Restore by exact path · including deletions</summary>
+        <p>Enter a repository-relative path. If it is missing at {tree.revision.slice(0,10)}, the preview proposes deleting the current tracked file.</p>
+        <div className="nx-tools">
+          <input aria-label="Exact restore path" value={path} onChange={e=>{enter(e.target.value);preview(undefined)}} placeholder="src/example.rs"/>
+          <button disabled={!path} onClick={()=>plan({revision:tree.revision,path})}>Preview path</button>
+        </div>
+      </details>}
+      {review&&<section aria-label="Review restore" className="grid gap-2">
+        <h3>{review.kind} · {review.path}</h3>
+        <p>{review.spec.undo?'Undo from checkpoint':review.spec.symbol?'Rust body · '+review.spec.symbol:'File at revision'} · {review.revision.slice(0,10)}</p>
+        <small>Working file only. A checkpoint is created first. Staged changes stay intact.</small>
+        <code className="break-all">{review.before} → {review.after}</code>
+        {review.patch==null?<p>Binary contents · {review.bytes??0} bytes after restore</p>:<Patch text={review.patch}/>}
+        <div className="nx-tools">
+          <button onClick={()=>preview(undefined)}>Cancel</button>
+          <button className="nx-primary" onClick={apply}>Confirm {review.kind.toLowerCase()}</button>
+        </div>
+      </section>}
+      {receipt&&<div role="status">
+        <p>{receipt.reversed?'Undo completed':'Restore completed'} · {receipt.path}</p>
+        <small>Checkpoint · <code className="break-all">{receipt.checkpoint}</code></small>
+        {!receipt.reversed&&<button onClick={()=>plan({path:receipt.path,undo:receipt.checkpoint})}>Preview undo</button>}
+      </div>}
     </fieldset>
     {busy&&<p role="status">Reading Git…</p>}{error&&<p role="alert">{error}</p>}
   </details>

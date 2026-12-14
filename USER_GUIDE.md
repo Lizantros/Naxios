@@ -155,7 +155,17 @@ The maintenance scan examines up to 2,000 tracked files, 512 KB each and 12 MB c
  
 ## Browse committed files and prepare release notes
 
-Open Git Checks and expand Time machine. Enter HEAD, a full commit ID or a full ref such as refs/tags/v1.0.0. Narrow the path filter if more than 500 files match. Select a file, choose Use as comparison base, then browse another revision and select a file to compare. You can select different names after a rename. Binary files and files above 512 KiB show metadata and Git object IDs. These actions never check out or overwrite a file.
+Open Git Checks and expand Time machine. Enter HEAD, a full commit ID or a full ref such as refs/tags/v1.0.0. Narrow the path filter if more than 500 files match. Select a file, choose Use as comparison base, then browse another revision and select a file to compare. You can select different names after a rename. Binary files and files above 512 KiB show metadata and Git object IDs. Browsing and comparison never change your checkout.
+
+### Restore one file or Rust function
+
+Choose Preview file restore for the selected historical file. To remove a file absent from the source revision, expand Restore by exact path and enter the tracked path relative to the repository root. Inspect Add, Replace or Delete and the old and new Git blob IDs. Text previews display the changed region. Binary previews show metadata. Cancel leaves the working file untouched. Confirm creates a checkpoint before changing the working file only. The index stays unchanged. A file restored after a committed deletion will therefore be untracked.
+
+For a Rust source file, enter a unique top-level function name and choose Preview Rust body restore. Only the block is replaced. This preserves the current signature and surrounding edits. Both files and the result must parse. Run the project tests to check types and behavior.
+
+Preview undo reverses the last restore in this view if its result has not changed. Inspect the reverse preview before confirming. Keep the checkpoint ID for later recovery. Restores require an existing parent directory and regular non-executable files up to 512 KiB. Linked paths, untracked collisions, conflicting index entries and backups that cannot reproduce the original contents are blocked. Close external writers while restoring.
+
+For MCP, use git_inspect with action restore_preview and a serialized object as a. Include path and revision, optionally symbol, or specify path and undo with the checkpoint ID. Return the complete preview as review to git_restore_reviewed after inspecting it. Applying requires CommitChanges.
 
 Trace function estimates the lines of one simple fn, def or function declaration by indentation. Review the line numbers and the Git patches. It shows up to 50 changes, rejects duplicate declarations and does not infer semantic renames or agent identity.
 

@@ -1289,6 +1289,10 @@ async fn git_workspace(
                 let review = serde_json::from_str(&a).map_err(|e|e.to_string())?;
                 GitService::commit_sequence(&repo,&review)
             }
+            "restore_reviewed" => {
+                let review = serde_json::from_str(&a).map_err(|e|e.to_string())?;
+                GitService::restore_reviewed(&repo,&review)
+            }
             "abort_reviewed" => {
                 let review = serde_json::from_str(&a).map_err(|e|e.to_string())?;
                 GitService::abort_reviewed(&repo,&review).map(serde_json::Value::String)
