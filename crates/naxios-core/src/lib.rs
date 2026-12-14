@@ -1,4 +1,5 @@
 pub mod docs;
+pub mod health;
 pub mod i18n;
 pub mod models;
 pub mod outbound;
@@ -7,6 +8,7 @@ pub mod planner;
 pub mod schedule;
 
 pub use docs::*;
+pub use health::*;
 pub use i18n::*;
 pub use models::*;
 pub use outbound::*;
