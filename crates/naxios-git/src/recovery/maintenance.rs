@@ -205,6 +205,128 @@ pub(super) fn scan(path: &Path, head: &str) -> CoreResult<Value> {
         }
     }
     Ok(
-        json!({"files":sources.len(),"skipped":skipped,"dynamic":dynamic,"links":links.min(32),"more":links>32,"functions":functions,"packages":packages,"docs":docs}),
+        json!({"architecture":architecture(&sources),"files":sources.len(),"skipped":skipped,"dynamic":dynamic,"links":links.min(32),"more":links>32,"functions":functions,"packages":packages,"docs":docs}),
     )
+}
+fn architecture(sources: &BTreeMap<&str, String>) -> Value {
+    let nodes: Vec<_> = sources
+        .keys()
+        .copied()
+        .filter(|s| !s.ends_with(".md") && !s.ends_with("package.json"))
+        .collect();
+    let mut edges = Vec::new();
+    let mut graph = vec![Vec::new(); nodes.len()];
+    let mut missing = Vec::new();
+    let mut truncated = false;
+    'files: for (i, &file) in nodes.iter().enumerate() {
+        let mut comment = false;
+        for (n, line) in sources[file].lines().enumerate() {
+            let mut s = line.trim();
+            if comment {
+                if let Some((_, tail)) = s.split_once("*/") {
+                    comment = false;
+                    s = tail.trim_start()
+                } else {
+                    continue;
+                }
+            }
+            if s.starts_with("/*") {
+                comment = !s.contains("*/");
+                continue;
+            }
+            let quoted = if s.starts_with("import ") || s.starts_with("export ") {
+                s.split_once(" from ")
+                    .map(|(_, v)| v)
+                    .or_else(|| s.strip_prefix("import "))
+            } else if s.starts_with("const ") || s.starts_with("let ") || s.starts_with("var ") {
+                s.split_once('=')
+                    .and_then(|(_, v)| v.trim().strip_prefix("require("))
+            } else {
+                None
+            };
+            let Some(q) = quoted.map(str::trim_start) else {
+                continue;
+            };
+            let Some(mark) = q.chars().next().filter(|c| matches!(c, '\'' | '"')) else {
+                continue;
+            };
+            let Some((id, _)) = q[1..].split_once(mark) else {
+                continue;
+            };
+            if !id.starts_with("./") && !id.starts_with("../") {
+                continue;
+            }
+            if edges.len() + missing.len() >= 4000 {
+                truncated = true;
+                break 'files;
+            }
+            let Some(base) = linked(file, id) else {
+                continue;
+            };
+            let mut found = nodes.binary_search(&base.as_str()).ok();
+            for ext in ["ts", "tsx", "js", "jsx", "mjs", "cjs", "vue"] {
+                if found.is_some() {
+                    break;
+                }
+                found = nodes
+                    .binary_search(&format!("{base}.{ext}").as_str())
+                    .ok()
+                    .or_else(|| {
+                        nodes
+                            .binary_search(&format!("{base}/index.{ext}").as_str())
+                            .ok()
+                    });
+            }
+            if let Some(j) = found {
+                graph[i].push(j);
+                edges.push((i, j, n + 1));
+            } else {
+                missing.push(json!({"file":file,"line":n+1}))
+            }
+        }
+    }
+    // Cache reachability per destination. A return path marks an edge in a cycle.
+    let mut cache = HashMap::new();
+    let links: Vec<_> = edges
+        .into_iter()
+        .map(|(i, j, line)| {
+            let seen = cache.entry(j).or_insert_with(|| {
+                let mut seen = vec![false; nodes.len()];
+                let mut stack = vec![j];
+                while let Some(k) = stack.pop() {
+                    if !seen[k] {
+                        seen[k] = true;
+                        stack.extend(graph[k].iter().copied())
+                    }
+                }
+                seen
+            });
+            json!({"file":nodes[i],"line":line,"target":nodes[j],"cycle":seen[i]})
+        })
+        .collect();
+    json!({"nodes":nodes,"edges":links,"unresolved":missing,"truncated":truncated})
+}
+#[test]
+fn architecture_refreshes_cycles_and_sources() {
+    let mut sources = BTreeMap::from([
+        (
+            "a.ts",
+            "// import './fake'\nimport { b } from './lib'".to_string(),
+        ),
+        ("lib/index.ts", "export {a} from '../a'".into()),
+        ("other.js", "const a = require('./a')".into()),
+    ]);
+    let map = architecture(&sources);
+    assert_eq!(map["nodes"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        map["edges"][0],
+        json!({"file":"a.ts","target":"lib/index.ts","line":2,"cycle":true})
+    );
+    assert_eq!(map["edges"][1]["cycle"], true);
+    assert_eq!(map["edges"][2]["cycle"], false);
+    sources.remove("lib/index.ts");
+    let fresh = architecture(&sources);
+    assert_eq!(fresh["nodes"], json!(["a.ts", "other.js"]));
+    assert_eq!(fresh["edges"].as_array().unwrap().len(), 1);
+    assert_eq!(fresh["unresolved"][0]["line"], 2);
 }
