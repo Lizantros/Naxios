@@ -944,16 +944,19 @@ impl Storage {
         } else {
             ApprovalStatus::Rejected
         };
-        self.conn
-            .execute(
-                "UPDATE approval_requests SET status = ?1 WHERE id = ?2",
-                params![new_status.as_str(), approval_id],
-            )
+        let tx = self.conn.unchecked_transaction()
             .map_err(|e| CoreError::Storage(e.to_string()))?;
+        let changed = tx.execute(
+            "UPDATE approval_requests SET status = ?1 WHERE id = ?2 AND status = ?3",
+            params![new_status.as_str(), approval_id, ApprovalStatus::Pending.as_str()],
+        ).map_err(|e| CoreError::Storage(e.to_string()))?;
+        if changed != 1 {
+            return Err(CoreError::InvalidInput("Approval missing or already decided".into()));
+        }
 
         if let Some(req) = self.list_approvals()?.into_iter().find(|r| r.id == approval_id) {
             self.record_audit(
-                &req.action,
+                &format!("Decision: {}", req.action),
                 &req.target,
                 &req.client_name,
                 if approved {
@@ -963,7 +966,7 @@ impl Storage {
                 },
             )?;
         }
-        Ok(())
+        tx.commit().map_err(|e| CoreError::Storage(e.to_string()))
     }
 
     pub fn list_audit_log(&self, limit: usize) -> CoreResult<Vec<AuditEntry>> {
@@ -1158,7 +1161,12 @@ mod tests {
 
         let approvals = storage.list_approvals().unwrap();
         assert_eq!(approvals.len(), 1);
+        let before = storage.list_audit_log(100).unwrap().len();
         storage.resolve_approval(&approvals[0].id, true).unwrap();
+        assert!(storage.resolve_approval(&approvals[0].id, true).is_err());
+        assert!(storage.resolve_approval(&approvals[0].id, false).is_err());
+        assert!(storage.resolve_approval("unknown", true).is_err());
+        assert_eq!(storage.list_audit_log(100).unwrap().len(), before + 1);
 
         let after = storage.list_approvals().unwrap();
         assert_eq!(after[0].status, ApprovalStatus::Approved);

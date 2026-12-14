@@ -1318,6 +1318,10 @@ async fn git_workspace(
                 let preview = serde_json::from_str(&a).map_err(|e| e.to_string())?;
                 GitService::restore_index(&repo, &preview).map(serde_json::Value::String)
             }
+            "merge_reviewed" => {
+                let request = serde_json::from_str(&a).map_err(|e| e.to_string())?;
+                GitService::merge_reviewed(&repo,&request).map(serde_json::Value::String)
+            }
             "apply_preview" => {
                 let preview = serde_json::from_str(&a).map_err(|e| e.to_string())?;
                 GitService::apply_preview(&repo, &preview).map(serde_json::Value::String)

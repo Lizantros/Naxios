@@ -36,7 +36,7 @@ fn definitions() -> Vec<(&'static str, Capability, Value)> {
     define(
         "git_apply_preview",
         MergeBranches,
-        "Apply a clean git_inspect simulate review to the current branch",
+        "Apply an exact simulate review to the current clean branch. For conflicts supply review containing preview (simulate result), choices and plan (conflict_plan result)",
         json!({"review":{"type":"object"}}),
     );
     define(
@@ -193,6 +193,7 @@ impl McpServer {
                         required("head")?,
                         args["create"].as_bool().ok_or_else(bad)?
                     )?,
+                    "git_apply_preview" if review.get("choices").is_some() => GitService::merge_reviewed(path,review)?,
                     "git_apply_preview" => GitService::apply_preview(path, review)?,
                     "git_restore_index" => GitService::restore_index(path, review)?,
                     "git_capture_reviewed" =>

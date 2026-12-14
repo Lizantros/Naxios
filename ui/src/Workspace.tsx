@@ -36,9 +36,9 @@ function Merge({run,branch}:{run:Run,branch:string}){
   const previewRun = useMemo<Run>(()=><T,>(op:string,a?:string,b?:string)=>run<T>(op,a,b),[run,attempt])
   const result=useRead<Preview>(previewRun,pair.length?'simulate':'',pair[0],pair[1])
   const p=result.value
-  async function apply(value:Preview){
+  async function apply(value:Preview,resolution?:object){
     busy(true)
-    try{report(await run<string>('apply_preview',JSON.stringify(value)))}
+    try{report(await run<string>(resolution?'merge_reviewed':'apply_preview',JSON.stringify(resolution||value)))}
     catch(e){report(String(e))}
     finally{approve(undefined);preview([]);busy(false)}
   }
@@ -59,7 +59,7 @@ function Merge({run,branch}:{run:Run,branch:string}){
     {refs.error||result.error?<p role="alert">{refs.error||result.error}</p>:pair.length&&!p?<p>Simulating…</p>:null}
     {p&&<><h3>{p.kind} {p.conflicts.length>0&&' · '+p.conflicts.length+(p.conflicts.length===1?' file':' files')}</h3>
       <p>Source {short(p.theirs)} · {p.counts[1]} incoming &nbsp; / &nbsp; Target {short(p.ours)} · {p.counts[0]} unique &nbsp; / &nbsp; Base {short(p.base)}</p>
-      {p.conflicts.length?<ConflictLab key={attempt} run={run} p={p}/>:<Patch value={p.patch}/>}
+      {p.conflicts.length?<ConflictLab key={attempt} run={run} p={p} pending={pending} apply={v=>apply(p,v)}/>:<Patch value={p.patch}/>}
 
       {p.branch&&(p.target==='HEAD'||p.target===p.branch)&&['Clean merge','Fast-forward'].includes(p.kind)&&
         <div className="nx-tools">
@@ -97,7 +97,10 @@ function History({run,snap,openIssue}:{run:Run}&Props){
   const detail=useRead<string>(run,sha?'commit_diff':'',sha,parent)
   const selected=loaded.find(r=>r[0]===sha)
   const branches=useRead<string[]>(run,sha?'containing_refs':'',sha,String(revision))
-  const matches=graph.filter(g=>g.row.join(' ').toLowerCase().includes(term.toLowerCase()))
+  const matches=useMemo(()=>{
+    const query=term.toLowerCase()
+    return query?graph.filter(g=>g.row.join(' ').toLowerCase().includes(query)):graph
+  },[graph,term])
   const width=Math.max(32,...graph.map(g=>g.width*14+14))
   return <>
     <div className="nx-tools"><Search size={16}/><input aria-label="Search loaded commits" placeholder="Filter author, SHA, issue or tag" value={term} onChange={e=>filter(e.target.value)} onKeyDown={e=>{if(e.key==="Escape")filter("");if(e.key==="ArrowDown"){e.preventDefault();scroller.current?.querySelector("button")?.focus()}}}/>{term&&<button onClick={()=>filter("")}>Clear search</button>}
@@ -122,7 +125,7 @@ function History({run,snap,openIssue}:{run:Run}&Props){
       </button>)}</div>
     {selected&&<><h3>{selected[5]}</h3><p>{branches.value?.join(" · ")||branches.error||(branches.value?"No containing branch or tag":"Looking up branches…")}</p><div className="nx-tools">
       {selected[1].split(' ').filter(Boolean).map(p=><button key={p} aria-pressed={p===parent} onClick={()=>select([sha,p])}>Compare with {short(p)}</button>)}
-      {snap.issues.filter(i=>selected[5].includes(i.id)).map(i=><button key={i.id} onClick={()=>openIssue(i)}>{i.id} · {i.title}</button>)}
+      {snap.issues.filter(i=>selected[5].split(/[^A-Za-z0-9_-]+/).includes(i.id)).map(i=><button key={i.id} onClick={()=>openIssue(i)}>{i.id} · {i.title}</button>)}
     </div>{parent&&<Revert key={sha+parent} run={run} sha={sha} parent={parent} refresh={()=>{refresh(v=>v+1);report("Revert committed locally.")}}/>}{detail.value!==undefined?<Patch value={detail.value}/>:detail.error||'Loading diff…'}</>}
   </>
 }
@@ -165,7 +168,7 @@ function Recovery({run,snap}:{run:Run,snap:AppSnapshot}){
   }
   return <>
     <Activity run={run} version={version} pending={pending} select={hash=>{showArchive(false);focus(hash)}} abort={m=>act('abort_reviewed',JSON.stringify(m))}/>
-    <p>Automatic checkpoints capture tracked files and the index. Recovery opens a separate worktree and leaves this checkout intact.</p>
+    <p>Automatic checkpoints capture tracked files and the index. Recovery pins the checkpoint and opens a separate worktree. Unpin it after recovery.</p>
     <div className="nx-tools">
       <button className="nx-primary" disabled={pending||(include&&!scan.value)} onClick={()=>act('checkpoint',include?'include':'',include?JSON.stringify(scan.value):'')}>Save checkpoint</button>
       <label><input type="checkbox" disabled={pending||!scan.value?.files.some(f=>f.supported)} checked={include} onChange={e=>toggle(e.target.checked)}/> Include new files {scan.value&&'('+size(scan.value.total)+')'}</label>
@@ -324,27 +327,29 @@ function Revert({run,sha,parent,refresh}:{run:Run,sha:string,parent:string,refre
   </div>
 }
 
-type Side={kind:string,text?:string,bytes?:number}
-function ConflictLab({run,p}:{run:Run,p:Preview}){
+type Side={kind:string,text?:string,bytes?:number,ranges?:string[]}
+function ConflictLab({run,p,pending,apply}:{run:Run,p:Preview,pending:boolean,apply:(value:object)=>void}){
+  const [confirm,ask]=useState(false)
   const [file,pick]=useState(p.conflicts[0])
-  const [choices,choose]=useState<Record<string,string>>({})
+  const [choices,choose]=useState<Record<string,string>>(()=>Object.create(null))
   const review=JSON.stringify(p)
   const sides=useRead<Record<string,Side>>(run,'conflict_file',review,file)
   const changed=Object.keys(choices).length>0
   const plan=useRead<{tree:string,remaining:number,patch:string}>(run,changed?'conflict_plan':'',review,JSON.stringify(choices))
   function select(side:string){
-    const next={...choices}
+    ask(false)
+    const next=Object.assign(Object.create(null),choices)
     if(side)next[file]=side
     else delete next[file]
     choose(next)
   }
-  return <div className="nx-review">
+  return <fieldset disabled={pending} className="nx-review">
     <div className="nx-tools">
       <select aria-label="Conflicting file" value={file} onChange={e=>pick(e.target.value)}>
         {p.conflicts.map(f=><option key={f} value={f}>{choices[f]?'✓ ':''}{f}</option>)}
       </select>
       <strong role="status">{changed?plan.value?plan.value.remaining+' unresolved':'Updating preview…':p.conflicts.length+' unresolved'}</strong>
-      <button disabled={!changed} onClick={()=>choose({})}>Discard choices</button>
+      <button disabled={!changed} onClick={()=>{choose(Object.create(null));ask(false)}}>Discard choices</button>
     </div>
     <p>Rehearse whole-file choices here. Your checkout stays unchanged.</p>
     {sides.value?<div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,230px),1fr))',gap:10}}>
@@ -352,6 +357,10 @@ function ConflictLab({run,p}:{run:Run,p:Preview}){
         const side=sides.value![key]
         return <div key={key} style={{minWidth:0}}>
           <h3>{['Common base','Target','Source'][i]}</h3>
+          {!!side.ranges?.length&&<small>Changes from base · {side.ranges.map(range=>{
+              const [start,count=1]=range.split(',').map(Number)
+              return count===0?'deletion after '+start:count===1?start:start+'–'+(start+count-1)
+            }).join(', ')}</small>}
           {side.text!==undefined?<pre className="nx-patch">{side.text.split('\n').map((line,n)=><span key={n}>{String(n+1).padStart(4)}  {line}{'\n'}</span>)}</pre>:<p>{side.kind} {side.bytes!==undefined&&side.bytes+' B'}</p>}
           {i>0&&<button aria-pressed={choices[file]===key} onClick={()=>select(choices[file]===key?'':key)}>{side.kind==='Absent'?'Delete file':'Use '+(i===1?'target':'source')}</button>}
         </div>
@@ -360,7 +369,12 @@ function ConflictLab({run,p}:{run:Run,p:Preview}){
     {plan.error&&<p role="alert">{plan.error}</p>}
     {plan.value&&<h3>Preview tree · {short(plan.value.tree)}</h3>}
     {!changed?<Patch value={p.patch}/>:plan.value&&<Patch value={plan.value.patch}/>}
-  </div>
+    {plan.value?.remaining===0&&p.branch&&(p.target==='HEAD'||p.target===p.branch)&&
+      <div className="nx-tools">{confirm?<><p>Create a local merge commit on {label(p.branch)} from the reviewed tree? A checkpoint will be saved.</p>
+        <button onClick={()=>ask(false)}>Cancel</button>
+        <button className="nx-primary" onClick={()=>apply({preview:p,choices,plan:plan.value})}>Confirm resolved merge</button></>:
+        <button onClick={()=>ask(true)}>Review resolved merge</button>}</div>}
+  </fieldset>
 }
 
 type ActionRow={id:string,date:number,title:string,detail:string,status:string,point?:boolean}

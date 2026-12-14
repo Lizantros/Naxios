@@ -204,6 +204,10 @@ impl GitService {
         // Validate all referenced trees before creating a checkout.
         git(path, &["cat-file", "-e", &work])?;
         git(path, &["cat-file", "-e", &staged])?;
+        // Protect active recoveries against concurrent archive transactions.
+        Self::run_git_stdin(path, &["update-ref", "--stdin"], format!(
+            "verify refs/naxios/checkpoints/{id} {id}\nupdate refs/naxios/pins/{id} {id}\n"
+        ).as_bytes())?;
         let destination = Self::isolated_checkout(path, &base, "recovery")?;
         let dest = Path::new(&destination);
         let restore = || -> CoreResult<()> {
@@ -321,6 +325,41 @@ impl GitService {
             json!({"branch":branch,"source":source,"target":target,"ours":ours,"theirs":theirs,"base":base,"kind":kind,"tree":tree,"counts":counts.split_whitespace().collect::<Vec<_>>(),"conflicts":conflicts,"stages":stages,"patch":limit(patch)}),
         )
     }
+    pub fn merge_reviewed(path: &Path, request: &Value) -> CoreResult<String> {
+        let preview = &request["preview"];
+        if request.get("choices").is_none() {
+            return Self::apply_preview(path, preview);
+        }
+        let check = || -> CoreResult<()> {
+            let plan = Self::conflict_plan(path, preview, &request["choices"])?;
+            if plan != request["plan"] || plan["remaining"] != 0
+                || preview["conflicts"].as_array().is_none_or(Vec::is_empty)
+                || (preview["target"] != "HEAD" && preview["target"] != preview["branch"])
+                || git(path, &["symbolic-ref", "HEAD"])? != preview["branch"]
+                || resolve(path, "HEAD")? != preview["ours"]
+                || !git(path, &["status", "--porcelain", "--untracked-files=normal"])?.is_empty()
+                || !Self::pending_merge(path)?.is_null()
+            {
+                return Err(invalid("Resolve all files and refresh the preview on a clean target branch."));
+            }
+            Ok(())
+        };
+        check()?;
+        let tree = oid(request["plan"]["tree"].as_str().unwrap_or(""))?;
+        let ours = oid(preview["ours"].as_str().unwrap_or(""))?;
+        let theirs = oid(preview["theirs"].as_str().unwrap_or(""))?;
+        let backup = Self::checkpoint(path, "Before reviewed conflict resolution", false)?;
+        let message = format!("Merge {} with reviewed resolutions\n\nNaxios-Checkpoint: {backup}", preview["source"].as_str().unwrap());
+        let commit = git(path, &["commit-tree", tree, "-p", ours, "-p", theirs, "-m", &message])?;
+        check()?;
+        git(path, &["merge","--ff-only","--no-autostash","--no-overwrite-ignore",&commit])
+            .map_err(|e| CoreError::Git(format!("Merge stopped. Checkpoint {backup}. {e}")))?;
+        if resolve(path,"HEAD")? != commit || git(path,&["write-tree"])? != tree {
+            return Err(invalid(&format!("Unexpected result. Inspect HEAD. Checkpoint {backup}")));
+        }
+        Ok(format!("Merged and verified. Checkpoint {backup}"))
+    }
+
     /// Only apply the exact reviewed tips to the current branch. A moved source
     /// cannot introduce unreviewed changes because merge receives an object ID.
     pub fn apply_preview(path: &Path, preview: &Value) -> CoreResult<String> {
@@ -383,7 +422,7 @@ impl GitService {
                 "Result differs from preview. Inspect HEAD before pushing. Checkpoint {backup}"
             )));
         }
-        Ok(format!("Merged and verified. Checkpoint {}", &backup[..8]))
+        Ok(format!("Merged and verified. Checkpoint {backup}"))
     }
     fn index_preview(path: &Path, id: &str) -> CoreResult<Value> {
         Self::checked_point(path, id)?;
@@ -743,6 +782,7 @@ mod tests {
         let deleted = GitService::inspect(&p, "point_diff", &id, ".gitignore").unwrap();
         assert!(deleted["working"].as_str().unwrap().contains("-private"));
         let dest = PathBuf::from(GitService::recover(&p, &id).unwrap());
+        assert!(GitService::catalog(&p).unwrap().as_array().unwrap().iter().any(|row|row["id"]==id && row["pinned"]==true));
         for args in [
             vec!["diff", "--binary"],
             vec!["diff", "--binary", "--cached"],
@@ -1011,6 +1051,7 @@ mod tests {
         assert_eq!(GitService::inspect(&p, "points", "", "").unwrap()[0][0], id);
         fs::write(p.join("file"), "later").unwrap();
         let dest = PathBuf::from(GitService::recover(&p, &id).unwrap());
+        assert!(GitService::catalog(&p).unwrap().as_array().unwrap().iter().any(|row|row["id"]==id && row["pinned"]==true));
         assert_eq!(git(&dest, &["show", ":file"]).unwrap(), "stage");
         assert_eq!(fs::read(dest.join("file")).unwrap(), b"work\n");
         assert_eq!(fs::read(dest.join("new file")).unwrap(), [0, 255, 1]);
@@ -1421,6 +1462,31 @@ mod tests {
         assert_eq!(git(&p, &["branch", "--show-current"]).unwrap(), "main");
     }
     #[test]
+    fn tagged_octopus_history_has_three_parent_diffs() {
+        let f=Fixture::new();
+        let p=f.0.join("repo");
+        let base=resolve(&p,"HEAD").unwrap();
+        let mut tips=vec![];
+        for branch in ["left","right","third"]{
+            git(&p,&["switch","-c",branch,&base]).unwrap();
+            fs::write(p.join(branch),branch).unwrap();
+            git(&p,&["add",branch]).unwrap();
+            git(&p,&["commit","-m",branch]).unwrap();
+            tips.push(resolve(&p,"HEAD").unwrap());
+        }
+        git(&p,&["merge","--no-edit","left","right"]).unwrap();
+        git(&p,&["tag","release"]).unwrap();
+        let rows=GitService::inspect(&p,"history","100","").unwrap();
+        assert!(rows[0][4].as_str().unwrap().contains("release"));
+        let parents=rows[0][1].as_str().unwrap().split_whitespace().collect::<Vec<_>>();
+        assert_eq!(parents.len(),3);
+        for tip in tips{
+            assert!(parents.contains(&tip.as_str()));
+            let diff=GitService::inspect(&p,"commit_diff",rows[0][0].as_str().unwrap(),&tip).unwrap();
+            assert!(diff.as_str().unwrap().contains("diff --git"));
+        }
+    }
+    #[test]
     fn history_finds_containing_branches_and_release_tags() {
         let f = Fixture::new();
         let p = f.0.join("repo");
@@ -1446,6 +1512,44 @@ mod tests {
             .iter()
             .any(|r| r["title"].as_str().unwrap().starts_with("Before stage")
                 && r["status"].as_str().unwrap().contains("HEAD moved")));
+    }
+    #[test]
+    fn conflict_resolution_checks_the_exact_tree_and_links_backup() {
+        let f=Fixture::new();
+        let p=f.0.join("repo");
+        git(&p,&["switch","-c","feature"]).unwrap();
+        fs::write(p.join("file"),"incoming\n").unwrap();
+        git(&p,&["commit","-am","incoming"]).unwrap();
+        git(&p,&["switch","main"]).unwrap();
+        fs::write(p.join("file"),"local\n").unwrap();
+        git(&p,&["commit","-am","local"]).unwrap();
+        let source="refs/heads/feature";
+        let preview=GitService::simulate(&p,source,"HEAD").unwrap();
+        let swapped=GitService::simulate(&p,"HEAD",source).unwrap();
+        assert_eq!(preview["ours"],swapped["theirs"]);
+        assert_eq!(preview["counts"][0],swapped["counts"][1]);
+        let request=|choices:Value| {
+            let plan=GitService::conflict_plan(&p,&preview,&choices).unwrap();
+            json!({"preview":preview,"plan":plan,"choices":choices})
+        };
+        let run=|r:&Value|GitService::merge_reviewed(&p,r);
+        assert!(run(&request(json!({}))).is_err());
+        let valid=request(json!({"file":"theirs"}));
+        let mut stale=valid.clone();
+        stale["choices"]["file"]=json!("ours");
+        assert!(run(&stale).is_err());
+        fs::write(p.join("file"),"unsaved\n").unwrap();
+        assert!(run(&valid).is_err());
+        assert_eq!(fs::read(p.join("file")).unwrap(),b"unsaved\n");
+        fs::write(p.join("file"),"local\n").unwrap();
+        let result=run(&valid).unwrap();
+        let backup=result.split_whitespace().last().unwrap();
+        GitService::checked_point(&p,backup).unwrap();
+        assert!(git(&p,&["log","-1","--format=%B"]).unwrap().contains(backup));
+        assert_eq!(git(&p,&["rev-parse","HEAD^{tree}"]).unwrap(),valid["plan"]["tree"]);
+        assert_eq!(git(&p,&["rev-parse","HEAD^1"]).unwrap(),preview["ours"]);
+        assert_eq!(git(&p,&["rev-parse","HEAD^2"]).unwrap(),preview["theirs"]);
+        assert!(run(&valid).is_err());
     }
     #[test]
     fn binary_and_deleted_sides_are_distinct_and_choices_are_disposable() {
@@ -1501,6 +1605,7 @@ mod tests {
         let sides = GitService::conflict_file(&p, &result, "file").unwrap();
         assert_eq!(sides["base"]["text"], "base\n");
         assert_eq!(sides["ours"]["text"], "main\n");
+        assert_eq!(sides["ours"]["ranges"],json!(["1"]));
         assert_eq!(sides["theirs"]["text"], "side\n");
         let plan = GitService::conflict_plan(&p, &result, &json!({"file":"theirs"})).unwrap();
         assert_eq!(plan["remaining"], 0);
