@@ -89,7 +89,9 @@ fn verify_desktop_commands(source: &str) -> Result<(), String> {
     let mut covered = BTreeSet::new();
     for name in [
         "create_project",
+        "delete_project",
         "create_issue",
+        "update_issue",
         "move_issue",
         "delete_issue",
         "assign_issue_sprint",
@@ -97,8 +99,15 @@ fn verify_desktop_commands(source: &str) -> Result<(), String> {
         "list_comments",
         "add_comment",
         "create_sprint",
+        "activate_sprint",
+        "delete_sprint",
+        "git_fetch",
         "git_push",
+        "resolve_conflict",
         "add_check",
+        "toggle_check",
+        "delete_check",
+        "run_check",
     ] {
         if !names.contains(name) {
             return Err(format!("Mapped MCP tool missing: {name}"));
@@ -135,24 +144,15 @@ fn verify_desktop_commands(source: &str) -> Result<(), String> {
     ] {
         covered.insert(cmd.to_string());
     }
-    // Explicit open parity gaps (tracked in roadmap Lot 1 / 05.2–05.4).
+    // Explicit open parity gaps (remaining desktop-specific delivery/orchestration commands).
     for gap in [
         "task_action",
         "refresh_pull_requests",
-        "delete_project",
-        "update_issue",
         "move_file_to_issue_branch",
         "move_blocks_to_issue_branch",
         "ship_issue_pr",
-        "activate_sprint",
-        "delete_sprint",
         "sync_github_issues",
-        "git_fetch",
         "merge_from_main",
-        "resolve_conflict",
-        "toggle_check",
-        "delete_check",
-        "run_check",
     ] {
         covered.insert(gap.to_string());
     }
@@ -431,4 +431,81 @@ fn malformed_input_does_not_break_next_call() {
             .error
             .is_some());
     }
+}
+
+#[test]
+fn lot1_planning_docs_and_checks_parity_over_mcp() {
+    let storage = Storage::open_in_memory().unwrap();
+    let repo = std::env::temp_dir().join(format!("nx-lot1-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&repo)
+            .args(["-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{:?}", out.stderr);
+    };
+    git(&["init", "-b", "main"]);
+    git(&["commit", "--allow-empty", "-m", "init"]);
+    storage.attach_repository("proj-pf", repo.to_str().unwrap()).unwrap();
+
+    let server = McpServer::new(storage, "claude-code");
+    let call = |name, args: Value| server.call_tool("claude-code", name, &args);
+
+    // 1. update_issue + cross-project guard
+    let updated = call(
+        "update_issue",
+        json!({"project_id":"proj-pf","issue_id":"PF-024","title":"Updated via MCP","estimate_hours":5}),
+    )
+    .unwrap();
+    assert_eq!(updated["title"], "Updated via MCP");
+    assert_eq!(updated["estimate_hours"], 5);
+    assert!(call(
+        "update_issue",
+        json!({"project_id":"wrong-proj","issue_id":"PF-024","title":"Nope"})
+    )
+    .is_err());
+
+    // 2. activate_sprint + delete_sprint
+    let sp2 = call("create_sprint", json!({"project_id":"proj-pf","name":"Sprint Lot1"})).unwrap();
+    let sp2_id = sp2["id"].as_str().unwrap().to_string();
+    let act = call("activate_sprint", json!({"project_id":"proj-pf","sprint_id":sp2_id})).unwrap();
+    assert_eq!(act["active_sprint_id"], sp2_id);
+    let del = call("delete_sprint", json!({"project_id":"proj-pf","sprint_id":sp2_id})).unwrap();
+    assert_eq!(del["deleted"], sp2_id);
+
+    // 3. list_documents + upsert_document
+    let doc = call(
+        "upsert_document",
+        json!({"project_id":"proj-pf","title":"Lot 1 Spec","category":"Architecture","content":"Verified over MCP"}),
+    )
+    .unwrap();
+    let docs = call("list_documents", json!({"project_id":"proj-pf"})).unwrap();
+    assert!(docs.as_array().unwrap().iter().any(|d| d["id"] == doc["id"]));
+
+    // 4. toggle_check + run_check (disabled check refused!) + delete_check
+    let chk = call(
+        "add_check",
+        json!({"project_id":"proj-pf","name":"Echo Check","command":"git status --short"}),
+    )
+    .unwrap();
+    let chk_id = chk["id"].as_str().unwrap().to_string();
+    let ran = call("run_check", json!({"project_id":"proj-pf","check_id":chk_id})).unwrap();
+    assert_eq!(ran["last_status"], "Passed");
+    // Disable check -> run_check MUST refuse
+    let toggled = call("toggle_check", json!({"project_id":"proj-pf","check_id":chk_id,"field":"enabled"})).unwrap();
+    assert_eq!(toggled["enabled"], false);
+    assert!(call("run_check", json!({"project_id":"proj-pf","check_id":chk_id})).is_err());
+    call("delete_check", json!({"project_id":"proj-pf","check_id":chk_id})).unwrap();
+
+    // 5. delete_project is blocked by default (Capability::DeleteProject) and never deletes repo on disk
+    assert!(matches!(
+        call("delete_project", json!({"project_id":"proj-pf","confirm_name":"Panier Futé"})),
+        Err(CoreError::PermissionDenied(_))
+    ));
+    assert!(repo.exists());
+
+    let _ = std::fs::remove_dir_all(&repo);
 }
