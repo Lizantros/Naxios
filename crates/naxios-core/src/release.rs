@@ -142,6 +142,59 @@ pub fn validate_rollback_readiness(
     Ok(())
 }
 
+/// 16.2 (NX-131): Atomically update version strings across multiple manifest files,
+/// rejecting existing tags and rolling back all prior writes if any file fails to write.
+pub fn apply_atomic_version_bump(
+    files: &[std::path::PathBuf],
+    old_version: &str,
+    new_version: &str,
+    existing_tags: &[&str],
+) -> CoreResult<Vec<String>> {
+    let target_tag = format!("v{}", new_version.trim().trim_start_matches('v'));
+    if existing_tags.iter().any(|t| t == &target_tag || t == &new_version) {
+        return Err(CoreError::InvalidInput(format!(
+            "Tag {target_tag} already exists; release preparation blocked"
+        )));
+    }
+    let mut originals: Vec<(std::path::PathBuf, String)> = Vec::new();
+    let mut updated_contents: Vec<(std::path::PathBuf, String)> = Vec::new();
+    for path in files {
+        let content = std::fs::read_to_string(path).map_err(|e| {
+            CoreError::Storage(format!("Could not read {}: {e}", path.display()))
+        })?;
+        if !content.contains(old_version) {
+            return Err(CoreError::InvalidInput(format!(
+                "Version {old_version} not found in {}",
+                path.display()
+            )));
+        }
+        let replaced = content.replacen(old_version, new_version, 1);
+        originals.push((path.clone(), content));
+        updated_contents.push((path.clone(), replaced));
+    }
+
+    let mut written: Vec<usize> = Vec::new();
+    for (idx, (path, next_content)) in updated_contents.iter().enumerate() {
+        if let Err(e) = std::fs::write(path, next_content) {
+            // Roll back every file already written so no mixed version state survives!
+            for prev_idx in written.into_iter().rev() {
+                let (orig_path, orig_content) = &originals[prev_idx];
+                let _ = std::fs::write(orig_path, orig_content);
+            }
+            return Err(CoreError::Storage(format!(
+                "Atomic version bump rolled back after failure on {}: {e}",
+                path.display()
+            )));
+        }
+        written.push(idx);
+    }
+
+    Ok(files
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,5 +238,41 @@ mod tests {
         // Missing human approval blocks publication
         assert!(validate_rollback_readiness(false, true, false).is_err());
         assert!(validate_rollback_readiness(true, true, true).is_ok());
+    }
+
+    #[test]
+    fn lot7_16_2_atomic_version_bump_rejects_existing_tag_and_rolls_back_on_error() {
+        let dir = std::env::temp_dir().join(format!("nx-16-2-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f1 = dir.join("Cargo.toml");
+        let f2 = dir.join("package.json");
+        std::fs::write(&f1, "version = \"1.2.3\"\n").unwrap();
+        std::fs::write(&f2, "{\"version\": \"1.2.3\"}\n").unwrap();
+
+        // Existing tag blocks preparation without mutating files
+        assert!(apply_atomic_version_bump(&[f1.clone(), f2.clone()], "1.2.3", "1.3.0", &["v1.3.0"]).is_err());
+        assert_eq!(std::fs::read_to_string(&f1).unwrap(), "version = \"1.2.3\"\n");
+
+        // Make f2 read-only to inject mid-bump write failure -> f1 MUST roll back to 1.2.3
+        let mut perms = std::fs::metadata(&f2).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&f2, perms).unwrap();
+
+        assert!(apply_atomic_version_bump(&[f1.clone(), f2.clone()], "1.2.3", "1.3.0", &[]).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&f1).unwrap(),
+            "version = \"1.2.3\"\n",
+            "f1 must be rolled back when f2 fails"
+        );
+
+        // Restore write permission -> atomic bump succeeds on both files
+        let mut perms2 = std::fs::metadata(&f2).unwrap().permissions();
+        perms2.set_readonly(false);
+        std::fs::set_permissions(&f2, perms2).unwrap();
+        apply_atomic_version_bump(&[f1.clone(), f2.clone()], "1.2.3", "1.3.0", &[]).unwrap();
+        assert_eq!(std::fs::read_to_string(&f1).unwrap(), "version = \"1.3.0\"\n");
+        assert_eq!(std::fs::read_to_string(&f2).unwrap(), "{\"version\": \"1.3.0\"}\n");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

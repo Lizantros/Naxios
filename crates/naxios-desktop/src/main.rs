@@ -1673,6 +1673,52 @@ fn sprint_capacity(
 }
 
 #[tauri::command]
+fn compute_roadmap_schedule(tasks: Vec<ScheduleTask>) -> Result<serde_json::Value, String> {
+    let report = compute_schedule(&tasks).map_err(|e| e.to_string())?;
+    serde_json::to_value(report).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn scan_pre_commit_secrets(
+    staged: Vec<(String, String)>,
+    working: Vec<(String, String)>,
+) -> Result<serde_json::Value, String> {
+    let s_refs: Vec<(&str, &str)> = staged.iter().map(|(p, c)| (p.as_str(), c.as_str())).collect();
+    let w_refs: Vec<(&str, &str)> = working.iter().map(|(p, c)| (p.as_str(), c.as_str())).collect();
+    let report = scan_pre_commit(&s_refs, &w_refs);
+    serde_json::to_value(report).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn validate_review_gate(
+    author: String,
+    reviewer: String,
+    reviewed_sha: String,
+    current_sha: String,
+    tests_passed: bool,
+) -> Result<String, String> {
+    validate_independent_review(&author, &reviewer, &reviewed_sha, &current_sha, tests_passed)
+        .map_err(|e| e.to_string())?;
+    Ok("Independent review gate passed".into())
+}
+
+#[tauri::command]
+fn recommend_release_version(
+    base_tag: String,
+    commits: Vec<String>,
+) -> Result<serde_json::Value, String> {
+    let refs: Vec<&str> = commits.iter().map(String::as_str).collect();
+    let rec = recommend_semver(&base_tag, &refs).map_err(|e| e.to_string())?;
+    serde_json::to_value(rec).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn merge_changelog_notes(existing_md: String, entries: Vec<String>) -> String {
+    let refs: Vec<&str> = entries.iter().map(String::as_str).collect();
+    merge_changelog_draft(&existing_md, &refs)
+}
+
+#[tauri::command]
 async fn mcp_registration(action:String,expected:String)->Result<serde_json::Value,String>{
     tauri::async_runtime::spawn_blocking(move ||registration::manage(&action,&expected)).await.map_err(|e|e.to_string())?
 }
@@ -1735,6 +1781,11 @@ fn main() {
             storage_backup,
             storage_export_redacted,
             sprint_capacity,
+            compute_roadmap_schedule,
+            scan_pre_commit_secrets,
+            validate_review_gate,
+            recommend_release_version,
+            merge_changelog_notes,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Naxios Tauri desktop app");
