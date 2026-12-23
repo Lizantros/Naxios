@@ -258,6 +258,13 @@ pub struct Issue {
     pub github_url: Option<String>,
 }
 
+impl Issue {
+    /// Title used for this issue on GitHub, such as `[HYT-034] Fix the menu`.
+    pub fn github_title(&self) -> String {
+        format!("[{}] {}", self.id, self.title)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ActivityEvent {
     pub id: String,

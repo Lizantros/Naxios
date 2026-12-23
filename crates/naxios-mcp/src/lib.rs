@@ -36,9 +36,14 @@ pub struct JsonRpcError {
     pub message: String,
 }
 
+/// Creates a GitHub issue from a repository path, title and body.
+type GitHubIssueCreator = fn(&Path, &str, &str) -> CoreResult<(u64, String)>;
+
 pub struct McpServer {
     storage: Storage,
     default_client_id: String,
+    // Off unless enabled, so tests and throwaway databases never write to GitHub.
+    github_issue_creator: Option<GitHubIssueCreator>,
 }
 
 impl McpServer {
@@ -46,7 +51,42 @@ impl McpServer {
         Self {
             storage,
             default_client_id: default_client_id.into(),
+            github_issue_creator: None,
         }
+    }
+
+    /// Publishes issues made with `create_issue` to the project's GitHub repository.
+    pub fn with_github_issues(mut self, creator: GitHubIssueCreator) -> Self {
+        self.github_issue_creator = Some(creator);
+        self
+    }
+
+    /// Creates the GitHub issue for a saved issue and links both.
+    /// Returns `None` when the project has no GitHub repository.
+    fn publish_issue(&self, issue: &Issue) -> Option<CoreResult<Issue>> {
+        let create = self.github_issue_creator?;
+        let projects = match self.storage.list_projects(None) {
+            Ok(projects) => projects,
+            Err(e) => return Some(Err(e)),
+        };
+        let repo = projects.into_iter().find(|p| p.id == issue.project_id)?.repo_path?;
+        let repo = Path::new(repo.trim());
+        if repo.as_os_str().is_empty() || !GitService::has_github_remote(repo) {
+            return None;
+        }
+        Some(create(repo, &issue.github_title(), &issue.description).and_then(|(number, url)| {
+            // Re-read: the desktop app may have edited the issue during the network call.
+            let link = || {
+                let mut linked = self.storage.get_issue(&issue.id)?;
+                linked.github_issue_number = Some(number);
+                linked.github_url = Some(url.clone());
+                self.storage.upsert_issue(&linked)?;
+                Ok(linked)
+            };
+            link().map_err(|e: CoreError| {
+                CoreError::Git(format!("GitHub issue {url} was created but not linked: {e}"))
+            })
+        }))
     }
 
     pub fn handle_line(&self, line: &str) -> Option<String> {
@@ -836,7 +876,7 @@ impl McpServer {
                     .into_iter()
                     .find(|sp| sp.active)
                     .map(|sp| sp.id);
-                let issue = Issue {
+                let mut issue = Issue {
                     id: id.clone(),
                     project_id: project_id.into(),
                     sprint_id: args
@@ -883,7 +923,25 @@ impl McpServer {
                     format!("{} created via {}", issue.id, c.name),
                     &c.name,
                 );
-                let val = json!(issue);
+                let mut github_error = None;
+                match self.publish_issue(&issue) {
+                    Some(Ok(linked)) => issue = linked,
+                    Some(Err(e)) => {
+                        let reason = redact_sensitive(&e.to_string());
+                        let _ = self.storage.record_activity(
+                            project_id,
+                            ActivityKind::Mcp,
+                            format!("{} GitHub issue failed: {reason}", issue.id),
+                            &c.name,
+                        );
+                        github_error = Some(reason);
+                    }
+                    None => {}
+                }
+                let mut val = json!(issue);
+                if let Some(reason) = github_error {
+                    val["github_error"] = json!(reason);
+                }
                 if let Some(key) = idem_key {
                     let _ = self.storage.save_idempotent_response(&idem_scope, key, &val);
                 }
@@ -1680,6 +1738,17 @@ impl McpServer {
                     if existing.iter().any(|i| i.github_issue_number == Some(gh.number)) {
                         continue;
                     }
+                    // Naxios is publishing this one: link it instead of importing a copy.
+                    if let Some(own) = existing
+                        .iter()
+                        .find(|i| i.github_issue_number.is_none() && i.github_title() == gh.title)
+                    {
+                        let mut linked = self.storage.get_issue(&own.id)?;
+                        linked.github_issue_number = Some(gh.number);
+                        linked.github_url = Some(gh.url);
+                        self.storage.upsert_issue(&linked)?;
+                        continue;
+                    }
                     let id = self.storage.next_issue_id(project_id, &project.key)?;
                     let status = if gh.state.eq_ignore_ascii_case("CLOSED") {
                         IssueStatus::Done
@@ -2015,7 +2084,7 @@ impl McpServer {
             json!({ "name": "create_project", "description": "Create a new project with an initial active sprint and optional local Git repo path", "inputSchema": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string" }, "key": { "type": "string" }, "repo_path": { "type": "string" }, "description": { "type": "string" } } } }),
             json!({ "name": "get_project_context", "description": "Get full project context including sprints, issues, and docs", "inputSchema": { "type": "object", "properties": { "project_id": { "type": "string" } } } }),
             json!({ "name": "list_issues", "description": "List issues for a project", "inputSchema": { "type": "object", "properties": { "project_id": { "type": "string" } } } }),
-            json!({ "name": "create_issue", "description": "Create a new issue in a project", "inputSchema": { "type": "object", "required": ["title"], "properties": { "sprint_id":{"type":"string"}, "criteria":{"type":"array","items":{"type":"string"}}, "project_id": { "type": "string" }, "title": { "type": "string" }, "description": { "type": "string" }, "priority": { "type": "string" }, "estimate_hours": { "type": "integer" }, "idempotency_key": { "type": "string" }, "approval_id": { "type": "string" } } } }),
+            json!({ "name": "create_issue", "description": "Create a new issue in a project. If the project is linked to a GitHub repository, the title and description are also published there as a GitHub issue; github_error in the result means that step failed and the issue exists only in Naxios, so do not create it again", "inputSchema": { "type": "object", "required": ["title"], "properties": { "sprint_id":{"type":"string"}, "criteria":{"type":"array","items":{"type":"string"}}, "project_id": { "type": "string" }, "title": { "type": "string" }, "description": { "type": "string" }, "priority": { "type": "string" }, "estimate_hours": { "type": "integer" }, "idempotency_key": { "type": "string" }, "approval_id": { "type": "string" } } } }),
             json!({ "name": "move_issue", "description": "Move an issue to a new Kanban status", "inputSchema": { "type": "object", "required": ["issue_id", "status"], "properties": { "project_id": { "type": "string" }, "issue_id": { "type": "string" }, "status": { "type": "string" }, "approval_id": { "type": "string" } } } }),
             json!({ "name": "generate_feature_plan", "description": "Generate an epic and estimated issues from a feature description", "inputSchema": { "type": "object", "required": ["prompt"], "properties": { "prompt": { "type": "string" } } } }),
             json!({ "name": "git_status", "description": "Inspect local Git repository status and changed files", "inputSchema": { "type": "object", "properties": { "repo_path": { "type": "string" } } } }),
@@ -2116,6 +2185,44 @@ mod tests {
             .unwrap()
             .iter()
             .any(|c| c["name"] == "Cargo Test"));
+    }
+
+    #[test]
+    fn create_issue_publishes_to_github_and_reports_failures() {
+        let repo = std::env::temp_dir().join(format!("nx-gh-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |args: &[&str]| {
+            assert!(std::process::Command::new("git").current_dir(&repo).args(args).status().unwrap().success());
+        };
+        git(&["init", "-q"]);
+        let server = |creator| {
+            let storage = Storage::open_in_memory().unwrap();
+            storage.attach_repository("proj-pf", repo.to_str().unwrap()).unwrap();
+            McpServer::new(storage, "claude-code").with_github_issues(creator)
+        };
+        let args = json!({"project_id":"proj-pf","title":"Publish me","description":"Body","idempotency_key":"gh-1"});
+        let create = |s: &McpServer| s.call_tool("claude-code", "create_issue", &args).unwrap();
+
+        // Without a GitHub remote, the issue stays local and nothing is reported.
+        let local = create(&server(|_, _, _| panic!("no GitHub remote")));
+        assert!(local["github_issue_number"].is_null() && local.get("github_error").is_none());
+
+        git(&["remote", "add", "origin", "git@github.com:example/example.git"]);
+        let ok = server(|_, title, body| {
+            assert_eq!((title, body), ("[PF-029] Publish me", "Body"));
+            Ok((7, "https://github.com/example/example/issues/7".into()))
+        });
+        let issue = create(&ok);
+        assert_eq!(issue["github_issue_number"], 7);
+        assert_eq!(ok.storage.get_issue("PF-029").unwrap().github_issue_number, Some(7));
+        assert_eq!(create(&ok), issue);
+
+        // A GitHub failure keeps the local issue and tells the client why.
+        let failing = server(|_, _, _| Err(CoreError::Git("not logged in".into())));
+        let issue = create(&failing);
+        assert!(issue["github_error"].as_str().unwrap().contains("not logged in"));
+        assert_eq!(failing.storage.get_issue("PF-029").unwrap().github_issue_number, None);
+        std::fs::remove_dir_all(&repo).unwrap();
     }
 
     #[test]
@@ -2434,6 +2541,9 @@ mod tests {
 
 pub fn serve_stdio() {
     use std::io::{self, BufRead, Write};
+    // Only the real database publishes to GitHub, never a test or custom one.
+    let default_storage = std::env::args().len() <= 1
+        && std::env::var("NAXIOS_DB_PATH").map_or(true, |p| p.trim().is_empty());
     let mut cli_args = std::env::args().skip(1);
     let storage = match cli_args.next().as_deref() {
         None => {
@@ -2464,7 +2574,10 @@ pub fn serve_stdio() {
         std::process::exit(1);
     });
     let client_id = std::env::var("NAXIOS_MCP_CLIENT").unwrap_or_else(|_| "claude-code".into());
-    let server = McpServer::new(storage, client_id);
+    let mut server = McpServer::new(storage, client_id);
+    if default_storage {
+        server = server.with_github_issues(GitService::create_github_issue);
+    }
 
     let stdin = io::stdin();
     let mut stdout = io::stdout();

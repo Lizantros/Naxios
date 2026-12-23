@@ -621,7 +621,9 @@ impl GitService {
         } else {
             body.trim()
         };
-        let output = Command::new("gh")
+        let mut cmd = Command::new("gh");
+        no_window(&mut cmd);
+        let output = cmd
             .current_dir(repo_path)
             .args(["issue", "create", "--title", title.trim(), "--body", effective_body])
             .output()
