@@ -399,6 +399,25 @@ fn retry_safe_issue_edits_and_scope() {
         .unwrap();
         assert_eq!(r["criteria"].as_array().unwrap().len(), 1);
     }
+    let before = server.storage.get_issue(id.as_str().unwrap()).unwrap().criteria.remove(0);
+    call(
+        "set_criterion",
+        json!({"issue_id":id,"project_id":"proj-pf","criterion_id":before.id,"completed":true}),
+    )
+    .unwrap();
+    let edit = |criterion: &str, text: &str| {
+        call(
+            "edit_criterion",
+            json!({"issue_id":id,"project_id":"proj-pf","criterion_id":criterion,"text":text}),
+        )
+    };
+    let r = edit(&before.id, " reworded ").unwrap();
+    assert_eq!(
+        r["criteria"],
+        json!([{"id":before.id,"text":"reworded","completed":true}])
+    );
+    assert!(edit("missing", "text").is_err());
+    assert!(edit(&before.id, " ").is_err());
     assert!(call("list_comments", json!({"issue_id":id,"project_id":"wrong"})).is_err());
     assert!(call(
         "assign_issue_sprint",
