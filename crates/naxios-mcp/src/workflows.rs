@@ -35,6 +35,12 @@ fn definitions() -> Vec<(&'static str, Capability, Value)> {
         json!({"issue_id":{"type":"string"},"text":{"type":"string"}}),
     );
     define(
+        "edit_criterion",
+        CreateAndUpdateIssues,
+        "Reword one local acceptance criterion, keeping its ID, position and completion state",
+        json!({"issue_id":{"type":"string"},"criterion_id":{"type":"string"},"text":{"type":"string"}}),
+    );
+    define(
         "git_apply_preview",
         MergeBranches,
         "Apply an exact simulate review to the current clean branch. For conflicts supply review containing preview (simulate result), choices and plan (conflict_plan result)",
@@ -282,6 +288,16 @@ impl McpServer {
                                 completed: false,
                             })
                         }
+                    }
+                    "edit_criterion" => {
+                        let id = required("criterion_id")?;
+                        let text = required("text")?;
+                        issue
+                            .criteria
+                            .iter_mut()
+                            .find(|item| item.id == id)
+                            .ok_or_else(|| CoreError::NotFound(id.into()))?
+                            .text = text.into();
                     }
                     _ => return Err(bad()),
                 }
