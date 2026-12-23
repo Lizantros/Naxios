@@ -36,14 +36,20 @@ pub struct JsonRpcError {
     pub message: String,
 }
 
-/// Creates a GitHub issue from a repository path, title and body.
-type GitHubIssueCreator = fn(&Path, &str, &str) -> CoreResult<(u64, String)>;
+/// The GitHub calls the server may make for issues, replaceable in tests.
+#[derive(Clone, Copy)]
+pub struct GitHubIssues {
+    /// Repository, title and body to issue number and URL.
+    pub create: fn(&Path, &str, &str) -> CoreResult<(u64, String)>,
+    pub close: fn(&Path, u64) -> CoreResult<()>,
+    pub reopen: fn(&Path, u64) -> CoreResult<()>,
+}
 
 pub struct McpServer {
     storage: Storage,
     default_client_id: String,
     // Off unless enabled, so tests and throwaway databases never write to GitHub.
-    github_issue_creator: Option<GitHubIssueCreator>,
+    github: Option<GitHubIssues>,
 }
 
 impl McpServer {
@@ -51,30 +57,65 @@ impl McpServer {
         Self {
             storage,
             default_client_id: default_client_id.into(),
-            github_issue_creator: None,
+            github: None,
         }
     }
 
-    /// Publishes issues made with `create_issue` to the project's GitHub repository.
-    pub fn with_github_issues(mut self, creator: GitHubIssueCreator) -> Self {
-        self.github_issue_creator = Some(creator);
+    /// Keeps the project's GitHub issues in step with created and moved issues.
+    pub fn with_github_issues(mut self, github: GitHubIssues) -> Self {
+        self.github = Some(github);
         self
+    }
+
+    /// The project's repository folder, if it has a GitHub remote.
+    fn github_repo(&self, project_id: &str) -> CoreResult<Option<std::path::PathBuf>> {
+        Ok(self
+            .storage
+            .list_projects(None)?
+            .into_iter()
+            .find(|p| p.id == project_id)
+            .and_then(|p| p.repo_path)
+            .map(|r| std::path::PathBuf::from(r.trim()))
+            .filter(|r| !r.as_os_str().is_empty() && GitService::has_github_remote(r)))
+    }
+
+    /// Closes or reopens the linked GitHub issue when an issue enters or leaves Done.
+    fn sync_done_state(&self, issue: &Issue, was_done: bool) -> CoreResult<()> {
+        let done = issue.status == IssueStatus::Done;
+        let (Some(github), Some(number)) = (self.github, issue.github_issue_number) else {
+            return Ok(());
+        };
+        if done == was_done {
+            return Ok(());
+        }
+        match self.github_repo(&issue.project_id)? {
+            Some(repo) if done => (github.close)(&repo, number),
+            Some(repo) => (github.reopen)(&repo, number),
+            None => Ok(()),
+        }
+    }
+
+    /// Records a failed GitHub step in the project activity and returns the safe reason.
+    fn github_failure(&self, issue: &Issue, error: &CoreError, client: &str) -> String {
+        let reason = redact_sensitive(&error.to_string());
+        let _ = self.storage.record_activity(
+            &issue.project_id,
+            ActivityKind::Mcp,
+            format!("{} GitHub issue failed: {reason}", issue.id),
+            client,
+        );
+        reason
     }
 
     /// Creates the GitHub issue for a saved issue and links both.
     /// Returns `None` when the project has no GitHub repository.
     fn publish_issue(&self, issue: &Issue) -> Option<CoreResult<Issue>> {
-        let create = self.github_issue_creator?;
-        let projects = match self.storage.list_projects(None) {
-            Ok(projects) => projects,
+        let github = self.github?;
+        let repo = match self.github_repo(&issue.project_id) {
+            Ok(repo) => repo?,
             Err(e) => return Some(Err(e)),
         };
-        let repo = projects.into_iter().find(|p| p.id == issue.project_id)?.repo_path?;
-        let repo = Path::new(repo.trim());
-        if repo.as_os_str().is_empty() || !GitService::has_github_remote(repo) {
-            return None;
-        }
-        Some(create(repo, &issue.github_title(), &issue.description).and_then(|(number, url)| {
+        Some((github.create)(&repo, &issue.github_title(), &issue.description).and_then(|(number, url)| {
             // Re-read: the desktop app may have edited the issue during the network call.
             let link = || {
                 let mut linked = self.storage.get_issue(&issue.id)?;
@@ -925,17 +966,13 @@ impl McpServer {
                 );
                 let mut github_error = None;
                 match self.publish_issue(&issue) {
-                    Some(Ok(linked)) => issue = linked,
-                    Some(Err(e)) => {
-                        let reason = redact_sensitive(&e.to_string());
-                        let _ = self.storage.record_activity(
-                            project_id,
-                            ActivityKind::Mcp,
-                            format!("{} GitHub issue failed: {reason}", issue.id),
-                            &c.name,
-                        );
-                        github_error = Some(reason);
+                    Some(Ok(linked)) => {
+                        issue = linked;
+                        if let Err(e) = self.sync_done_state(&issue, false) {
+                            github_error = Some(self.github_failure(&issue, &e, &c.name));
+                        }
                     }
+                    Some(Err(e)) => github_error = Some(self.github_failure(&issue, &e, &c.name)),
                     None => {}
                 }
                 let mut val = json!(issue);
@@ -984,11 +1021,9 @@ impl McpServer {
                     args,
                     None,
                 )?;
-                if let Some(pid) = expected_project {
-                    let existing = self.storage.get_issue(issue_id)?;
-                    if existing.project_id != pid {
-                        return Err(CoreError::InvalidInput("Wrong project".into()));
-                    }
+                let existing = self.storage.get_issue(issue_id)?;
+                if expected_project.is_some_and(|pid| existing.project_id != pid) {
+                    return Err(CoreError::InvalidInput("Wrong project".into()));
                 }
                 let updated = self
                     .storage
@@ -996,7 +1031,11 @@ impl McpServer {
                 let _ = self
                     .storage
                     .record_audit(name, issue_id, &c.name, AuditResult::Success);
-                Ok(json!(updated))
+                let mut val = json!(updated);
+                if let Err(e) = self.sync_done_state(&updated, existing.status == IssueStatus::Done) {
+                    val["github_error"] = json!(self.github_failure(&updated, &e, &c.name));
+                }
+                Ok(val)
             }
             "generate_feature_plan" => {
                 let prompt = args
@@ -2084,8 +2123,8 @@ impl McpServer {
             json!({ "name": "create_project", "description": "Create a new project with an initial active sprint and optional local Git repo path", "inputSchema": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string" }, "key": { "type": "string" }, "repo_path": { "type": "string" }, "description": { "type": "string" } } } }),
             json!({ "name": "get_project_context", "description": "Get full project context including sprints, issues, and docs", "inputSchema": { "type": "object", "properties": { "project_id": { "type": "string" } } } }),
             json!({ "name": "list_issues", "description": "List issues for a project", "inputSchema": { "type": "object", "properties": { "project_id": { "type": "string" } } } }),
-            json!({ "name": "create_issue", "description": "Create a new issue in a project. If the project is linked to a GitHub repository, the title and description are also published there as a GitHub issue; github_error in the result means that step failed and the issue exists only in Naxios, so do not create it again", "inputSchema": { "type": "object", "required": ["title"], "properties": { "sprint_id":{"type":"string"}, "criteria":{"type":"array","items":{"type":"string"}}, "project_id": { "type": "string" }, "title": { "type": "string" }, "description": { "type": "string" }, "priority": { "type": "string" }, "estimate_hours": { "type": "integer" }, "idempotency_key": { "type": "string" }, "approval_id": { "type": "string" } } } }),
-            json!({ "name": "move_issue", "description": "Move an issue to a new Kanban status", "inputSchema": { "type": "object", "required": ["issue_id", "status"], "properties": { "project_id": { "type": "string" }, "issue_id": { "type": "string" }, "status": { "type": "string" }, "approval_id": { "type": "string" } } } }),
+            json!({ "name": "create_issue", "description": "Create a new issue in a project. If the project is linked to a GitHub repository, the title and description are also published there as a GitHub issue; github_error in the result means that step failed but the issue is saved in Naxios, so do not create it again", "inputSchema": { "type": "object", "required": ["title"], "properties": { "sprint_id":{"type":"string"}, "criteria":{"type":"array","items":{"type":"string"}}, "project_id": { "type": "string" }, "title": { "type": "string" }, "description": { "type": "string" }, "priority": { "type": "string" }, "estimate_hours": { "type": "integer" }, "idempotency_key": { "type": "string" }, "approval_id": { "type": "string" } } } }),
+            json!({ "name": "move_issue", "description": "Move an issue to a new Kanban status. Its linked GitHub issue is closed when it enters Done and reopened when it leaves; github_error in the result means the move was saved in Naxios but GitHub was not updated", "inputSchema": { "type": "object", "required": ["issue_id", "status"], "properties": { "project_id": { "type": "string" }, "issue_id": { "type": "string" }, "status": { "type": "string" }, "approval_id": { "type": "string" } } } }),
             json!({ "name": "generate_feature_plan", "description": "Generate an epic and estimated issues from a feature description", "inputSchema": { "type": "object", "required": ["prompt"], "properties": { "prompt": { "type": "string" } } } }),
             json!({ "name": "git_status", "description": "Inspect local Git repository status and changed files", "inputSchema": { "type": "object", "properties": { "repo_path": { "type": "string" } } } }),
             json!({ "name": "git_commit", "description": "Create a Git commit in the repository", "inputSchema": { "type": "object", "required": ["message"], "properties": { "project_id": { "type": "string" }, "repo_path": { "type": "string" }, "message": { "type": "string" }, "approval_id": { "type": "string" } } } }),
@@ -2195,10 +2234,14 @@ mod tests {
             assert!(std::process::Command::new("git").current_dir(&repo).args(args).status().unwrap().success());
         };
         git(&["init", "-q"]);
-        let server = |creator| {
+        let server = |create| {
             let storage = Storage::open_in_memory().unwrap();
             storage.attach_repository("proj-pf", repo.to_str().unwrap()).unwrap();
-            McpServer::new(storage, "claude-code").with_github_issues(creator)
+            McpServer::new(storage, "claude-code").with_github_issues(GitHubIssues {
+                create,
+                close: |_, n| Err(CoreError::Git(format!("closed {n}"))),
+                reopen: |_, n| Err(CoreError::Git(format!("reopened {n}"))),
+            })
         };
         let args = json!({"project_id":"proj-pf","title":"Publish me","description":"Body","idempotency_key":"gh-1"});
         let create = |s: &McpServer| s.call_tool("claude-code", "create_issue", &args).unwrap();
@@ -2209,13 +2252,29 @@ mod tests {
 
         git(&["remote", "add", "origin", "git@github.com:example/example.git"]);
         let ok = server(|_, title, body| {
-            assert_eq!((title, body), ("[PF-029] Publish me", "Body"));
+            assert!(title == "[PF-029] Publish me" && body == "Body" || title == "[PF-030] Already done");
             Ok((7, "https://github.com/example/example/issues/7".into()))
         });
         let issue = create(&ok);
         assert_eq!(issue["github_issue_number"], 7);
         assert_eq!(ok.storage.get_issue("PF-029").unwrap().github_issue_number, Some(7));
         assert_eq!(create(&ok), issue);
+
+        // Only entering or leaving Done reaches GitHub. The stubs fail to show which call ran.
+        let moved = |status: &str| {
+            let args = json!({"project_id":"proj-pf","issue_id":"PF-029","status":status});
+            let val = ok.call_tool("claude-code", "move_issue", &args).unwrap();
+            assert_eq!(json!(ok.storage.get_issue("PF-029").unwrap().status), val["status"]);
+            val["github_error"].as_str().unwrap_or("").to_string()
+        };
+        assert_eq!(moved("in_review"), "");
+        assert!(moved("done").contains("closed 7"));
+        assert_eq!(moved("done"), "");
+        assert!(moved("todo").contains("reopened 7"));
+        let args = json!({"project_id":"proj-pf","title":"Already done","status":"done"});
+        let done = ok.call_tool("claude-code", "create_issue", &args).unwrap();
+        assert_eq!(done["github_issue_number"], 7);
+        assert!(done["github_error"].as_str().unwrap().contains("closed 7"));
 
         // A GitHub failure keeps the local issue and tells the client why.
         let failing = server(|_, _, _| Err(CoreError::Git("not logged in".into())));
@@ -2576,7 +2635,11 @@ pub fn serve_stdio() {
     let client_id = std::env::var("NAXIOS_MCP_CLIENT").unwrap_or_else(|_| "claude-code".into());
     let mut server = McpServer::new(storage, client_id);
     if default_storage {
-        server = server.with_github_issues(GitService::create_github_issue);
+        server = server.with_github_issues(GitHubIssues {
+            create: GitService::create_github_issue,
+            close: GitService::close_github_issue,
+            reopen: GitService::reopen_github_issue,
+        });
     }
 
     let stdin = io::stdin();

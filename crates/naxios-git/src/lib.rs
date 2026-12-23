@@ -695,7 +695,9 @@ impl GitService {
 
     pub fn reopen_github_issue(repo_path: &Path, number: u64) -> CoreResult<()> {
         let num_s = number.to_string();
-        let output = Command::new("gh")
+        let mut cmd = Command::new("gh");
+        no_window(&mut cmd);
+        let output = cmd
             .current_dir(repo_path)
             .args(["issue", "reopen", &num_s])
             .output()
