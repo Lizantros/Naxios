@@ -104,7 +104,11 @@ pub fn compute_schedule(tasks: &[ScheduleTask]) -> CoreResult<ScheduleReport> {
             }
         }
         let (es, ef, uncertain) = match (dep_uncertain, task.duration_days) {
-            (false, Some(dur)) => (Some(max_dep_finish), Some(max_dep_finish + dur), false),
+            (false, Some(dur)) => (
+                Some(max_dep_finish),
+                Some(max_dep_finish.saturating_add(dur)),
+                false,
+            ),
             _ => {
                 uncertain_ids.insert(id.to_string());
                 (None, None, true)
@@ -144,11 +148,15 @@ pub struct SprintCapacityReport {
 }
 
 impl SprintCapacityReport {
-    /// Compute sprint capacity vs committed hours, keeping `estimate_hours == 0` distinct as unknown.
+    /// Compute sprint capacity vs committed open hours, keeping `estimate_hours == 0` distinct as unknown
+    /// and excluding already-completed (`Done`) issues from remaining commitment.
     pub fn compute(capacity_hours: u32, issues: &[Issue]) -> Self {
         let mut committed = 0u32;
         let mut unknown = Vec::new();
         for issue in issues {
+            if issue.status == crate::IssueStatus::Done {
+                continue;
+            }
             if issue.estimate_hours == 0 {
                 unknown.push(issue.id.clone());
             } else {

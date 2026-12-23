@@ -355,8 +355,17 @@ async fn planning_updates(
         let issues = db.list_issues(&project_id).map_err(|e| e.to_string())?;
         let sprints = db.list_sprints(&project_id).map_err(|e| e.to_string())?;
         let activity = db.list_activity(&project_id, 20).map_err(|e| e.to_string())?;
+        let approvals = db.list_approvals().map_err(|e| e.to_string())?;
+        let audit_log = db.list_audit_log(30).map_err(|e| e.to_string())?;
+        let mcp_clients = db.list_mcp_clients().map_err(|e| e.to_string())?;
         Ok(Some(serde_json::json!({
-            "revision": current, "issues": issues, "sprints": sprints, "activity": activity
+            "revision": current,
+            "issues": issues,
+            "sprints": sprints,
+            "activity": activity,
+            "approvals": approvals,
+            "audit_log": audit_log,
+            "mcp_clients": mcp_clients
         })))
     }).await.map_err(|e| e.to_string())?
 }
@@ -390,12 +399,17 @@ async fn select_project(
 async fn refresh_pull_requests(state: State<'_, AppState>) -> Result<AppSnapshot, String> {
     let shared = state.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let repo = shared.lock().unwrap().active_repo_path();
+        let (target_pid, repo) = {
+            let s = shared.lock().unwrap();
+            (s.active_project_id.clone(), s.active_repo_path())
+        };
         let prs = repo
             .map(|p| GitService::list_pull_requests(&p))
             .unwrap_or_default();
         let mut s = shared.lock().unwrap();
-        s.cached_prs = prs;
+        if s.active_project_id == target_pid {
+            s.cached_prs = prs;
+        }
         s.snapshot()
     })
     .await
@@ -552,10 +566,10 @@ async fn create_issue(
                 );
             }
         }
-        shared.lock().unwrap().snapshot()
+        Ok(shared.lock().unwrap().snapshot())
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -625,10 +639,10 @@ async fn update_issue(
             let _ = GitService::update_github_issue(&repo, gh_num, &gh_title, &gh_body);
         }
 
-        shared.lock().unwrap().snapshot()
+        Ok(shared.lock().unwrap().snapshot())
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -873,6 +887,15 @@ async fn ship_issue_pr(
         let current_branch = GitService::status(&repo)
             .map(|st| st.branch)
             .unwrap_or_else(|_| issue.branch.clone().unwrap_or_else(|| "main".into()));
+        // C7: Never ship & close an issue using a different checked-out branch.
+        if let Some(expected_branch) = issue.branch.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if current_branch != expected_branch {
+                return Err(format!(
+                    "Branch mismatch: checked out on '{current_branch}', but {} belongs to '{expected_branch}'. Switch branches first.",
+                    issue.id
+                ));
+            }
+        }
         let pr_title = format!("feat: {} ({})", issue.title, issue.id);
         let pr_body = if let Some(gh_num) = issue.github_issue_number {
             format!("Closes #{gh_num}\n\nShipped directly from Naxios ({}).", issue.id)
@@ -1054,6 +1077,15 @@ async fn delete_sprint(
     let shared = state.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut s = shared.lock().unwrap();
+        if !s
+            .storage
+            .list_sprints(&s.active_project_id)
+            .unwrap_or_default()
+            .iter()
+            .any(|sp| sp.id == sprint_id)
+        {
+            return Err("Sprint does not belong to the active project.".into());
+        }
         s.storage
             .delete_sprint(&sprint_id)
             .map_err(|e| e.to_string())?;
@@ -1069,27 +1101,28 @@ async fn sync_github_issues(
 ) -> Result<(AppSnapshot, String), String> {
     let shared = state.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let repo = {
+        let (target_pid, repo) = {
             let s = shared.lock().unwrap();
-            s.active_repo_path().ok_or_else(|| {
+            let repo = s.active_repo_path().ok_or_else(|| {
                 "Attach a local GitHub repository to this project first (Git tab).".to_string()
-            })?
+            })?;
+            (s.active_project_id.clone(), repo)
         };
         let gh_issues = GitService::list_github_issues(&repo).map_err(|e| e.to_string())?;
         let mut s = shared.lock().unwrap();
         let existing = s
             .storage
-            .list_issues(&s.active_project_id)
+            .list_issues(&target_pid)
             .unwrap_or_default();
         let projects = s.storage.list_projects(None).unwrap_or_default();
         let prefix = projects
             .iter()
-            .find(|p| p.id == s.active_project_id)
+            .find(|p| p.id == target_pid)
             .map(|p| p.key.clone())
             .unwrap_or_else(|| "NX".into());
         let active_sprint_id = s
             .storage
-            .list_sprints(&s.active_project_id)
+            .list_sprints(&target_pid)
             .unwrap_or_default()
             .into_iter()
             .find(|sp| sp.active)
@@ -1105,7 +1138,7 @@ async fn sync_github_issues(
             }
             let id = s
                 .storage
-                .next_issue_id(&s.active_project_id, &prefix)
+                .next_issue_id(&target_pid, &prefix)
                 .unwrap_or_else(|_| format!("{prefix}-{}", gh.number));
             let status = if gh.state.eq_ignore_ascii_case("CLOSED") {
                 IssueStatus::Done
@@ -1114,7 +1147,7 @@ async fn sync_github_issues(
             };
             let issue = Issue {
                 id,
-                project_id: s.active_project_id.clone(),
+                project_id: target_pid.clone(),
                 sprint_id: active_sprint_id.clone(),
                 title: gh.title,
                 description: String::new(),
@@ -1498,9 +1531,14 @@ async fn resolve_conflict(
         let res = match mode.as_str() {
             "ours" => ConflictResolution::Ours,
             "theirs" => ConflictResolution::Theirs,
-            _ => ConflictResolution::Both,
+            "both" => ConflictResolution::Both,
+            _ => return Err(format!("Invalid conflict resolution mode: {mode}")),
         };
-        GitService::resolve_conflict(&repo, &path, res).map_err(|e| e.to_string())?;
+        let rp_str = repo.to_string_lossy().into_owned();
+        naxios_storage::with_repo_lock(&rp_str, || {
+            GitService::resolve_conflict(&repo, &path, res)
+        })
+        .map_err(|e| e.to_string())?;
         let snap = shared.lock().unwrap().snapshot();
         Ok((snap, format!("Resolved {path}")))
     })
@@ -1550,7 +1588,14 @@ fn toggle_check(state: State<'_, AppState>, id: String, field: String) -> AppSna
 #[tauri::command]
 fn delete_check(state: State<'_, AppState>, id: String) -> AppSnapshot {
     let mut s = state.0.lock().unwrap();
-    let _ = s.storage.delete_check(&id);
+    if s.storage
+        .list_checks(&s.active_project_id)
+        .unwrap_or_default()
+        .iter()
+        .any(|c| c.id == id)
+    {
+        let _ = s.storage.delete_check(&id);
+    }
     s.snapshot()
 }
 
@@ -1563,9 +1608,9 @@ async fn run_check(
     tauri::async_runtime::spawn_blocking(move || {
         let (repo, checks) = {
             let s = shared.lock().unwrap();
-            let repo = s.active_repo_path().unwrap_or_else(|| {
-                std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
-            });
+            let repo = s
+                .active_repo_path()
+                .ok_or_else(|| "No Git repository linked to this project.".to_string())?;
             let checks = s
                 .storage
                 .list_checks(&s.active_project_id)
@@ -1590,10 +1635,10 @@ async fn run_check(
                 let _ = shared.lock().unwrap().storage.upsert_check(&chk);
             }
         }
-        shared.lock().unwrap().snapshot()
+        Ok(shared.lock().unwrap().snapshot())
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

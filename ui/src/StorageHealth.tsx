@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api } from './api'
+import type { AppSnapshot } from './types'
 
 type DiagnosticData = {
   schema_version: number
@@ -12,7 +13,13 @@ type DiagnosticData = {
   shared_repo_groups: { normalized_repo_path: string; project_ids: string[] }[]
 }
 
-export function StorageHealthPanel() {
+export function StorageHealthPanel({
+  snap,
+  refresh,
+}: {
+  snap: AppSnapshot
+  refresh: (s: AppSnapshot) => void
+}) {
   const [diag, setDiag] = useState<DiagnosticData | null>(null)
   const [capacityHours, setCapacityHours] = useState(30)
   const [capacity, setCapacity] = useState<{
@@ -24,30 +31,40 @@ export function StorageHealthPanel() {
   } | null>(null)
   const [redactedJson, setRedactedJson] = useState('')
   const [status, setStatus] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const activeSprint = snap.sprints.find((s) => s.active) ?? null
 
   async function runDiagnose() {
+    setBusy(true)
     try {
       const res = (await api.storageDiagnose()) as unknown as DiagnosticData
       setDiag(res)
       setStatus(res.integrity_ok ? 'SQLite integrity OK' : `Integrity issue: ${res.integrity_message}`)
     } catch (e) {
       setStatus(String(e))
+    } finally {
+      setBusy(false)
     }
   }
 
   async function runReconcile() {
+    setBusy(true)
     try {
-      const [, reconciled] = await api.reconcileSprints()
+      const [nextSnap, reconciled] = await api.reconcileSprints()
+      refresh(nextSnap)
       setStatus(`Reconciled ${reconciled.length} project(s)`)
       await runDiagnose()
     } catch (e) {
       setStatus(String(e))
+      setBusy(false)
     }
   }
 
   async function runCapacity() {
+    setBusy(true)
     try {
-      const res = await api.sprintCapacity(capacityHours, null)
+      const res = await api.sprintCapacity(capacityHours, activeSprint?.id ?? null)
       setCapacity(res)
       setStatus(
         res.excess_hours > 0
@@ -56,30 +73,35 @@ export function StorageHealthPanel() {
       )
     } catch (e) {
       setStatus(String(e))
+    } finally {
+      setBusy(false)
     }
   }
 
   async function runExport() {
+    setBusy(true)
     try {
       const res = await api.storageExportRedacted()
       setRedactedJson(JSON.stringify(res, null, 2))
       setStatus('Redacted diagnostic export generated')
     } catch (e) {
       setStatus(String(e))
+    } finally {
+      setBusy(false)
     }
   }
 
   return (
-    <section className="nx-panel" aria-label="Storage reliability and sprint capacity">
+    <section className="nx-workspace" aria-label="Storage reliability and sprint capacity">
       <h3>Storage &amp; Sprint Reliability</h3>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
-        <button type="button" onClick={runDiagnose}>
+      <div className="nx-tools">
+        <button type="button" disabled={busy} onClick={runDiagnose}>
           Diagnose SQLite
         </button>
-        <button type="button" onClick={runReconcile}>
+        <button type="button" disabled={busy} onClick={runReconcile}>
           Reconcile Active Sprints
         </button>
-        <button type="button" onClick={runExport}>
+        <button type="button" disabled={busy} onClick={runExport}>
           Export Redacted Diagnostics
         </button>
       </div>
@@ -100,10 +122,11 @@ export function StorageHealthPanel() {
           )}
         </div>
       )}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
+      <div className="nx-tools">
         <label>
-          Sprint capacity (h){' '}
+          {activeSprint ? `Active sprint (${activeSprint.name}) capacity (h) ` : 'Project capacity (h) '}
           <input
+            className="nx-days"
             type="number"
             min={0}
             max={1000}
@@ -111,20 +134,20 @@ export function StorageHealthPanel() {
             onChange={(e) => setCapacityHours(Number(e.target.value) || 0)}
           />
         </label>
-        <button type="button" onClick={runCapacity}>
+        <button type="button" disabled={busy} onClick={runCapacity}>
           Check Capacity
         </button>
       </div>
       {capacity && (
         <p>
-          Committed: {capacity.committed_hours}h / {capacity.capacity_hours}h
+          Committed open work: {capacity.committed_hours}h / {capacity.capacity_hours}h
           {capacity.excess_hours > 0 ? ` · Excess: +${capacity.excess_hours}h` : ''}
           {capacity.unknown_estimate_issue_ids.length > 0
             ? ` · Unknown estimates: ${capacity.unknown_estimate_issue_ids.length}`
             : ''}
         </p>
       )}
-      {redactedJson && <pre style={{ maxHeight: 160, overflow: 'auto' }}>{redactedJson}</pre>}
+      {redactedJson && <pre className="nx-patch">{redactedJson}</pre>}
       {status && <p role="status">{status}</p>}
     </section>
   )
