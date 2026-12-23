@@ -353,6 +353,46 @@ pub fn sha256_hex(data: &[u8]) -> String {
     hex
 }
 
+/// Replace the value of sensitive JSON keys, whatever the spacing around the colon.
+fn redact_json_values(input: &str) -> String {
+    const KEYS: [&str; 4] = ["\"token\"", "\"secret\"", "\"password\"", "\"api_key\""];
+    // ASCII lowercasing keeps byte offsets aligned with `input`.
+    let lower = input.to_ascii_lowercase();
+    let mut out = String::with_capacity(input.len());
+    let mut pos = 0;
+    while let Some(key_end) = KEYS
+        .iter()
+        .filter_map(|k| lower[pos..].find(k).map(|i| pos + i + k.len()))
+        .min()
+    {
+        out.push_str(&input[pos..key_end]);
+        pos = key_end;
+        let Some(value) = input[pos..].trim_start().strip_prefix(':') else {
+            continue;
+        };
+        let value = value.trim_start();
+        let len = if let Some(quoted) = value.strip_prefix('"') {
+            let mut escaped = false;
+            quoted
+                .char_indices()
+                .find(|&(_, c)| {
+                    let closes = c == '"' && !escaped;
+                    escaped = c == '\\' && !escaped;
+                    closes
+                })
+                .map_or(value.len(), |(i, _)| i + 2)
+        } else {
+            value
+                .find(|c: char| c == ',' || c == '}' || c == ']' || c.is_whitespace())
+                .unwrap_or(value.len())
+        };
+        out.push_str(":\"[REDACTED]\"");
+        pos = input.len() - value.len() + len;
+    }
+    out.push_str(&input[pos..]);
+    out
+}
+
 /// Redact credentials, tokens, PEM blocks, and secret key-value pairs before persisting to audit logs or exports.
 pub fn redact_sensitive(input: &str) -> String {
     let lower = input.to_ascii_lowercase();
@@ -363,7 +403,8 @@ pub fn redact_sensitive(input: &str) -> String {
     {
         return "[REDACTED PRIVATE KEY]".into();
     }
-    const SENSITIVE_MARKERS: [&str; 12] = [
+    let input = redact_json_values(input);
+    const SENSITIVE_MARKERS: [&str; 11] = [
         "ghp_",
         "github_pat_",
         "sk-",
@@ -375,12 +416,8 @@ pub fn redact_sensitive(input: &str) -> String {
         "secret=",
         "token=",
         "api_key=",
-        "\"token\"",
     ];
-    let has_json_secret = ["\"token\"", "\"secret\"", "\"password\"", "\"api_key\""]
-        .iter()
-        .any(|k| lower.contains(k));
-    if has_json_secret || SENSITIVE_MARKERS.iter().any(|m| lower.contains(m)) {
+    if SENSITIVE_MARKERS.iter().any(|m| lower.contains(m)) {
         let mut out = String::with_capacity(input.len());
         let mut redact_next = false;
         for (i, token) in input.split_whitespace().enumerate() {
@@ -397,12 +434,7 @@ pub fn redact_sensitive(input: &str) -> String {
                 redact_next = false;
                 continue;
             }
-            let triggers_next = tlow == "bearer"
-                || tlow == "authorization:"
-                || tlow.starts_with("\"token\":")
-                || tlow.starts_with("\"secret\":")
-                || tlow.starts_with("\"password\":")
-                || tlow.starts_with("\"api_key\":");
+            let triggers_next = tlow.ends_with("bearer") || tlow.ends_with("authorization:");
             if triggers_next {
                 out.push_str(token);
                 redact_next = true;
@@ -432,6 +464,29 @@ pub fn redact_sensitive(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redacts_json_and_header_secrets_in_every_spacing() {
+        for input in [
+            r#"{"token":"hunter2"}"#,
+            r#"{"a":1, "token":"hunter2"}"#,
+            r#"{"secret": "hunter2", "b": 2}"#,
+            r#"{"password" : "x hunter2"}"#,
+            r#"{"api_key":"a\"hunter2"}"#,
+            r#"{"token":hunter2}"#,
+            r#"{"token":"hunter2"#,
+            r#"curl -H "Authorization: Basic hunter2""#,
+            "Authorization:Bearer hunter2",
+        ] {
+            let out = redact_sensitive(input);
+            assert!(!out.contains("hunter2"), "{input} -> {out}");
+        }
+        assert_eq!(
+            redact_sensitive(r#"{"token":"é", "b": 2}"#),
+            r#"{"token":"[REDACTED]", "b": 2}"#
+        );
+        assert_eq!(redact_sensitive("plain \"token\" word"), "plain \"token\" word");
+    }
 
     #[test]
     fn permission_check_enforces_levels() {
