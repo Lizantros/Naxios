@@ -215,6 +215,8 @@ export default function App() {
   const [lastClickedLineIdx, setLastClickedLineIdx] = useState<number | null>(null)
   const [dragOverTaskId, setDragOverTaskId] = useState<string | null>(null)
   const [deleteConfirmIssue, setDeleteConfirmIssue] = useState<Issue | null>(null)
+  const [publishOffer, setPublishOffer] = useState<{ projectId: string; ids: string[]; done: number } | null>(null)
+  const [publishing, setPublishing] = useState(false)
   const [shippingPr, setShippingPr] = useState(false)
   const [newBranch, setNewBranch] = useState('')
   const [chkName, setChkName] = useState('')
@@ -1396,17 +1398,26 @@ export default function App() {
                     size="sm"
                     material="tinted"
                     className={btnSky}
+                    disabled={publishing}
                     onClick={() =>
                       void api
                         .syncGitHubIssues()
                         .then(([s, msg]) => {
                           setSnap(s)
                           notify(msg)
+                          const local = s.issues.filter((i) => i.github_issue_number === null)
+                          if (local.length > 0) {
+                            setPublishOffer({
+                              projectId: s.active_project_id,
+                              ids: local.map((i) => i.id).sort(),
+                              done: local.filter((i) => i.status === 'Done').length,
+                            })
+                          }
                         })
                         .catch((e) => notify(String(e)))
                     }
                   >
-                    <RefreshCw className="mr-1.5 size-3.5" /> Sync GitHub
+                    <RefreshCw className="mr-1.5 size-3.5" /> {publishing ? 'Sending…' : 'Sync GitHub'}
                   </GlassButton>
                   <GlassButton
                     size="sm"
@@ -3183,12 +3194,14 @@ export default function App() {
               onClick={() =>
                 void api
                   .createIssue(niTitle, niDesc, newIssueStatus, niPrio, niHours)
-                  .then((s) => {
+                  .then(([s, githubError]) => {
                     setSnap(s)
                     setNiTitle('')
                     setNiDesc('')
                     setNewIssueOpen(false)
+                    if (githubError) notify(`Saved in Naxios, but the GitHub issue was not created: ${githubError}`)
                   })
+                  .catch((e) => notify(String(e)))
               }
             >
               Create
@@ -3289,6 +3302,55 @@ export default function App() {
               }}
             >
               <Trash2 className="mr-1.5 size-3.5" /> Delete
+            </GlassButton>
+          </GlassDialogFooter>
+        </GlassDialogContent>
+      </GlassDialog>
+
+      {/* ===== SEND LOCAL ISSUES TO GITHUB ===== */}
+      <GlassDialog
+        open={publishOffer !== null}
+        onOpenChange={(open) => {
+          if (!open) setPublishOffer(null)
+        }}
+      >
+        <GlassDialogContent className="max-w-md">
+          <GlassDialogTitle>Send {publishOffer?.ids.length} issue(s) to GitHub?</GlassDialogTitle>
+          <GlassDialogDescription>
+            {`These issues exist only in Naxios. Their titles and descriptions will be visible to everyone who can see the GitHub repository, or to anyone if it is public.${
+              publishOffer?.done ? ` The ${publishOffer.done} already done will be closed on GitHub.` : ''
+            }`}
+          </GlassDialogDescription>
+          <GlassDialogFooter>
+            <GlassButton
+              size="sm"
+              material={btnSurfaceMat}
+              className={btnSurface}
+              onClick={() => setPublishOffer(null)}
+            >
+              Not now
+            </GlassButton>
+            <GlassButton
+              size="sm"
+              material="tinted"
+              className={btnPrimary}
+              onClick={() => {
+                if (!publishOffer) return
+                const { projectId, ids } = publishOffer
+                setPublishOffer(null)
+                setPublishing(true)
+                notify(`Sending ${ids.length} issue(s) to GitHub…`)
+                void api
+                  .publishLocalIssues(projectId, ids)
+                  .then(([s, msg]) => {
+                    setSnap(s)
+                    notify(msg)
+                  })
+                  .catch((e) => notify(String(e)))
+                  .finally(() => setPublishing(false))
+              }}
+            >
+              Send to GitHub
             </GlassButton>
           </GlassDialogFooter>
         </GlassDialogContent>

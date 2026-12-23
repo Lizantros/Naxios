@@ -147,6 +147,7 @@ fn verify_desktop_commands(source: &str) -> Result<(), String> {
     for (cmd, _rationale) in [
         ("select_project", "Desktop UI active view selection"),
         ("select_diff_file", "Desktop UI diff viewer selection"),
+        ("publish_local_issues", "Human-confirmed bulk publication of local issues to GitHub"),
         ("attach_repo", "Human-only local filesystem repository attachment"),
         ("cycle_permission", "Human-only MCP client permission control"),
         ("resolve_approval", "Human-only approval decision gate"),

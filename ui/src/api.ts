@@ -22,7 +22,7 @@ export const api = {
     priority: Priority,
     estimateHours: number,
   ) =>
-    invoke<AppSnapshot>('create_issue', {
+    invoke<[AppSnapshot, string | null]>('create_issue', {
       title,
       description,
       status,
@@ -74,6 +74,8 @@ export const api = {
   activateSprint: (sprintId: string) => invoke<AppSnapshot>('activate_sprint', { sprintId }),
   deleteSprint: (sprintId: string) => invoke<AppSnapshot>('delete_sprint', { sprintId }),
   syncGitHubIssues: () => invoke<[AppSnapshot, string]>('sync_github_issues'),
+  publishLocalIssues: (projectId: string, issueIds: string[]) =>
+    invoke<[AppSnapshot, string]>('publish_local_issues', { projectId, issueIds }),
   attachRepo: (path: string) => invoke<AppSnapshot>('attach_repo', { path }),
   selectDiffFile: (path: string) => invoke<AppSnapshot>('select_diff_file', { path }),
   stageFile: (path: string) => invoke<AppSnapshot>('stage_file', { path }),

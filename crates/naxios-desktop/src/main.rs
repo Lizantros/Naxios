@@ -6,6 +6,7 @@ mod registration;
 mod owned;
 mod focus;
 mod scope;
+mod publish;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -493,9 +494,10 @@ async fn create_issue(
     status: IssueStatus,
     priority: Priority,
     estimate_hours: u32,
-) -> Result<AppSnapshot, String> {
+) -> Result<(AppSnapshot, Option<String>), String> {
     let shared = state.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let mut github_error = None;
         let t = title.trim().to_string();
         if !t.is_empty() {
             let (id, active_project_id, sprint_id, repo) = {
@@ -520,10 +522,14 @@ async fn create_issue(
                 (id, s.active_project_id.clone(), sprint_id, s.active_repo_path())
             };
 
-            let (gh_num, gh_url) = if let Some(ref repo) = repo {
+            let github_repo = repo.as_ref().filter(|r| GitService::has_github_remote(r));
+            let (gh_num, gh_url) = if let Some(repo) = github_repo {
                 match GitService::create_github_issue(repo, &format!("[{id}] {t}"), &description) {
                     Ok((n, u)) => (Some(n), Some(u)),
-                    Err(_) => (None, None),
+                    Err(e) => {
+                        github_error = Some(redact_sensitive(&e.to_string()));
+                        (None, None)
+                    }
                 }
             } else {
                 (None, None)
@@ -566,7 +572,7 @@ async fn create_issue(
                 );
             }
         }
-        Ok(shared.lock().unwrap().snapshot())
+        Ok((shared.lock().unwrap().snapshot(), github_error))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1136,6 +1142,18 @@ async fn sync_github_issues(
             {
                 continue;
             }
+            // Naxios is publishing this one: link it instead of importing a copy.
+            if let Some(own) = existing
+                .iter()
+                .find(|i| i.github_issue_number.is_none() && i.github_title() == gh.title)
+            {
+                if let Ok(mut linked) = s.storage.get_issue(&own.id) {
+                    linked.github_issue_number = Some(gh.number);
+                    linked.github_url = Some(gh.url);
+                    let _ = s.storage.upsert_issue(&linked);
+                }
+                continue;
+            }
             let id = s
                 .storage
                 .next_issue_id(&target_pid, &prefix)
@@ -1170,6 +1188,54 @@ async fn sync_github_issues(
         }
         let snap = s.snapshot();
         Ok((snap, format!("Synced {imported} new GitHub issue(s).")))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Publishes the issues the user confirmed. Only ever started from the confirmation dialog.
+#[tauri::command]
+async fn publish_local_issues(
+    state: State<'_, AppState>,
+    project_id: String,
+    issue_ids: Vec<String>,
+) -> Result<(AppSnapshot, String), String> {
+    let shared = state.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        // Own connection: the app stays usable while GitHub answers.
+        let storage = Storage::open_default().map_err(|e| e.to_string())?;
+        let repo = storage
+            .list_projects(None)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|p| p.id == project_id)
+            .and_then(|p| p.repo_path)
+            .map(|r| PathBuf::from(r.trim()))
+            .filter(|r| GitService::has_github_remote(r))
+            .ok_or("This project is not linked to a GitHub repository.")?;
+        let (sent, result) = publish::publish(
+            &storage,
+            &project_id,
+            &issue_ids,
+            |title, body| GitService::create_github_issue(&repo, title, body),
+            |number| GitService::close_github_issue(&repo, number),
+        );
+        if sent > 0 {
+            let _ = storage.record_activity(
+                &project_id,
+                ActivityKind::Planning,
+                format!("Sent {sent} issue(s) to GitHub"),
+                "GitHub",
+            );
+        }
+        let message = match result {
+            Ok(()) => format!("Sent {sent} issue(s) to GitHub."),
+            Err(e) => format!(
+                "Sent {sent} issue(s), then stopped: {}. Click Sync GitHub to continue.",
+                redact_sensitive(&e.to_string())
+            ),
+        };
+        Ok((shared.lock().unwrap().snapshot(), message))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1801,6 +1867,7 @@ fn main() {
             activate_sprint,
             delete_sprint,
             sync_github_issues,
+            publish_local_issues,
             attach_repo,
             select_diff_file,
             stage_file,

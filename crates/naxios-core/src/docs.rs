@@ -259,7 +259,7 @@ static DOCS_FR: [DocChapter; 6] = [
             },
             DocSection {
                 heading: "4. Synchronisation bidirectionnelle avec GitHub Issues",
-                body: "Prérequis : votre projet doit pointer vers un dossier Git ayant un remote GitHub, et GitHub CLI (gh) doit être connecté (vérifiable avec « gh auth status »).\n• Création automatique : créer une tâche dans Naxios crée immédiatement l'Issue correspondante sur GitHub et affiche le badge vert « GH #N ».\n• Fermeture / Réouverture auto : déplacer une tâche vers « Done » ferme l'Issue sur GitHub ; la ressortir de « Done » la rouvre.\n• Import sans doublons : cliquez sur « Sync GitHub » sur le Tableau pour importer les Issues GitHub déjà ouvertes sur le dépôt du projet actif.",
+                body: "Prérequis : votre projet doit pointer vers un dossier Git ayant un remote GitHub, et GitHub CLI (gh) doit être connecté (vérifiable avec « gh auth status »).\n• Création automatique : créer une tâche dans Naxios crée immédiatement l'Issue correspondante sur GitHub et affiche le badge vert « GH #N ».\n• Fermeture / Réouverture auto : déplacer une tâche vers « Done » ferme l'Issue sur GitHub ; la ressortir de « Done » la rouvre.\n• Import sans doublons : cliquez sur « Sync GitHub » sur le Tableau pour importer les Issues GitHub déjà ouvertes sur le dépôt du projet actif. Si des tâches n'existent que dans Naxios, il propose ensuite de les envoyer sur GitHub, après votre confirmation.",
             },
         ],
     },
@@ -392,7 +392,7 @@ static DOCS_EN: [DocChapter; 6] = [
             },
             DocSection {
                 heading: "4. Bidirectional GitHub Issues Sync",
-                body: "Requirements: a local Git repo with a GitHub remote attached to the project, and GitHub CLI authenticated ('gh auth status').\n• Creating an issue in Naxios creates a matching GitHub Issue and attaches a green 'GH #N' badge.\n• Moving a synced issue to Done closes it on GitHub; moving it back reopens it.\n• Click 'Sync GitHub' on the Board to import existing GitHub issues without duplicates.",
+                body: "Requirements: a local Git repo with a GitHub remote attached to the project, and GitHub CLI authenticated ('gh auth status').\n• Creating an issue in Naxios creates a matching GitHub Issue and attaches a green 'GH #N' badge.\n• Moving a synced issue to Done closes it on GitHub; moving it back reopens it.\n• Click 'Sync GitHub' on the Board to import existing GitHub issues without duplicates. If some issues exist only in Naxios, it then offers to send them to GitHub after you confirm.",
             },
         ],
     },
